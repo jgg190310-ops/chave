@@ -1,0 +1,20 @@
+name = "painel-servidor"
+main = "worker.js"
+compatibility_date = "2025-09-01"
+compatibility_flags = ["nodejs_compat"]
+
+[vars]
+# Endereços que podem chamar o servidor pelo navegador (separados por vírgula).
+ORIGENS = "https://jgg190310-ops.github.io"
+# Quantos resumos da IA o servidor escreve por dia, somando todas as contas.
+IA_LIMITE_DIA = "60"
+# Quantos resumos da IA cada conta pode pedir por dia.
+IA_LIMITE_CONTA = "12"
+
+[[durable_objects.bindings]]
+name = "COFRES"
+class_name = "Cofre"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["Cofre"]

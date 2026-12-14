@@ -1,0 +1,76 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Chave: painel do imóvel</title>
+  <meta name="description" content="Chave: calendário, reservas, tarefas e financeiro do seu imóvel de temporada num lugar só.">
+  <meta name="theme-color" content="#F3F1EC" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#0F0F0D" media="(prefers-color-scheme: dark)">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="icon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="icon-180.png">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <meta name="apple-mobile-web-app-title" content="Chave">
+  <script>
+    try { var t = localStorage.getItem('painel:tema'); if (t === 'claro') document.documentElement.dataset.theme = 'light'; else if (t === 'escuro') document.documentElement.dataset.theme = 'dark'; } catch (e) {}
+  </script>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,400..600&family=Geist:wght@400..700&display=swap">
+  <link rel="stylesheet" href="painel.css?v=2">
+</head>
+<body>
+<a class="pular" href="#v">Pular para o conteúdo</a>
+
+<div class="app">
+  <nav class="trilho" aria-label="Seções">
+    <a class="marca" href="#inicio" data-a="ir" data-aba="inicio">
+      <svg viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="9" class="marca-bg"/><g class="marca-chave"><circle cx="12.2" cy="12.2" r="4.4"/><path d="M15.4 15.4 24.2 24.2M20 20l2.7-2.7M23.2 23.2l2.3-2.3"/></g></svg>
+      <span>Chave</span>
+    </a>
+    <a href="#inicio" class="nav-i" data-a="ir" data-nav data-aba="inicio"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 10.5 12 4l8 6.5V20h-5.5v-5.5h-5V20H4z"/></svg><span>Início</span></a>
+    <a href="#calendario" class="nav-i" data-a="ir" data-nav data-aba="calendario"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="5" width="17" height="15.5" rx="3"/><path d="M3.5 10h17M8 3v4M16 3v4"/></svg><span>Calendário</span></a>
+    <a href="#reservas" class="nav-i" data-a="ir" data-nav data-aba="reservas"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 18.5v-12M3.5 14.5h17v4M20.5 14.5v-2a3 3 0 0 0-3-3H10v5"/><circle cx="6.8" cy="11" r="1.6"/></svg><span>Reservas</span></a>
+    <a href="#tarefas" class="nav-i" data-a="ir" data-nav data-aba="tarefas"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="3.5" width="17" height="17" rx="4.5"/><path d="m8 12.2 2.8 2.8L16.2 9"/></svg><span>Tarefas</span></a>
+    <a href="#financeiro" class="nav-i" data-a="ir" data-nav data-aba="financeiro"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 20v-8M12 20V5M19 20v-11M3 20h18"/></svg><span>Financeiro</span></a>
+    <a href="#ajustes" class="nav-i nav-ajustes" data-a="ir" data-nav data-aba="ajustes"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7.5h9M17 7.5h3M4 16.5h3M11 16.5h9"/><circle cx="15" cy="7.5" r="2.2"/><circle cx="9" cy="16.5" r="2.2"/></svg><span>Ajustes</span></a>
+    <p class="trilho-dica">Atalhos: <kbd>N</kbd> nova reserva, <kbd>1</kbd>–<kbd>5</kbd> trocam de aba.</p>
+  </nav>
+
+  <div class="principal">
+    <header class="topo">
+      <a class="marca" href="#inicio" data-a="ir" data-aba="inicio">
+        <svg viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="9" class="marca-bg"/><g class="marca-chave"><circle cx="12.2" cy="12.2" r="4.4"/><path d="M15.4 15.4 24.2 24.2M20 20l2.7-2.7M23.2 23.2l2.3-2.3"/></g></svg>
+        <span>Chave</span>
+      </a>
+      <a class="avatar" id="avatar" href="#ajustes" data-a="ir" data-aba="ajustes" aria-label="Ajustes"></a>
+    </header>
+    <main id="v" class="tela" tabindex="-1">
+      <noscript><p>O Chave precisa de JavaScript ligado para funcionar.</p></noscript>
+    </main>
+  </div>
+
+  <nav class="abas" aria-label="Seções">
+    <a href="#inicio" data-a="ir" data-nav data-aba="inicio"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 10.5 12 4l8 6.5V20h-5.5v-5.5h-5V20H4z"/></svg><span>Início</span></a>
+    <a href="#calendario" data-a="ir" data-nav data-aba="calendario"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="5" width="17" height="15.5" rx="3"/><path d="M3.5 10h17M8 3v4M16 3v4"/></svg><span>Calendário</span></a>
+    <a href="#reservas" data-a="ir" data-nav data-aba="reservas"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 18.5v-12M3.5 14.5h17v4M20.5 14.5v-2a3 3 0 0 0-3-3H10v5"/><circle cx="6.8" cy="11" r="1.6"/></svg><span>Reservas</span></a>
+    <a href="#tarefas" data-a="ir" data-nav data-aba="tarefas"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="3.5" width="17" height="17" rx="4.5"/><path d="m8 12.2 2.8 2.8L16.2 9"/></svg><span>Tarefas</span></a>
+    <a href="#financeiro" data-a="ir" data-nav data-aba="financeiro"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 20v-8M12 20V5M19 20v-11M3 20h18"/></svg><span>Financeiro</span></a>
+  </nav>
+
+  <button class="fab" id="fab" type="button" data-a="fab" aria-label="Nova reserva">
+    <svg class="ic" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>
+    <span id="fab-txt">Nova reserva</span>
+  </button>
+</div>
+
+<dialog id="folha" class="folha-dlg"></dialog>
+<div id="toast" class="toast" role="status" aria-live="polite" popover="manual" hidden></div>
+<div id="impressao" class="impressao" aria-hidden="true"></div>
+
+<script src="painel.js?v=2"></script>
+</body>
+</html>

@@ -1,0 +1,2257 @@
+/* Chave — painel do imóvel de temporada.
+   Calendário único, reservas, tarefas e financeiro num lugar só.
+   Fica salvo neste aparelho (IndexedDB e localStorage). Com a nuvem ligada, vai
+   também, cifrado, para o servidor do painel (pasta servidor/), que sincroniza
+   os aparelhos, busca os calendários das plataformas e pede o resumo à IA. */
+(() => {
+'use strict';
+
+const KEY = 'painel:v1';
+const $ = (s, r = document) => r.querySelector(s);
+const $$ = (s, r = document) => [...r.querySelectorAll(s)];
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const uid = () => Math.random().toString(36).slice(2, 8) + Date.now().toString(36).slice(-4);
+const norm = s => String(s || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').trim();
+const soma = (arr, f) => arr.reduce((a, x) => a + (Number(f(x)) || 0), 0);
+const r2 = v => Math.round((Number(v) || 0) * 100) / 100;
+const plural = (n, um, varios) => `${n} ${n === 1 ? um : varios}`;
+
+/* ---------- dinheiro ---------- */
+const BRL = new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' });
+const BRL0 = new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL', maximumFractionDigits: 0, minimumFractionDigits: 0 });
+const BRLc = new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL', notation: 'compact', maximumFractionDigits: 1 });
+const din = v => BRL.format(v || 0);
+const din0 = v => BRL0.format(Math.round(v || 0));
+const dinC = v => BRLc.format(v || 0);
+const num2 = v => r2(v).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const numCampo = v => (v ? num2(v) : '');
+function lerValor(s) {
+  s = String(s || '').trim().replace(/[^\d,.\-]/g, '');
+  if (!s) return NaN;
+  if (s.includes(',')) s = s.replace(/\./g, '').replace(',', '.');
+  else if ((s.match(/\./g) || []).length > 1 || /^-?\d{1,3}\.\d{3}$/.test(s)) s = s.replace(/\./g, '');
+  return r2(parseFloat(s));
+}
+const valorOu0 = s => { const v = lerValor(s); return Number.isFinite(v) && v > 0 ? v : 0; };
+const pct = p => `${Math.round((p || 0) * 100)}%`;
+
+/* ---------- datas (sempre no fuso do aparelho) ---------- */
+const pad = n => String(n).padStart(2, '0');
+const iso = d => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+const hoje = () => iso(new Date());
+const parse = s => { const [y, m, d] = s.split('-').map(Number); return new Date(y, m - 1, d); };
+const ehData = s => /^\d{4}-\d{2}-\d{2}$/.test(String(s || '')) && iso(parse(s)) === s;
+const addDias = (s, n) => { const d = parse(s); d.setDate(d.getDate() + n); return iso(d); };
+const difDias = (a, b) => Math.round((parse(a) - parse(b)) / 864e5);
+const mesDe = s => s.slice(0, 7);
+const addMes = (ym, n) => { let [y, m] = ym.split('-').map(Number); m += n; y += Math.floor((m - 1) / 12); m = ((m - 1) % 12 + 12) % 12 + 1; return `${y}-${pad(m)}`; };
+const diasNoMes = ym => { const [y, m] = ym.split('-').map(Number); return new Date(y, m, 0).getDate(); };
+const MESES = ['janeiro', 'fevereiro', 'março', 'abril', 'maio', 'junho', 'julho', 'agosto', 'setembro', 'outubro', 'novembro', 'dezembro'];
+const MES_C = ['jan', 'fev', 'mar', 'abr', 'mai', 'jun', 'jul', 'ago', 'set', 'out', 'nov', 'dez'];
+const DIAS = ['domingo', 'segunda-feira', 'terça-feira', 'quarta-feira', 'quinta-feira', 'sexta-feira', 'sábado'];
+const DIA_C = ['dom', 'seg', 'ter', 'qua', 'qui', 'sex', 'sáb'];
+const DIA_L = ['D', 'S', 'T', 'Q', 'Q', 'S', 'S'];
+const rotData = s => { const d = parse(s); return `${d.getDate()} ${MES_C[d.getMonth()]}`; };
+const rotDataLonga = s => { const d = parse(s); return `${d.getDate()} de ${MESES[d.getMonth()]} de ${d.getFullYear()}`; };
+const rotDataBR = s => s.split('-').reverse().join('/');
+function rotDia(s) {
+  const t = hoje();
+  if (s === t) return 'Hoje';
+  if (s === addDias(t, 1)) return 'Amanhã';
+  if (s === addDias(t, -1)) return 'Ontem';
+  const d = parse(s);
+  const base = `${DIA_C[d.getDay()]}, ${d.getDate()} ${MES_C[d.getMonth()]}`;
+  return d.getFullYear() !== parse(t).getFullYear() ? `${base} ${d.getFullYear()}` : base;
+}
+function rotPeriodo(a, b) {
+  const da = parse(a), db = parse(b), ano = db.getFullYear() !== parse(hoje()).getFullYear() ? ` ${db.getFullYear()}` : '';
+  if (da.getMonth() === db.getMonth() && da.getFullYear() === db.getFullYear()) return `${da.getDate()} a ${db.getDate()} ${MES_C[db.getMonth()]}${ano}`;
+  return `${da.getDate()} ${MES_C[da.getMonth()]} a ${db.getDate()} ${MES_C[db.getMonth()]}${ano}`;
+}
+const rotMes = ym => { const [y, m] = ym.split('-').map(Number); return `${MESES[m - 1]} de ${y}`; };
+const rotMesC = ym => MES_C[Number(ym.slice(5, 7)) - 1];
+const maiuscula = s => s.charAt(0).toUpperCase() + s.slice(1);
+
+/* ---------- feriados e datas fortes ---------- */
+function pascoa(y) {
+  const a = y % 19, b = Math.floor(y / 100), c = y % 100, d = Math.floor(b / 4), e = b % 4, f = Math.floor((b + 8) / 25);
+  const g = Math.floor((b - f + 1) / 3), h = (19 * a + b - d - g + 15) % 30, i = Math.floor(c / 4), k = c % 4;
+  const l = (32 + 2 * e + 2 * i - h - k) % 7, m = Math.floor((a + 11 * h + 22 * l) / 451);
+  return iso(new Date(y, Math.floor((h + l - 7 * m + 114) / 31) - 1, ((h + l - 7 * m + 114) % 31) + 1));
+}
+const FERIADOS_FIXOS = { '01-01': 'Ano-Novo', '04-21': 'Tiradentes', '05-01': 'Dia do Trabalho', '09-07': 'Independência', '10-12': 'Nossa Senhora Aparecida', '11-02': 'Finados', '11-15': 'Proclamação da República', '11-20': 'Consciência Negra', '12-25': 'Natal', '12-31': 'Réveillon' };
+const cacheFer = {};
+function feriados(y) {
+  if (cacheFer[y]) return cacheFer[y];
+  const p = pascoa(y), f = {};
+  for (const [k, n] of Object.entries(FERIADOS_FIXOS)) f[`${y}-${k}`] = n;
+  f[addDias(p, -48)] = 'Carnaval'; f[addDias(p, -47)] = 'Carnaval';
+  f[addDias(p, -2)] = 'Sexta-feira Santa'; f[p] = 'Páscoa'; f[addDias(p, 60)] = 'Corpus Christi';
+  return (cacheFer[y] = f);
+}
+const feriado = d => feriados(Number(d.slice(0, 4)))[d] || '';
+function datasFortes(de, n = 6) {
+  const out = [];
+  for (let i = 0, d = de; i < 400 && out.length < n; i++, d = addDias(d, 1)) {
+    const f = feriado(d);
+    if (f && !(out.length && out[out.length - 1].nome === f && difDias(d, out[out.length - 1].fim) <= 1)) out.push({ nome: f, data: d, fim: d });
+    else if (f) out[out.length - 1].fim = d;
+  }
+  return out;
+}
+
+/* ---------- ícones (traço, 24×24) ---------- */
+const IC = {
+  casa: '<path d="M4 10.5 12 4l8 6.5V20h-5.5v-5.5h-5V20H4z"/>',
+  calendario: '<rect x="3.5" y="5" width="17" height="15.5" rx="3"/><path d="M3.5 10h17M8 3v4M16 3v4"/>',
+  cama: '<path d="M3.5 18.5v-12M3.5 14.5h17v4M20.5 14.5v-2a3 3 0 0 0-3-3H10v5"/><circle cx="6.8" cy="11" r="1.6"/>',
+  tarefas: '<rect x="3.5" y="3.5" width="17" height="17" rx="4.5"/><path d="m8 12.2 2.8 2.8L16.2 9"/>',
+  grafico: '<path d="M5 20v-8M12 20V5M19 20v-11M3 20h18"/>',
+  ajustes: '<path d="M4 7.5h9M17 7.5h3M4 16.5h3M11 16.5h9"/><circle cx="15" cy="7.5" r="2.2"/><circle cx="9" cy="16.5" r="2.2"/>',
+  chave: '<circle cx="8.2" cy="8.2" r="4.2"/><path d="m11.2 11.2 9 9M16.5 16.5l2.6-2.6M19.4 19.4l2-2"/>',
+  mais: '<path d="M12 5v14M5 12h14"/>',
+  x: '<path d="M6.5 6.5l11 11M17.5 6.5l-11 11"/>',
+  check: '<path d="m5.5 12.5 4 4 9-9.5"/>',
+  esq: '<path d="m14.5 6-6 6 6 6"/>',
+  dir: '<path d="m9.5 6 6 6-6 6"/>',
+  alerta: '<path d="M12 4 2.8 19.5h18.4z"/><path d="M12 10v4M12 16.8v.2"/>',
+  info: '<circle cx="12" cy="12" r="8.5"/><path d="M12 11v5M12 7.8v.2"/>',
+  relogio: '<circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/>',
+  balao: '<path d="M20 11.5a7.5 7.5 0 0 1-11 6.6L4.5 19.5l1.4-4.2A7.5 7.5 0 1 1 20 11.5z"/>',
+  notas: '<rect x="3" y="6.5" width="18" height="11" rx="1.6"/><circle cx="12" cy="12" r="2.6"/><path d="M6 9.5v.01M18 14.5v.01"/>',
+  brilho: '<path d="M11 3.5c.6 4.4 2.4 6.2 6.8 6.8-4.4.6-6.2 2.4-6.8 6.8-.6-4.4-2.4-6.2-6.8-6.8 4.4-.6 6.2-2.4 6.8-6.8z"/><path d="M18.5 15.5v5M16 18h5"/>',
+  ferramenta: '<path d="M14.6 6.3a4.2 4.2 0 0 0-5.2 5.2L4 17v3h3l5.5-5.4a4.2 4.2 0 0 0 5.2-5.2l-2.8 2.8-2.6-.6-.6-2.6z"/>',
+  sacola: '<path d="M5.5 8h13l-1 12.5h-11z"/><path d="M9 10V7a3 3 0 0 1 6 0v3"/>',
+  predio: '<rect x="5" y="3.5" width="14" height="17" rx="1.5"/><path d="M9 8h.01M12 8h.01M15 8h.01M9 12h.01M12 12h.01M15 12h.01M10.5 20.5v-4h3v4"/>',
+  raio: '<path d="M13 3 5.5 13.5H12L11 21l7.5-10.5H12z"/>',
+  doc: '<path d="M7 3.5h7l4 4v13H7z"/><path d="M14 3.5v4h4M10 12h5M10 16h5"/>',
+  pessoas: '<circle cx="9" cy="8.5" r="3"/><path d="M3.5 19.5c.5-3.2 2.7-5 5.5-5s5 1.8 5.5 5"/><path d="M16 6a3 3 0 0 1 0 5.5M17.5 14.8c1.7.6 2.7 2.2 3 4.7"/>',
+  usuario: '<circle cx="12" cy="8.5" r="3.5"/><path d="M5 20c.6-3.6 3.3-5.5 7-5.5s6.4 1.9 7 5.5"/>',
+  pontos: '<circle cx="6" cy="12" r="1.2"/><circle cx="12" cy="12" r="1.2"/><circle cx="18" cy="12" r="1.2"/>',
+  lapis: '<path d="M4 20l1-4L16.5 4.5l3 3L8 19z"/><path d="M14.5 6.5l3 3"/>',
+  lixo: '<path d="M5 7h14M10 7V4.5h4V7M7 7l1 13h8l1-13M10.5 11v5.5M13.5 11v5.5"/>',
+  copiar: '<rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/>',
+  imprimir: '<path d="M7 8V4h10v4M7 17H5a1.5 1.5 0 0 1-1.5-1.5v-6A1.5 1.5 0 0 1 5 8h14a1.5 1.5 0 0 1 1.5 1.5v6A1.5 1.5 0 0 1 19 17h-2"/><path d="M7 14h10v6H7z"/>',
+  entra: '<path d="M11 4.5h7.5v15H11M4 12h10M10.5 8.5 14 12l-3.5 3.5"/>',
+  sai: '<path d="M13 4.5H5.5v15H13M10 12h10.5M17 8.5l3.5 3.5-3.5 3.5"/>',
+  cadeado: '<rect x="5" y="10.5" width="14" height="10" rx="2"/><path d="M8 10.5V8a4 4 0 0 1 8 0v2.5"/>',
+  estrela: '<path d="m12 3.8 2.5 5.2 5.7.8-4.1 4 1 5.6L12 16.7l-5.1 2.7 1-5.6-4.1-4 5.7-.8z"/>',
+  alvo: '<circle cx="12" cy="12" r="8.5"/><circle cx="12" cy="12" r="4.3"/><path d="M12 12v.01"/>',
+  baixar: '<path d="M12 4v11M7.5 10.5 12 15l4.5-4.5M5 19.5h14"/>',
+  nuvem: '<path d="M7.2 18.5h10.3a4 4 0 0 0 .7-7.94A5.6 5.6 0 0 0 7.4 9.2a4.7 4.7 0 0 0-.2 9.3z"/>',
+  atualizar: '<path d="M19.5 12a7.5 7.5 0 1 1-2.2-5.3"/><path d="M19.5 4.5v4h-4"/>',
+  subir: '<path d="M12 15V4M7.5 8.5 12 4l4.5 4.5M5 19.5h14"/>',
+  busca: '<circle cx="11" cy="11" r="6.5"/><path d="m16 16 4 4"/>',
+  link: '<path d="M10 14a4 4 0 0 0 5.7 0l3-3A4 4 0 0 0 13 5.3l-1 1"/><path d="M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"/>',
+};
+const ic = (n, cls = '') => `<svg class="ic ${cls}" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${IC[n] || ''}</svg>`;
+
+/* ---------- o que o painel conhece ---------- */
+const CANAIS = {
+  airbnb: { nome: 'Airbnb', longo: 'Airbnb' },
+  booking: { nome: 'Booking', longo: 'Booking' },
+  direto: { nome: 'Direto', longo: 'Direto (site ou WhatsApp)' },
+  outro: { nome: 'Outro', longo: 'Outro canal' },
+};
+const canalDe = r => CANAIS[r.canal] || CANAIS.outro;
+const CATS = {
+  limpeza: { nome: 'Limpeza', ic: 'brilho' },
+  manutencao: { nome: 'Manutenção', ic: 'ferramenta' },
+  compras: { nome: 'Compras e reposição', ic: 'sacola' },
+  condominio: { nome: 'Condomínio', ic: 'predio' },
+  contas: { nome: 'Luz, água e internet', ic: 'raio' },
+  impostos: { nome: 'IPTU e impostos', ic: 'doc' },
+  comissao: { nome: 'Comissões', ic: 'pessoas' },
+  outros: { nome: 'Outros', ic: 'pontos' },
+};
+const catDe = k => CATS[k] || CATS.outros;
+const TIPOS_TAREFA = {
+  limpeza: { nome: 'Limpeza', ic: 'brilho', cat: 'limpeza' },
+  manutencao: { nome: 'Manutenção', ic: 'ferramenta', cat: 'manutencao' },
+  compra: { nome: 'Compras', ic: 'sacola', cat: 'compras' },
+  outro: { nome: 'Outra', ic: 'tarefas', cat: 'outros' },
+};
+const tipoTarefa = k => TIPOS_TAREFA[k] || TIPOS_TAREFA.outro;
+const CHK_ENTRADA = ['Casa limpa e arejada', 'Roupa de cama e banho no lugar', 'Gás, água quente e Wi-Fi funcionando', 'Chaves ou senha entregues', 'Regras da casa explicadas'];
+const CHK_SAIDA = ['Chaves devolvidas', 'Vistoria: nada quebrado ou faltando', 'Lixo retirado', 'Portas e janelas trancadas', 'Gás e luzes desligados'];
+const MENSAGENS_PADRAO = [
+  { id: 'confirma', nome: 'Confirmação da reserva', texto: 'Olá, {nome}! Sua reserva está confirmada.\n\n{imovel}\nEntrada: {entrada}, a partir das {hora_entrada}\nSaída: {saida}, até as {hora_saida}\nTotal: {total}\n\nQualquer dúvida, é só chamar por aqui.' },
+  { id: 'chegada', nome: 'Instruções de chegada', texto: 'Oi, {nome}! Está chegando o dia.\n\n{imovel}\nEntrada: {entrada}, a partir das {hora_entrada}\nEndereço: {endereco}\n\nMe avise quando estiver a caminho, combinado?' },
+  { id: 'saldo', nome: 'Cobrança do restante', texto: 'Oi, {nome}! Passando para lembrar do restante da sua reserva ({imovel}): {falta}.\n\nChave Pix: {pix}\n\nAssim que fizer, me manda o comprovante por aqui. Obrigado!' },
+  { id: 'saida', nome: 'Lembrete de saída', texto: 'Bom dia, {nome}! Só lembrando que a saída é hoje, até as {hora_saida}.\n\nAntes de sair, é só fechar portas e janelas e deixar as chaves no lugar combinado. Boa viagem de volta!' },
+  { id: 'obrigado', nome: 'Agradecimento e avaliação', texto: 'Oi, {nome}! Obrigado pela estadia. Espero que tenha sido ótima.\n\nSe puder deixar uma avaliação, ajuda muito. E quando quiser voltar, é só chamar direto por aqui.' },
+];
+
+/* ---------- estado ---------- */
+function vazio() {
+  return {
+    v: 2, exemplo: false, boasVindas: false,
+    perfil: { nome: '', tema: 'sistema', meta: 0, pix: '', ia: true },
+    imoveis: [], reservas: [], tarefas: [], despesas: [], contas: [], epocas: [],
+    taxas: { airbnb: 16, booking: 15, direto: 0, outro: 0 },
+    mensagens: MENSAGENS_PADRAO.map(m => ({ ...m })),
+    checklist: { entrada: [...CHK_ENTRADA], saida: [...CHK_SAIDA] },
+    hospedes: {},
+  };
+}
+function rng(seed) { return () => { seed |= 0; seed = seed + 0x6D2B79F5 | 0; let t = Math.imul(seed ^ seed >>> 15, 1 | seed); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
+
+/* Dados de exemplo: duas casas com seis meses de histórico, tudo relativo a hoje. */
+function exemplo() {
+  const s = vazio(), t = hoje(), rnd = rng(11);
+  s.exemplo = true;
+  s.perfil.meta = 11000;
+  const A = { id: 'im-a', nome: 'Casa da Praia', cidade: 'Ubatuba, SP', endereco: 'Rua das Conchas, 120', capacidade: 8, diaria: 520, limpeza: 160, entradaHora: '15:00', saidaHora: '11:00', site: '' };
+  const B = { id: 'im-b', nome: 'Chalé da Serra', cidade: 'Monte Verde, MG', endereco: 'Estrada do Pinhal, km 3', capacidade: 4, diaria: 340, limpeza: 110, entradaHora: '14:00', saidaHora: '12:00', site: '' };
+  s.imoveis = [A, B];
+  const custoLimpeza = { 'im-a': 150, 'im-b': 110 }, quem = { 'im-a': 'Dona Lúcia', 'im-b': 'Seu Antônio' };
+  const nomes = ['Marina Lopes', 'Paulo Teixeira', 'Família Andrade', 'Ana e Rui Campos', 'Carla Mendes', 'Diego Prado', 'Helena Costa', 'Léo e amigos', 'Renata Farias', 'Bruno Sato', 'Isabela Nunes', 'Tiago Rocha', 'Sofia Bastos', 'Família Queiroz', 'Otávio Lima', 'Júlia Marques', 'Vera e Nilo', 'Caio Barreto'];
+  let iNome = 0;
+  const nome = () => nomes[iNome++ % nomes.length];
+  const canais = ['airbnb', 'airbnb', 'booking', 'direto', 'airbnb', 'direto', 'booking'];
+  function reserva(im, entrada, n, canal, extra = {}) {
+    const fds = [...Array(n)].filter((_, i) => [5, 6].includes(parse(addDias(entrada, i)).getDay())).length;
+    const total = Math.round((im.diaria * n + im.diaria * 0.2 * fds + im.limpeza) / 10) * 10;
+    const r = { id: uid(), imovel: im.id, hospede: nome(), fone: '', canal, entrada, saida: addDias(entrada, n), pessoas: 2 + Math.floor(rnd() * (im.capacidade - 2)), total, taxa: r2(total * s.taxas[canal] / 100), recebido: total, obs: '', status: 'confirmada', bloqueio: false, chkE: {}, chkS: {}, msgs: [], criada: addDias(entrada, -20), ...extra };
+    s.reservas.push(r);
+    return r;
+  }
+  function limpezaDe(r, feita) {
+    const tar = { id: uid(), imovel: r.imovel, tipo: 'limpeza', titulo: `Limpeza depois de ${r.hospede}`, data: r.saida, feita, feitaEm: feita ? r.saida : null, reserva: r.id, quem: quem[r.imovel], custo: custoLimpeza[r.imovel], criada: r.criada };
+    s.tarefas.push(tar);
+    if (feita) s.despesas.push({ id: uid(), imovel: r.imovel, cat: 'limpeza', desc: tar.titulo, valor: tar.custo, data: r.saida, tarefa: tar.id });
+  }
+  // histórico: anda para trás a partir de alguns dias atrás
+  for (const [im, fim] of [[A, addDias(t, -9)], [B, addDias(t, -4)]]) {
+    let saida = fim, primeiro = true;
+    while (difDias(t, saida) < 165) {
+      const n = 2 + Math.floor(rnd() * 4), entrada = addDias(saida, -n);
+      const r = reserva(im, entrada, n, primeiro && im === B ? 'direto' : canais[Math.floor(rnd() * canais.length)]);
+      if (primeiro && im === B) { r.recebido = r.total - 300; r.hospede = 'Diego Prado'; }
+      limpezaDe(r, true);
+      primeiro = false;
+      saida = addDias(entrada, -Math.floor(rnd() * 13));
+    }
+  }
+  // em volta de hoje
+  const a1 = reserva(A, addDias(t, -2), 3, 'airbnb'); a1.chkE = Object.fromEntries(CHK_ENTRADA.map(x => [x, true])); limpezaDe(a1, false);
+  const a2 = reserva(A, addDias(t, 1), 3, 'direto', { recebido: 0, obs: 'Pediu berço. Vai pagar o sinal por Pix.' }); limpezaDe(a2, false);
+  reserva(A, addDias(t, 9), 4, 'booking', { recebido: 0 }); // sem limpeza marcada: vira alerta
+  const a4 = reserva(A, addDias(t, 20), 5, 'airbnb', { recebido: 0 }); limpezaDe(a4, false);
+  const b1 = reserva(B, t, 3, 'direto'); b1.recebido = r2(b1.total / 2); limpezaDe(b1, false);
+  s.reservas.push({ id: uid(), imovel: B.id, hospede: 'Uso da família', fone: '', canal: 'outro', entrada: addDias(t, 6), saida: addDias(t, 8), pessoas: 0, total: 0, taxa: 0, recebido: 0, obs: '', status: 'confirmada', bloqueio: true, chkE: {}, chkS: {}, msgs: [], criada: t });
+  const b3 = reserva(B, addDias(t, 14), 3, 'airbnb', { recebido: 0 }); limpezaDe(b3, false);
+  // contas fixas e o que já foi pago
+  s.contas = [
+    { id: 'ct-cond', imovel: A.id, nome: 'Condomínio', cat: 'condominio', valor: 480, dia: 10, pagos: {} },
+    { id: 'ct-luz-a', imovel: A.id, nome: 'Luz', cat: 'contas', valor: 260, dia: 15, pagos: {} },
+    { id: 'ct-net-a', imovel: A.id, nome: 'Internet', cat: 'contas', valor: 120, dia: 20, pagos: {} },
+    { id: 'ct-luz-b', imovel: B.id, nome: 'Luz', cat: 'contas', valor: 140, dia: 12, pagos: {} },
+    { id: 'ct-iptu-b', imovel: B.id, nome: 'IPTU (parcela)', cat: 'impostos', valor: 95, dia: 5, pagos: {} },
+  ];
+  const mesAtual = mesDe(t), diaHoje = parse(t).getDate();
+  for (let k = 5; k >= 0; k--) {
+    const ym = addMes(mesAtual, -k);
+    for (const c of s.contas) {
+      if (k === 0 && c.dia >= diaHoje - 1) continue; // o que vence a partir de ontem fica em aberto
+      const valor = c.cat === 'contas' && c.nome === 'Luz' ? Math.round(c.valor * (0.85 + rnd() * 0.4)) : c.valor;
+      const d = { id: uid(), imovel: c.imovel, cat: c.cat, desc: c.nome, valor, data: `${ym}-${pad(Math.min(c.dia, diasNoMes(ym)))}`, conta: c.id };
+      s.despesas.push(d); c.pagos[ym] = d.id;
+    }
+    if (k % 2 === 1) s.despesas.push({ id: uid(), imovel: k % 4 === 1 ? A.id : B.id, cat: 'manutencao', desc: ['Conserto da bomba da piscina', 'Dedetização', 'Troca do chuveiro'][Math.floor(k / 2)], valor: [380, 240, 190][Math.floor(k / 2)], data: `${ym}-18` });
+    if (k > 0) s.despesas.push({ id: uid(), imovel: A.id, cat: 'compras', desc: 'Reposição: café, papel e sabonete', valor: 90 + Math.round(rnd() * 60), data: `${ym}-08` });
+  }
+  s.tarefas.push(
+    { id: uid(), imovel: A.id, tipo: 'compra', titulo: 'Repor papel, sabonete e café', data: t, feita: false, feitaEm: null, reserva: '', quem: '', custo: 110, criada: t },
+    { id: uid(), imovel: A.id, tipo: 'manutencao', titulo: 'Trocar o chuveiro do banheiro social', data: addDias(t, 5), feita: false, feitaEm: null, reserva: '', quem: 'Seu Jorge', custo: 220, criada: t },
+    { id: uid(), imovel: B.id, tipo: 'compra', titulo: 'Comprar 2 jogos de lençol', data: addDias(t, -2), feita: false, feitaEm: null, reserva: '', quem: '', custo: 0, criada: addDias(t, -6) },
+    { id: uid(), imovel: B.id, tipo: 'outro', titulo: 'Renovar o seguro do chalé', data: '', feita: false, feitaEm: null, reserva: '', quem: '', custo: 0, criada: addDias(t, -10) },
+  );
+  const ano = parse(t).getFullYear();
+  const anoRev = t <= `${ano}-01-02` ? ano - 1 : ano, anoVerao = t <= `${ano}-01-31` ? ano : ano + 1;
+  s.epocas = [
+    { id: uid(), imovel: '', nome: 'Réveillon', inicio: `${anoRev}-12-27`, fim: `${anoRev + 1}-01-02`, diaria: 900 },
+    { id: uid(), imovel: A.id, nome: 'Alta temporada (verão)', inicio: `${anoVerao}-01-03`, fim: `${anoVerao}-01-31`, diaria: 680 },
+  ];
+  s.hospedes[norm('Família Andrade')] = { nota: 'Sempre vem em julho. Gosta de check-in mais cedo.' };
+  return s;
+}
+
+function migrar(s) {
+  const base = vazio();
+  const out = { ...base, ...s, perfil: { ...base.perfil, ...(s.perfil || {}) }, taxas: { ...base.taxas, ...(s.taxas || {}) } };
+  for (const k of ['imoveis', 'reservas', 'tarefas', 'despesas', 'contas', 'epocas']) if (!Array.isArray(out[k])) out[k] = [];
+  if (!Array.isArray(out.mensagens)) out.mensagens = base.mensagens;
+  out.checklist = { entrada: Array.isArray(s.checklist?.entrada) ? s.checklist.entrada : base.checklist.entrada, saida: Array.isArray(s.checklist?.saida) ? s.checklist.saida : base.checklist.saida };
+  if (!out.hospedes || typeof out.hospedes !== 'object') out.hospedes = {};
+  for (const r of out.reservas) { r.chkE ||= {}; r.chkS ||= {}; r.msgs ||= []; r.status ||= 'confirmada'; }
+  for (const c of out.contas) c.pagos ||= {};
+  for (const im of out.imoveis) if (!Array.isArray(im.calendarios)) im.calendarios = [];
+  // versão 1 sugeria 3% para o Airbnb (taxa dividida). No Brasil, em 2026, o padrão virou a taxa única de 16%.
+  if (!(s.v >= 2) && out.taxas.airbnb === 3) out.taxas.airbnb = 16;
+  out.v = 2;
+  return out;
+}
+
+/* ---------- onde fica guardado ----------
+   Duas cópias: IndexedDB (espaço grande, separado) e localStorage (rápido).
+   O localStorage deste endereço é dividido com os outros apps do site: se ele
+   encher, o IndexedDB continua guardando. Ao abrir, vale a cópia mais nova. */
+const armaz = { ls: null, idb: null, privado: false };
+let bancoIDB = null;
+function abrirIDB() {
+  if (bancoIDB) return bancoIDB;
+  bancoIDB = new Promise((ok, falha) => {
+    if (!('indexedDB' in window)) { falha(new Error('sem IndexedDB')); return; }
+    let r;
+    try { r = indexedDB.open('painel', 1); } catch (e) { falha(e); return; }
+    r.onupgradeneeded = () => { if (!r.result.objectStoreNames.contains('estado')) r.result.createObjectStore('estado'); };
+    r.onsuccess = () => ok(r.result);
+    r.onerror = () => falha(r.error || new Error('IndexedDB'));
+    r.onblocked = () => falha(new Error('IndexedDB bloqueado'));
+  });
+  bancoIDB.catch(() => { bancoIDB = null; });
+  return bancoIDB;
+}
+async function idbLer(k = KEY) {
+  const db = await abrirIDB();
+  return new Promise((ok, falha) => {
+    const g = db.transaction('estado', 'readonly').objectStore('estado').get(k);
+    g.onsuccess = () => ok(g.result ?? null); g.onerror = () => falha(g.error);
+  });
+}
+async function idbGravar(txt, k = KEY) {
+  const db = await abrirIDB();
+  return new Promise((ok, falha) => {
+    const tx = db.transaction('estado', 'readwrite');
+    tx.objectStore('estado').put(txt, k); // texto, não Blob: o Safari em aba privada falha calado com Blob
+    tx.oncomplete = () => ok(); tx.onerror = () => falha(tx.error); tx.onabort = () => falha(tx.error || new Error('abortado'));
+  });
+}
+const comPrazo = (p, ms) => Promise.race([p, new Promise((_, f) => setTimeout(() => f(new Error('demorou')), ms))]);
+function lerJSON(raw) { try { const d = raw ? JSON.parse(raw) : null; return d && typeof d === 'object' ? d : null; } catch (e) { return null; } }
+async function carregar() {
+  let deLS = null, deIDB = null;
+  try { deLS = lerJSON(localStorage.getItem(KEY)); } catch (e) { /* bloqueado */ }
+  try { deIDB = lerJSON(await comPrazo(idbLer(), 2000)); } catch (e) { /* sem IndexedDB */ }
+  const melhor = [deLS, deIDB].filter(Boolean).sort((a, b) => (b.salvoEm || 0) - (a.salvoEm || 0))[0];
+  if (melhor) return migrar(melhor);
+  const novo = vazio(); novo.boasVindas = true;
+  return novo;
+}
+let S = vazio(); S.boasVindas = true;
+let pronto = false, falhouSalvar = false, filaIDB = Promise.resolve(), aplicando = false;
+function salvar() {
+  if (!pronto) return Promise.resolve();
+  S.salvoEm = Date.now();
+  if (!aplicando) agendarSinc();
+  const txt = JSON.stringify(S);
+  try { localStorage.setItem(KEY, txt); armaz.ls = true; } catch (e) { armaz.ls = false; }
+  filaIDB = filaIDB.then(() => idbGravar(txt)).then(() => { armaz.idb = true; }, () => { armaz.idb = false; }).then(() => {
+    const falhou = !armaz.ls && !armaz.idb;
+    if (falhou && !falhouSalvar) { toast('O navegador não deixou guardar. O que você anotar pode sumir ao fechar.'); falhouSalvar = true; render(); return; }
+    if (falhouSalvar && !falhou) { falhouSalvar = false; render(); }
+  });
+  return filaIDB;
+}
+async function conferirArmazenamento() {
+  // aba privada do Safari: a pasta de arquivos do site não abre ("unknown transient reason")
+  try { if (navigator.storage?.getDirectory) await navigator.storage.getDirectory(); }
+  catch (e) { if (/unknown transient reason/i.test(String(e?.message))) armaz.privado = true; }
+  try { if (navigator.storage?.persist) await navigator.storage.persist(); } catch (e) { /* opcional */ }
+}
+function avisoArmazenamento() {
+  if (armaz.privado) return `<div class="aviso-topo" role="alert">${ic('alerta')}<p><b>Aba privada.</b> O navegador apaga tudo o que você anotar quando esta aba fechar. Abra o painel numa aba normal.</p></div>`;
+  if (falhouSalvar) return `<div class="aviso-topo" role="alert">${ic('alerta')}<p><b>Não está salvando.</b> O navegador recusou guardar os seus dados neste aparelho. Baixe um backup em Ajustes para não perder o que anotou.</p></div>`;
+  return '';
+}
+function mudar(fn, msg, comDesfazer = true) {
+  const antes = JSON.stringify(S);
+  fn(); salvar(); render();
+  if (msg) toast(msg, comDesfazer ? () => { S = JSON.parse(antes); salvar(); render(); refazerFolha(); } : null);
+}
+
+/* ---------- nuvem: o mesmo painel em vários aparelhos ----------
+   A conta é um código de 20 letras (100 bits sorteados no aparelho). Dele saem,
+   por SHA-256, o número da conta, a senha que o servidor confere e a chave AES
+   que cifra os dados. O servidor só guarda o embrulho cifrado: sem o código,
+   ninguém lê, nem quem cuida do servidor. Cada aparelho guarda a última versão
+   que sincronizou (a "base") e junta as mudanças dos dois lados a partir dela. */
+const SERVIDOR_PADRAO = 'https://painel-servidor.jgg190310.workers.dev';
+const K_NUVEM = 'painel:nuvem', K_BASE = 'painel:nuvem:base', K_SERV = 'painel:servidor', K_CAL = 'painel:cal', K_AG = 'painel:agendas';
+const SO_DO_APARELHO = ['salvoEm', 'boasVindas'];
+const lsLer = k => { try { return localStorage.getItem(k); } catch (e) { return null; } };
+const lsGravar = (k, v) => { try { if (v == null) localStorage.removeItem(k); else localStorage.setItem(k, v); } catch (e) { /* cheio ou bloqueado */ } };
+const servidor = () => (lsLer(K_SERV) || SERVIDOR_PADRAO).replace(/\/+$/, '');
+let nuvem = null, baseNuvem = null, chavesCache = null, infoServidor = null;
+const sinc = { rodando: null, pendente: false, timer: 0 };
+
+const B32 = '0123456789ABCDEFGHJKMNPQRSTVWXYZ';
+const novoCodigo = () => [...crypto.getRandomValues(new Uint8Array(20))].map(x => B32[x & 31]).join('');
+function limparCodigo(s) {
+  const c = String(s || '').toUpperCase().replace(/[^0-9A-Z]/g, '').replace(/O/g, '0').replace(/[IL]/g, '1');
+  return c.length === 20 && [...c].every(x => B32.includes(x)) ? c : '';
+}
+const fmtCodigo = c => String(c || '').replace(/(.{4})(?=.)/g, '$1-');
+const b64 = u => { let s = ''; for (let i = 0; i < u.length; i += 0x8000) s += String.fromCharCode.apply(null, u.subarray(i, i + 0x8000)); return btoa(s); };
+const deB64 = s => Uint8Array.from(atob(s), c => c.charCodeAt(0));
+const b64url = u => b64(u).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+const novoToken = () => b64url(crypto.getRandomValues(new Uint8Array(16)));
+/* hash curto e estável (cyrb53), para ids e para saber se algo mudou */
+function hashTexto(str) {
+  let h1 = 0xdeadbeef, h2 = 0x41c6ce57;
+  for (let i = 0; i < str.length; i++) { const c = str.charCodeAt(i); h1 = Math.imul(h1 ^ c, 2654435761); h2 = Math.imul(h2 ^ c, 1597334677); }
+  h1 = Math.imul(h1 ^ (h1 >>> 16), 2246822507) ^ Math.imul(h2 ^ (h2 >>> 13), 3266489909);
+  h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507) ^ Math.imul(h1 ^ (h1 >>> 13), 3266489909);
+  return (4294967296 * (2097151 & h2) + (h1 >>> 0)).toString(36);
+}
+const temCripto = () => !!(window.isSecureContext && crypto?.subtle);
+async function chavesDe(codigo) {
+  if (!temCripto()) throw new Error('Este navegador não deixa cifrar os dados. Abra o painel pelo endereço com https.');
+  const dig = async s => new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(s)));
+  const id = [...(await dig('painel:id:' + codigo))].map(x => x.toString(16).padStart(2, '0')).join('').slice(0, 32);
+  const auth = b64url(await dig('painel:auth:' + codigo));
+  const chave = await crypto.subtle.importKey('raw', await dig('painel:chave:' + codigo), 'AES-GCM', false, ['encrypt', 'decrypt']);
+  return { id, auth, chave };
+}
+async function chaves() {
+  if (!chavesCache || chavesCache.codigo !== nuvem.codigo) chavesCache = { codigo: nuvem.codigo, ...(await chavesDe(nuvem.codigo)) };
+  return chavesCache;
+}
+const passaPor = (bytes, fluxo) => new Response(new Blob([bytes]).stream().pipeThrough(fluxo)).arrayBuffer().then(b => new Uint8Array(b));
+async function cifrar(txt, chave) {
+  let bytes = new TextEncoder().encode(txt), tipo = 'p1';
+  if (typeof CompressionStream === 'function') { try { bytes = await passaPor(bytes, new CompressionStream('gzip')); tipo = 'g1'; } catch (e) { /* vai sem comprimir */ } }
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const ct = new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, chave, bytes));
+  return `${tipo}.${b64(iv)}.${b64(ct)}`;
+}
+async function decifrar(s, chave) {
+  const [tipo, iv, ct] = String(s || '').split('.');
+  let bytes;
+  try { bytes = new Uint8Array(await crypto.subtle.decrypt({ name: 'AES-GCM', iv: deB64(iv) }, chave, deB64(ct))); }
+  catch (e) { throw new Error('Não consegui abrir os dados da nuvem com este código.'); }
+  if (tipo === 'g1') {
+    if (typeof DecompressionStream !== 'function') throw new Error('Atualize o navegador para abrir os dados da nuvem.');
+    bytes = await passaPor(bytes, new DecompressionStream('gzip'));
+  }
+  return new TextDecoder().decode(bytes);
+}
+
+async function api(caminho, { metodo = 'GET', auth, id, corpo, aceitar = [] } = {}) {
+  const h = {};
+  if (auth) h['x-cofre-auth'] = auth;
+  if (id) h['x-cofre-id'] = id;
+  if (corpo) h['content-type'] = 'application/json';
+  let res;
+  try {
+    res = await fetch(servidor() + caminho, { method: metodo, headers: h, body: corpo ? JSON.stringify(corpo) : undefined, cache: 'no-store', signal: AbortSignal.timeout ? AbortSignal.timeout(30000) : undefined });
+  } catch (e) { throw new Error(navigator.onLine === false ? 'Sem internet agora.' : 'Não consegui falar com o servidor.'); }
+  let d = {};
+  try { d = await res.json(); } catch (e) { /* sem corpo */ }
+  if (res.ok || aceitar.includes(res.status)) return { ...d, status: res.status };
+  throw Object.assign(new Error(d.erro || `O servidor respondeu com erro ${res.status}.`), { status: res.status });
+}
+async function conferirServidor() {
+  try { const r = await api('/ping'); infoServidor = { ok: !!r.ok, ia: !!r.ia }; }
+  catch (e) { infoServidor = { ok: false, ia: false, erro: e.message }; }
+  return infoServidor;
+}
+
+/* --- juntar as mudanças: base (última sincronizada), local e remoto --- */
+function mesmo(a, b) {
+  if (a === b) return true;
+  if (typeof a !== 'object' || typeof b !== 'object' || !a || !b || Array.isArray(a) !== Array.isArray(b)) return false;
+  const ka = Object.keys(a), kb = Object.keys(b);
+  return ka.length === kb.length && ka.every(k => Object.prototype.hasOwnProperty.call(b, k) && mesmo(a[k], b[k]));
+}
+const ehObj = x => !!x && typeof x === 'object' && !Array.isArray(x);
+const listaComIds = xs => Array.isArray(xs) && xs.every(x => ehObj(x) && typeof x.id === 'string');
+function mesclar(b, l, r) {
+  if (mesmo(l, r)) return l;
+  if (b !== undefined && mesmo(b, l)) return r;
+  if (b !== undefined && mesmo(b, r)) return l;
+  if (listaComIds(l) && listaComIds(r)) return mesclarLista(listaComIds(b) ? b : [], l, r);
+  if (ehObj(l) && ehObj(r)) {
+    const bo = ehObj(b) ? b : null, out = {};
+    for (const k of new Set([...Object.keys(l), ...Object.keys(r)])) {
+      const bv = bo ? bo[k] : undefined;
+      if (k in l && k in r) out[k] = mesclar(bv, l[k], r[k]);
+      else { const v = k in l ? l[k] : r[k]; if (!(bo && k in bo && mesmo(bv, v))) out[k] = v; } // apagado de um lado e intocado do outro: fica apagado
+    }
+    return out;
+  }
+  return l; // mexeram no mesmo valor nos dois aparelhos: vale o deste
+}
+function mesclarLista(b, l, r) {
+  const B = new Map(b.map(x => [x.id, x])), L = new Map(l.map(x => [x.id, x])), R = new Map(r.map(x => [x.id, x])), out = [];
+  for (const id of [...L.keys(), ...[...R.keys()].filter(k => !L.has(k))]) {
+    const bx = B.get(id), lx = L.get(id), rx = R.get(id);
+    if (lx && rx) { out.push(mesclar(bx, lx, rx)); continue; }
+    const so = lx || rx;
+    if (bx && mesmo(bx, so)) continue; // apagado num aparelho e não mexido no outro
+    out.push(so); // novo, ou mudado num lado e apagado no outro: guarda
+  }
+  return out;
+}
+/* a mesma reserva do Airbnb trazida por dois aparelhos ao mesmo tempo vira uma só */
+function arrumarMescla(s) {
+  const vistos = new Map();
+  s.reservas = (s.reservas || []).filter(r => {
+    if (!r.uid) return true;
+    const k = `${r.imovel}|${r.uid}`, outra = vistos.get(k);
+    if (!outra) { vistos.set(k, r); return true; }
+    if (!outra.total && r.total) Object.assign(outra, r, { id: outra.id });
+    return false;
+  });
+  return s;
+}
+const paraNuvem = s => { const o = JSON.parse(JSON.stringify(s)); for (const k of SO_DO_APARELHO) delete o[k]; return o; };
+function aplicarNoAparelho(alvo) {
+  S = migrar(JSON.parse(JSON.stringify(alvo))); // cópia: a base guardada não pode mudar junto com o painel
+  S.boasVindas = false;
+  aplicando = true; salvar(); aplicando = false;
+  render();
+}
+
+function guardarNuvem() {
+  const txt = nuvem ? JSON.stringify(nuvem) : null;
+  lsGravar(K_NUVEM, txt);
+  idbGravar(txt || '', K_NUVEM).catch(() => {});
+}
+function guardarBase() { idbGravar(baseNuvem ? JSON.stringify(baseNuvem) : '', K_BASE).catch(() => {}); }
+async function carregarNuvem() {
+  let n = lerJSON(lsLer(K_NUVEM));
+  if (!n) { try { n = lerJSON(await comPrazo(idbLer(K_NUVEM), 2000)); } catch (e) { /* sem IndexedDB */ } }
+  if (!n || !limparCodigo(n.codigo)) return;
+  nuvem = { codigo: limparCodigo(n.codigo), versao: Number(n.versao) || 0, ultimo: Number(n.ultimo) || 0, erro: String(n.erro || '') };
+  try { baseNuvem = lerJSON(await comPrazo(idbLer(K_BASE), 2000)); } catch (e) { baseNuvem = null; }
+}
+
+function agendarSinc(ms = 2000) {
+  if (!nuvem) return;
+  clearTimeout(sinc.timer);
+  sinc.timer = setTimeout(() => { sincronizar(); }, ms);
+}
+const ADIADO = 'adiado';
+function sincronizar() {
+  if (!nuvem || !pronto || S.boasVindas || S.exemplo) return Promise.resolve();
+  if (sinc.rodando) { sinc.pendente = true; return sinc.rodando; }
+  clearTimeout(sinc.timer);
+  mostrarEstadoNuvem();
+  sinc.rodando = (async () => {
+    try { await passoSinc(); if (nuvem) { nuvem.erro = ''; nuvem.ultimo = Date.now(); } }
+    catch (e) { if (e.message === ADIADO) sinc.pendente = true; else if (nuvem) nuvem.erro = e.message || 'Não sincronizou.'; }
+    finally {
+      if (nuvem) guardarNuvem();
+      sinc.rodando = null; mostrarEstadoNuvem();
+      if (sinc.pendente && nuvem && !dlg.open) { sinc.pendente = false; agendarSinc(400); } // com folha aberta, espera ela fechar
+    }
+    if (nuvem && !nuvem.erro) publicarAgendas().catch(() => {});
+  })();
+  return sinc.rodando;
+}
+async function passoSinc() {
+  const k = await chaves();
+  for (let tentativa = 0; tentativa < 4; tentativa++) {
+    const r = await api(`/cofre/${k.id}?desde=${nuvem.versao || 0}`, { auth: k.auth, aceitar: [404] });
+    if (!nuvem) return; // desligaram a nuvem no meio do caminho
+    if (r.status === 404 && nuvem.versao > 0) throw new Error('Esta conta foi apagada da nuvem. Desligue este aparelho em Ajustes.');
+    const versaoR = r.status === 404 ? 0 : r.versao;
+    const remoto = r.dados ? JSON.parse(await decifrar(r.dados, k.chave)) : null;
+    if (!nuvem) return;
+    const local = paraNuvem(S);
+    const alvo = remoto ? paraNuvem(migrar(arrumarMescla(mesclar(baseNuvem ?? undefined, local, remoto)))) : local;
+    if (!mesmo(alvo, local)) {
+      if (dlg.open) throw new Error(ADIADO); // não troca os dados por baixo de uma folha aberta
+      aplicarNoAparelho(alvo);
+    }
+    const naNuvem = remoto ?? (r.status === 404 ? null : baseNuvem);
+    if (naNuvem && mesmo(alvo, naNuvem)) { nuvem.versao = versaoR; baseNuvem = alvo; guardarBase(); return; }
+    const env = await api(`/cofre/${k.id}`, { metodo: 'PUT', auth: k.auth, corpo: { base: versaoR, dados: await cifrar(JSON.stringify(alvo), k.chave) }, aceitar: [409] });
+    if (env.status === 409) continue; // outro aparelho gravou no meio do caminho: busca de novo
+    if (!nuvem) return;
+    nuvem.versao = env.versao; baseNuvem = alvo; guardarBase();
+    return;
+  }
+  throw new Error('Muitas mudanças ao mesmo tempo. Tento de novo daqui a pouco.');
+}
+
+async function criarConta() {
+  if (S.exemplo) throw new Error('Comece do zero antes de ligar a nuvem: o exemplo não vai para a conta.');
+  const codigo = novoCodigo(), k = await chavesDe(codigo), dados = paraNuvem(S);
+  const r = await api(`/cofre/${k.id}`, { metodo: 'PUT', auth: k.auth, corpo: { base: 0, dados: await cifrar(JSON.stringify(dados), k.chave) }, aceitar: [409] });
+  if (r.status === 409) throw new Error('Deu um azar raro: esse código já existe. Tente de novo.');
+  nuvem = { codigo, versao: r.versao, ultimo: Date.now(), erro: '' };
+  chavesCache = { codigo, ...k }; baseNuvem = dados;
+  guardarNuvem(); guardarBase(); lsGravar(K_AG, null);
+}
+async function entrarConta(codigo, modo) {
+  const k = await chavesDe(codigo);
+  const r = await api(`/cofre/${k.id}`, { auth: k.auth, aceitar: [404] });
+  if (r.status === 404) throw new Error('Não achei nenhuma conta com esse código. Confira as letras.');
+  const remoto = JSON.parse(await decifrar(r.dados, k.chave));
+  nuvem = { codigo, versao: r.versao, ultimo: Date.now(), erro: '' };
+  chavesCache = { codigo, ...k };
+  lsGravar(K_AG, null);
+  baseNuvem = remoto;
+  guardarNuvem(); guardarBase();
+  // juntar: sem base em comum, nada some e o que está nos dois lados fica uma vez só
+  aplicarNoAparelho(modo === 'juntar' ? paraNuvem(migrar(arrumarMescla(mesclar(undefined, paraNuvem(S), remoto)))) : remoto);
+  agendarSinc(300);
+}
+function desligarNuvem() {
+  clearTimeout(sinc.timer);
+  nuvem = null; baseNuvem = null; chavesCache = null;
+  guardarNuvem(); guardarBase(); lsGravar(K_AG, null);
+}
+function mostrarEstadoNuvem() {
+  const el = $('#nuvem-estado'); if (!el) return;
+  const e = estadoNuvem();
+  el.className = `estado-nuvem e-${e.k}`; el.querySelector('span').textContent = e.txt;
+}
+function quando(ms) {
+  if (!ms) return '';
+  const d = new Date(ms), dia = iso(d), hm = `${pad(d.getHours())}:${pad(d.getMinutes())}`;
+  if (Date.now() - ms < 90 * 1000) return 'agora há pouco';
+  return dia === hoje() ? `hoje às ${hm}` : dia === addDias(hoje(), -1) ? `ontem às ${hm}` : `${rotData(dia)} às ${hm}`;
+}
+function estadoNuvem() {
+  if (!nuvem) return { k: 'off', txt: 'Desligada' };
+  if (sinc.rodando) return { k: 'vai', txt: 'Sincronizando…' };
+  if (nuvem.erro) return { k: 'erro', txt: nuvem.erro };
+  return { k: 'ok', txt: nuvem.ultimo ? `Sincronizado ${quando(nuvem.ultimo)}` : 'Ligada' };
+}
+const linkConvite = () => `${location.origin}${location.pathname}#entrar=${fmtCodigo(nuvem.codigo)}`;
+
+/* --- agendas: o painel vira um calendário (.ics) que o Airbnb e o Booking leem --- */
+async function publicarAgendas() {
+  if (!nuvem || S.exemplo) return;
+  const k = await chaves(), corte = addDias(hoje(), -1), agendas = {};
+  for (const im of S.imoveis) {
+    if (!im.agenda) continue;
+    const eventos = S.reservas.filter(r => ativa(r) && r.imovel === im.id && r.saida >= corte && r.saida > r.entrada)
+      .sort((a, b) => a.entrada.localeCompare(b.entrada)).slice(0, 2000).map(r => [r.entrada, r.saida, r.canal || 'outro']);
+    agendas[im.agenda] = { nome: 'Painel do imóvel', eventos };
+  }
+  const marca = `${chavesCache.id}:${hashTexto(JSON.stringify(agendas))}`;
+  if (lsLer(K_AG) === marca) return;
+  await api(`/cofre/${k.id}/agendas`, { metodo: 'PUT', auth: k.auth, corpo: { agendas } });
+  lsGravar(K_AG, marca);
+}
+const linkAgenda = (im, sem) => `${servidor()}/agenda/${im.agenda}.ics${sem ? `?sem=${sem}` : ''}`;
+
+/* --- calendários do Airbnb e do Booking, buscados sozinhos a cada 30 minutos --- */
+const HOSTS_ICS = ['airbnb.com', 'airbnb.com.br', 'airbnb.pt', 'booking.com', 'vrbo.com', 'homeaway.com', 'expedia.com', 'hotels.com', 'tripadvisor.com', 'google.com', 'googleusercontent.com', 'icloud.com', 'outlook.com', 'live.com', 'office365.com', 'hostfully.com', 'temporadalivre.com', 'decolar.com', 'hospedin.com', 'stays.net'];
+function urlCalendario(txt) {
+  let s = String(txt || '').trim().replace(/^webcals?:\/\//i, 'https://');
+  if (!/^https?:\/\//i.test(s) && /^[\w.-]+\.[a-z]{2,}\//i.test(s)) s = 'https://' + s;
+  let u; try { u = new URL(s); } catch (e) { return { erro: 'Isso não parece um link. Copie o link inteiro, começando com https://' }; }
+  if (u.protocol !== 'https:') return { erro: 'O link precisa começar com https://' };
+  const host = u.hostname.toLowerCase();
+  if (!HOSTS_ICS.some(h => host === h || host.endsWith('.' + h))) return { erro: 'Por enquanto o painel busca calendários do Airbnb, Booking, Vrbo, Google e alguns outros. Esse endereço não está na lista.' };
+  const canal = /(^|\.)airbnb\./.test(host) ? 'airbnb' : /(^|\.)booking\.com$/.test(host) ? 'booking' : '';
+  return { url: u.href, host, canal };
+}
+const lerCalStatus = () => lerJSON(lsLer(K_CAL)) || {};
+const gravarCalStatus = st => lsGravar(K_CAL, JSON.stringify(st));
+async function buscarICSRemoto(url) {
+  let res;
+  try { res = await fetch(`${servidor()}/ics?url=${encodeURIComponent(url)}`, { cache: 'no-store', signal: AbortSignal.timeout ? AbortSignal.timeout(40000) : undefined }); }
+  catch (e) { throw new Error(navigator.onLine === false ? 'Sem internet agora.' : 'Não consegui falar com o servidor.'); }
+  if (!res.ok) { let d = {}; try { d = await res.json(); } catch (e) { /* texto */ } throw new Error(d.erro || `Erro ${res.status} ao buscar o calendário.`); }
+  return res.text();
+}
+let buscandoCal = null;
+function atualizarCalendarios({ forcar = false, so = '', avisar = false } = {}) {
+  if (buscandoCal) return buscandoCal;
+  buscandoCal = (async () => {
+    if (!nuvem || S.exemplo || !pronto || S.boasVindas) return null;
+    const st = lerCalStatus(), agora = Date.now(), fila = [];
+    for (const im of S.imoveis) for (const c of im.calendarios || []) {
+      if (so && c.id !== so) continue;
+      const x = st[c.id];
+      if (forcar || so || !x || agora - (x.em || 0) > 30 * 60 * 1000) fila.push({ imovel: im.id, c });
+    }
+    if (!fila.length) return null;
+    const lidos = [];
+    for (const { imovel, c } of fila) {
+      try {
+        const eventos = lerICS(await buscarICSRemoto(c.url));
+        lidos.push({ imovel, c, eventos });
+        st[c.id] = { em: Date.now(), ok: Date.now(), erro: '', n: eventos.length, falhas: 0 };
+      } catch (e) { st[c.id] = { ...(st[c.id] || {}), em: Date.now(), erro: e.message, falhas: (st[c.id]?.falhas || 0) + 1 }; }
+    }
+    gravarCalStatus(st);
+    return lidos;
+  })();
+  return buscandoCal.then(lidos => { buscandoCal = null; if (lidos) aplicarCalendarios(lidos, avisar); else refazerCal(); return lidos; }, e => { buscandoCal = null; refazerCal(); throw e; });
+}
+const folhaDeCal = () => dlg.open && !!$('#folha-form[data-form="calendarios"]', dlg);
+const refazerCal = () => { if (folhaDeCal()) refazerFolha(); else if (ui.aba === 'ajustes' && !dlg.open && !S.boasVindas) render(); };
+let calPendente = null;
+function aplicarCalendarios(lidos, avisar = false) {
+  // com outra folha aberta (uma reserva sendo editada, por exemplo), espera ela fechar
+  if (dlg.open && !folhaDeCal()) { calPendente = (calPendente || []).concat(lidos); return; }
+  let novos = 0, mudaram = 0, sairam = 0;
+  const canais = new Set(), t = hoje();
+  const antes = JSON.stringify(S.reservas);
+  aplicando = true; // um só salvar no fim
+  for (const { imovel, c, eventos } of lidos) {
+    if (!imovelPor(imovel) || !(imovelPor(imovel).calendarios || []).some(x => x.id === c.id)) continue;
+    const p = planoICS(eventos, imovel, c.canal, c.id);
+    for (const n of p.novos) S.reservas.push(n);
+    for (const [r, ev] of p.mudaram) { r.entrada = ev.entrada; r.saida = ev.saida; const lim = limpezaDa(r); if (lim && !lim.feita) lim.data = ev.saida; }
+    for (const [r, id] of p.ligar) { r.uid = id; r.fonte = c.id; }
+    novos += p.novos.filter(r => !r.bloqueio).length; mudaram += p.mudaram.length;
+    if (p.novos.length || p.mudaram.length) canais.add((CANAIS[c.canal] || CANAIS.outro).nome);
+    // o que sumiu do calendário: reserva futura cancelada, bloqueio apagado
+    if (!eventos.length) continue; // calendário vazio de repente: melhor não cancelar nada
+    const vivos = new Set(eventos.map(ev => ev.uid || `${ev.entrada}/${ev.saida}`));
+    for (const r of S.reservas.filter(x => x.fonte === c.id && x.imovel === imovel && ativa(x) && x.entrada > t && !vivos.has(x.uid))) {
+      if (r.bloqueio) { S.reservas = S.reservas.filter(x => x.id !== r.id); continue; }
+      r.status = 'cancelada';
+      r.obs = `${r.obs ? r.obs + '\n' : ''}Saiu do calendário do ${(CANAIS[c.canal] || CANAIS.outro).nome} em ${rotDataBR(t)}.`;
+      S.tarefas = S.tarefas.filter(x => !(x.reserva === r.id && !x.feita));
+      sairam++; canais.add((CANAIS[c.canal] || CANAIS.outro).nome);
+    }
+  }
+  aplicando = false;
+  if (JSON.stringify(S.reservas) === antes) {
+    refazerCal();
+    if (avisar) toast(lidos.length ? 'Nada novo nos calendários.' : 'Não consegui buscar o calendário. Veja o aviso na lista.');
+    return;
+  }
+  salvar(); render(); if (folhaDeCal()) refazerFolha();
+  const partes = [];
+  if (novos) partes.push(plural(novos, 'reserva nova', 'reservas novas'));
+  if (mudaram) partes.push(plural(mudaram, 'mudou de data', 'mudaram de data'));
+  if (sairam) partes.push(plural(sairam, 'cancelada', 'canceladas'));
+  if (partes.length) toast(`${lista([...canais])}: ${lista(partes)}.`);
+}
+
+/* --- resumo do dia escrito pela IA (Claude), com os números do painel --- */
+let iaPedindo = null, iaErro = '';
+const primeiroNome = r => r.bloqueio ? 'bloqueio' : comoChamar(r.hospede);
+function vaosLivres(imId, de, dias) {
+  const out = []; let ini = null;
+  for (let i = 0; i <= dias; i++) {
+    const d = addDias(de, i);
+    const ocupado = i < dias && S.reservas.some(r => ativa(r) && r.imovel === imId && r.entrada <= d && d < r.saida);
+    if (!ocupado && i < dias) { if (ini === null) ini = d; }
+    else if (ini !== null) { out.push({ de: ini, ate: d, noites: difDias(d, ini) }); ini = null; }
+  }
+  return out;
+}
+function fatosIA() {
+  const t = hoje(), amanha = addDias(t, 1), ym = mesDe(t), d = parse(t);
+  const rs = S.reservas.filter(ehReserva);
+  const ev = r => ({ hospede: primeiroNome(r), imovel: nomeImovel(r.imovel), entrada: r.entrada, saida: r.saida, noites: noites(r), pessoas: r.pessoas || 0, canal: canalDe(r).nome, valor: r.total || 0, falta_receber: falta(r), limpeza_marcada: !!limpezaDa(r) });
+  const m = resumoMes(ym), oc = ocupacao(ym), ant = resumoMes(addMes(ym, -1)), passado = resumoMes(addMes(ym, -12));
+  const nomes = new Map(S.reservas.map(r => [r.id, r]));
+  const al = alertas().map(a => { const r = nomes.get(a.id); let txt = `${a.titulo} (${a.sub})`; if (r?.hospede) txt = txt.split(r.hospede).join(primeiroNome(r)); return txt; });
+  return {
+    hoje: `${DIAS[d.getDay()]}, ${t}`,
+    dono: String(S.perfil.nome || '').trim().split(/\s+/)[0] || '',
+    imoveis: S.imoveis.map(im => ({ nome: im.nome, cidade: im.cidade || '', diaria_padrao: im.diaria || 0, hora_entrada: im.entradaHora || '', hora_saida: im.saidaHora || '' })),
+    mes: { nome: MESES[d.getMonth()], valor_reservas: Math.round(m.bruto), liquido_apos_taxas: Math.round(m.liquido), despesas: Math.round(m.desp), lucro: Math.round(m.lucro), ocupacao_pct: Math.round(oc.p * 100), noites_ocupadas: oc.noites, noites_no_mes: oc.total, meta: S.perfil.meta || 0, mes_anterior_valor: Math.round(ant.bruto), mesmo_mes_ano_passado_valor: Math.round(passado.bruto) },
+    entram_hoje: rs.filter(r => r.entrada === t).map(ev),
+    saem_hoje: rs.filter(r => r.saida === t).map(ev),
+    hospedados_agora: rs.filter(r => r.entrada < t && t < r.saida).map(ev),
+    entram_amanha: rs.filter(r => r.entrada === amanha).map(ev),
+    saem_amanha: rs.filter(r => r.saida === amanha).map(ev),
+    entradas_proximos_7_dias: rs.filter(r => r.entrada > amanha && r.entrada <= addDias(t, 7)).map(ev),
+    alertas: al.slice(0, 12),
+    tarefas_de_hoje: S.tarefas.filter(x => !x.feita && x.data === t).map(x => x.titulo),
+    tarefas_atrasadas: S.tarefas.filter(x => !x.feita && x.data && x.data < t).length,
+    noites_livres_proximos_30_dias: S.imoveis.map(im => ({ imovel: im.nome, periodos: vaosLivres(im.id, t, 30).slice(0, 6) })),
+    feriados_e_datas_fortes: datasFortes(t, 4).map(f => ({ nome: f.nome, de: f.data, ate: f.fim })),
+  };
+}
+const chaveFatos = () => hashTexto(JSON.stringify(fatosIA()));
+const iaLigada = () => !!(nuvem && S.perfil.ia !== false && !S.exemplo && S.imoveis.length && infoServidor?.ia);
+function pedirResumoIA({ forcar = false } = {}) {
+  if (iaPedindo || !iaLigada()) return iaPedindo;
+  const fatos = fatosIA(), chave = hashTexto(JSON.stringify(fatos)), t = hoje(), atual = S.ia;
+  if (!forcar && atual?.dia === t && (atual.chave === chave || Date.now() - (atual.em || 0) < 3 * 3600 * 1000)) return null;
+  iaErro = '';
+  iaPedindo = (async () => {
+    try {
+      const k = await chaves();
+      const r = await api('/ia', { metodo: 'POST', id: k.id, auth: k.auth, corpo: { fatos } });
+      if (!r.resumo) throw new Error('A IA não mandou o resumo.');
+      S.ia = { dia: t, resumo: String(r.resumo), dicas: (Array.isArray(r.dicas) ? r.dicas : []).slice(0, 3).map(String), em: Date.now(), chave };
+      salvar();
+    } catch (e) { iaErro = e.message; if (forcar) toast(e.message); }
+    finally { iaPedindo = null; if (ui.aba === 'inicio' && !S.boasVindas) render(); }
+  })();
+  if (ui.aba === 'inicio' && !S.boasVindas) render();
+  return iaPedindo;
+}
+const horaDe = ms => { const d = new Date(ms); return `${pad(d.getHours())}:${pad(d.getMinutes())}`; };
+function blocoResumo() {
+  const ia = S.ia, t = hoje();
+  if (ia?.dia === t && ia.resumo && S.perfil.ia !== false) {
+    const velho = ia.chave !== chaveFatos();
+    return `<section class="resumo resumo-ia" aria-label="Resumo de hoje" aria-busy="${iaPedindo ? 'true' : 'false'}">
+      <div class="resumo-topo"><p class="rot">${ic('brilho')}Resumo da IA · ${horaDe(ia.em)}</p>${infoServidor?.ia ? `<button class="btn-mini" type="button" data-a="ia-atualizar" ${iaPedindo ? 'disabled' : ''}>${iaPedindo ? 'Escrevendo…' : 'Atualizar'}</button>` : ''}</div>
+      <p class="resumo-txt">${esc(ia.resumo)}</p>
+      ${ia.dicas?.length ? `<ul class="resumo-dicas">${ia.dicas.map(x => `<li>${esc(x)}</li>`).join('')}</ul>` : ''}
+      <p class="resumo-nota">${velho ? 'Os números mudaram depois deste resumo. ' : ''}Escrito pela IA com os números do painel. Confira antes de agir.</p>
+    </section>`;
+  }
+  const extra = iaPedindo ? `<p class="resumo-nota">${ic('brilho')}A IA está escrevendo o resumo de hoje…</p>` : iaErro && iaLigada() ? `<p class="resumo-nota">A IA não respondeu agora (${esc(iaErro)}). <button class="link" type="button" data-a="ia-atualizar">Tentar de novo</button></p>` : '';
+  return `<section class="resumo" aria-label="Resumo de hoje"><p class="rot">Resumo de hoje</p><p class="resumo-txt">${esc(resumoDia())}</p>${extra}</section>`;
+}
+
+/* ---------- contas do painel ---------- */
+const imovelPor = id => S.imoveis.find(i => i.id === id);
+const nomeImovel = id => imovelPor(id)?.nome || (id ? 'Imóvel apagado' : 'Geral');
+const reservaPor = id => S.reservas.find(r => r.id === id);
+const noites = r => Math.max(0, difDias(r.saida, r.entrada));
+const ativa = r => r.status !== 'cancelada';
+const ehReserva = r => ativa(r) && !r.bloqueio;
+const liquido = r => r2((r.total || 0) - (r.taxa || 0));
+const falta = r => Math.max(0, r2((r.total || 0) - (r.recebido || 0)));
+const emCasa = (r, d) => r.entrada <= d && d < r.saida;
+const limpezaDa = r => S.tarefas.find(x => x.reserva === r.id && x.tipo === 'limpeza');
+function noitesNoMes(r, ym) {
+  const ini = `${ym}-01`, fim = `${addMes(ym, 1)}-01`;
+  const a = r.entrada > ini ? r.entrada : ini, b = r.saida < fim ? r.saida : fim;
+  return Math.max(0, difDias(b, a));
+}
+function ocupacao(ym, imovel) {
+  const ims = imovel ? [imovel] : S.imoveis.map(i => i.id);
+  const total = diasNoMes(ym) * ims.length;
+  const n = soma(S.reservas.filter(r => ehReserva(r) && ims.includes(r.imovel)), r => noitesNoMes(r, ym));
+  return { noites: n, total, p: total ? Math.min(1, n / total) : 0 };
+}
+/* A receita de uma reserva conta inteira no mês da entrada. */
+function resumoMes(ym, imovel) {
+  const reservas = S.reservas.filter(r => ehReserva(r) && mesDe(r.entrada) === ym && (imovel === undefined || r.imovel === imovel));
+  const despesas = S.despesas.filter(d => mesDe(d.data) === ym && (imovel === undefined || (d.imovel || '') === imovel));
+  const bruto = r2(soma(reservas, r => r.total)), taxas = r2(soma(reservas, r => r.taxa)), desp = r2(soma(despesas, d => d.valor));
+  return { reservas, despesas, bruto, taxas, liquido: r2(bruto - taxas), desp, lucro: r2(bruto - taxas - desp) };
+}
+function resumoAno(ano) {
+  let bruto = 0, taxas = 0, desp = 0;
+  for (let m = 1; m <= 12; m++) { const r = resumoMes(`${ano}-${pad(m)}`); bruto += r.bruto; taxas += r.taxas; desp += r.desp; }
+  return { bruto: r2(bruto), taxas: r2(taxas), desp: r2(desp), lucro: r2(bruto - taxas - desp) };
+}
+function conflitoDe(r, lista = S.reservas) {
+  if (!ativa(r)) return null;
+  return lista.find(o => o.id !== r.id && ativa(o) && o.imovel === r.imovel && o.entrada < r.saida && r.entrada < o.saida) || null;
+}
+const vencimento = (c, ym) => `${ym}-${pad(Math.min(c.dia || 1, diasNoMes(ym)))}`;
+function statusConta(c, ym) {
+  const venc = vencimento(c, ym), despesa = S.despesas.find(d => d.id === c.pagos?.[ym]);
+  if (despesa) return { st: 'paga', venc, despesa };
+  return { st: venc < hoje() ? 'vencida' : 'aberta', venc };
+}
+function diariaEm(im, d) {
+  const e = S.epocas.filter(x => x.inicio <= d && d <= x.fim && (!x.imovel || x.imovel === im.id))
+    .sort((a, b) => (b.imovel ? 1 : 0) - (a.imovel ? 1 : 0) || difDias(a.fim, a.inicio) - difDias(b.fim, b.inicio))[0];
+  return e ? { valor: e.diaria || 0, epoca: e.nome } : { valor: im.diaria || 0, epoca: '' };
+}
+function sugestaoPreco(im, entrada, saida) {
+  let diarias = 0; const epocas = new Set();
+  for (let d = entrada; d < saida; d = addDias(d, 1)) { const x = diariaEm(im, d); diarias += x.valor; if (x.epoca) epocas.add(x.epoca); }
+  return { n: difDias(saida, entrada), diarias, total: diarias ? diarias + (im.limpeza || 0) : 0, epocas: [...epocas] };
+}
+
+/* ---------- alertas ---------- */
+const NIVEIS = { critico: 0, serio: 1, aviso: 2 };
+function alertas() {
+  const t = hoje(), out = [], vistos = new Set();
+  for (const r of S.reservas) {
+    if (!ativa(r) || r.saida < t) continue;
+    const o = conflitoDe(r);
+    if (o && !vistos.has(o.id + r.id)) {
+      vistos.add(r.id + o.id);
+      out.push({ nivel: 'critico', titulo: `Datas em conflito na ${nomeImovel(r.imovel)}`, sub: `${r.hospede} (${rotPeriodo(r.entrada, r.saida)}) e ${o.hospede} (${rotPeriodo(o.entrada, o.saida)})`, acao: 'ver-reserva', id: r.id, botao: 'Ver' });
+    }
+  }
+  for (const r of S.reservas) {
+    if (!ehReserva(r)) continue;
+    const f = falta(r);
+    if (f > 0 && r.saida < t) out.push({ nivel: 'serio', titulo: `Falta receber ${din0(f)} de ${r.hospede}`, sub: `${nomeImovel(r.imovel)} · saiu ${rotDia(r.saida).toLowerCase()}`, acao: 'pagamento', id: r.id, botao: 'Registrar' });
+    else if (f > 0 && !(r.recebido > 0) && ['direto', 'outro'].includes(r.canal) && difDias(r.entrada, t) <= 7) {
+      const d = difDias(r.entrada, t);
+      out.push({ nivel: d <= 2 ? 'serio' : 'aviso', titulo: `Reserva sem pagamento: ${r.hospede}`, sub: `${nomeImovel(r.imovel)} · ${d <= 0 ? 'já entrou' : `entra ${rotDia(r.entrada).toLowerCase()}`} · ${din0(r.total)}`, acao: 'pagamento', id: r.id, botao: 'Registrar' });
+    }
+    if (r.saida >= t && difDias(r.saida, t) <= 30 && !limpezaDa(r)) out.push({ nivel: difDias(r.saida, t) <= 2 ? 'serio' : 'aviso', titulo: `Sem limpeza marcada: saída de ${r.hospede}`, sub: `${nomeImovel(r.imovel)} · ${rotDia(r.saida).toLowerCase()}`, acao: 'marcar-limpeza', id: r.id, botao: 'Marcar' });
+  }
+  const ym = mesDe(t);
+  for (const c of S.contas) {
+    const s = statusConta(c, ym);
+    if (s.st === 'vencida') out.push({ nivel: 'serio', titulo: `Conta vencida: ${c.nome}`, sub: `${nomeImovel(c.imovel)} · venceu ${rotDia(s.venc).toLowerCase()} · ${din0(c.valor)}`, acao: 'pagar-conta', id: c.id, botao: 'Pagar' });
+    else if (s.st === 'aberta' && difDias(s.venc, t) <= 3) out.push({ nivel: 'aviso', titulo: `${c.nome} vence ${rotDia(s.venc).toLowerCase()}`, sub: `${nomeImovel(c.imovel)} · ${din0(c.valor)}`, acao: 'pagar-conta', id: c.id, botao: 'Pagar' });
+  }
+  const semValor = S.reservas.filter(r => ehReserva(r) && r.uid && !r.total && r.saida >= t).length;
+  if (semValor) out.push({ nivel: 'aviso', titulo: `${plural(semValor, 'reserva importada', 'reservas importadas')} sem valor`, sub: 'Abra cada uma e complete nome, valor e pagamento.', acao: 'ir', aba: 'reservas', botao: 'Ver' });
+  const atrasadas = S.tarefas.filter(x => !x.feita && x.data && x.data < t).length;
+  if (atrasadas) out.push({ nivel: 'aviso', titulo: `${plural(atrasadas, 'tarefa atrasada', 'tarefas atrasadas')}`, sub: 'Conclua ou mude a data.', acao: 'ir', aba: 'tarefas', botao: 'Ver' });
+  if (nuvem?.erro && Date.now() - (nuvem.ultimo || 0) > 6 * 3600 * 1000) out.push({ nivel: 'aviso', titulo: 'A nuvem não está sincronizando', sub: `${nuvem.erro}${nuvem.ultimo ? ` Última vez: ${quando(nuvem.ultimo)}.` : ''}`, acao: 'ir', aba: 'ajustes', botao: 'Ver' });
+  if (nuvem) {
+    const st = lerCalStatus();
+    for (const im of S.imoveis) for (const c of im.calendarios || []) {
+      const x = st[c.id];
+      if (x?.erro && (x.falhas || 0) >= 2) out.push({ nivel: 'aviso', titulo: `O calendário do ${(CANAIS[c.canal] || CANAIS.outro).nome} não está atualizando`, sub: `${im.nome}: ${x.erro}`, acao: 'ver-calendarios', id: im.id, botao: 'Ver' });
+    }
+  }
+  return out.sort((a, b) => NIVEIS[a.nivel] - NIVEIS[b.nivel]);
+}
+
+/* ---------- resumo do dia (regras fixas em cima dos dados, não é um modelo de IA) ---------- */
+const lista = xs => xs.length <= 1 ? xs.join('') : `${xs.slice(0, -1).join(', ')} e ${xs[xs.length - 1]}`;
+function resumoDia() {
+  const t = hoje(), ym = mesDe(t), frases = [];
+  const rs = S.reservas.filter(ehReserva);
+  const entram = rs.filter(r => r.entrada === t), saem = rs.filter(r => r.saida === t), ficam = rs.filter(r => r.entrada < t && t < r.saida);
+  const comHora = (r, campo) => { const h = imovelPor(r.imovel)?.[campo]; return `${r.hospede} (${nomeImovel(r.imovel)}${h ? `, ${h}` : ''})`; };
+  if (entram.length) frases.push(`Hoje ${entram.length === 1 ? 'entra' : 'entram'} ${lista(entram.map(r => comHora(r, 'entradaHora')))}.`);
+  if (saem.length) frases.push(`${entram.length ? 'E' : 'Hoje'} ${saem.length === 1 ? 'sai' : 'saem'} ${lista(saem.map(r => comHora(r, 'saidaHora')))}.`);
+  if (!entram.length && !saem.length) frases.push('Hoje não tem entrada nem saída.');
+  if (ficam.length) frases.push(`${lista(ficam.map(r => r.hospede))} ${ficam.length === 1 ? 'segue' : 'seguem'} na casa.`);
+  const prox = rs.filter(r => r.entrada > t).sort((a, b) => a.entrada.localeCompare(b.entrada))[0];
+  if (prox && !entram.length) frases.push(`A próxima entrada é ${rotDia(prox.entrada).toLowerCase()}: ${prox.hospede}, ${nomeImovel(prox.imovel)}.`);
+  const oc = ocupacao(ym), m = resumoMes(ym), meta = S.perfil.meta || 0;
+  let mes = `${maiuscula(MESES[parse(t).getMonth()])} está com ${pct(oc.p)} de ocupação e ${din0(m.bruto)} em reservas`;
+  if (meta > 0) mes += m.bruto >= meta ? `, acima da meta de ${din0(meta)}` : `, ${pct(m.bruto / meta)} da meta de ${din0(meta)}`;
+  frases.push(mes + '.');
+  return frases.join(' ');
+}
+
+/* ---------- hóspedes ---------- */
+const soDigitos = s => String(s || '').replace(/\D/g, '');
+const chaveHospede = r => { const f = soDigitos(r.fone); return f.length >= 8 ? 'f' + f.slice(-9) : norm(r.hospede); };
+function listaHospedes() {
+  const m = new Map();
+  for (const r of S.reservas) {
+    if (r.bloqueio) continue;
+    const k = chaveHospede(r); if (!k) continue;
+    const h = m.get(k) || { chave: k, reservas: [] };
+    h.reservas.push(r); m.set(k, h);
+  }
+  return [...m.values()].map(h => {
+    h.reservas.sort((a, b) => b.entrada.localeCompare(a.entrada));
+    const validas = h.reservas.filter(ativa);
+    h.nome = h.reservas[0].hospede; h.fone = h.reservas.find(r => r.fone)?.fone || '';
+    h.estadias = validas.length; h.total = soma(validas, r => r.total); h.noites = soma(validas, noites); h.ultima = h.reservas[0];
+    return h;
+  }).sort((a, b) => b.ultima.entrada.localeCompare(a.ultima.entrada));
+}
+
+/* ---------- mensagens prontas ---------- */
+function linkWhats(fone, texto) {
+  let f = soDigitos(fone);
+  if (f.length === 10 || f.length === 11) f = '55' + f;
+  return `https://wa.me/${f}${texto ? `?text=${encodeURIComponent(texto)}` : ''}`;
+}
+function comoChamar(nome) {
+  const n = String(nome || '').trim();
+  return /^(fam[ií]lia|grupo|casal)\b/i.test(n) || / e /.test(n) ? n : n.split(/\s+/)[0] || 'tudo bem';
+}
+const dataFalada = s => { const d = parse(s); return `${DIAS[d.getDay()]}, ${d.getDate()} de ${MESES[d.getMonth()]}`; };
+function preencher(texto, r) {
+  const im = imovelPor(r.imovel) || {};
+  const mapa = {
+    nome: comoChamar(r.hospede), imovel: im.nome || 'casa', entrada: dataFalada(r.entrada), saida: dataFalada(r.saida),
+    hora_entrada: im.entradaHora || '15:00', hora_saida: im.saidaHora || '11:00', noites: String(noites(r)),
+    total: din(r.total), recebido: din(r.recebido), falta: din(falta(r)),
+    endereco: im.endereco || '(preencha o endereço do imóvel em Ajustes)', pix: S.perfil.pix || '(preencha a sua chave Pix em Ajustes)',
+  };
+  return String(texto || '').replace(/\{(\w+)\}/g, (m, k) => (k in mapa ? mapa[k] : m));
+}
+
+/* ---------- peças da interface ---------- */
+const ui = { aba: 'inicio', mes: mesDe(hoje()), finMes: mesDe(hoje()), resSeg: 'proximas', tarTipo: '', busca: '', calScroll: null };
+const ABAS = ['inicio', 'calendario', 'reservas', 'tarefas', 'financeiro', 'ajustes'];
+
+const limita = p => Math.min(1, Math.max(0, p || 0));
+const medidor = (p, rotulo) => `<div class="medidor" role="meter" aria-label="${esc(rotulo)}" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${Math.round(limita(p) * 100)}"><span style="width:${(limita(p) * 100).toFixed(1)}%"></span></div>`;
+const pillCanal = r => r.bloqueio ? `<span class="canal">${ic('cadeado')}Bloqueado</span>` : `<span class="canal"><i class="ponto c-${esc(r.canal)}"></i>${canalDe(r).nome}</span>`;
+function tagPagamento(r) {
+  if (r.bloqueio) return '';
+  if (!ativa(r)) return `<span class="tag">Cancelada</span>`;
+  if (!r.total) return `<span class="tag">${ic('info')}Sem valor</span>`;
+  const f = falta(r);
+  if (f <= 0) return `<span class="tag tag-ok">${ic('check')}Pago</span>`;
+  return `<span class="tag tag-aviso">${ic('relogio')}${r.recebido > 0 ? `Falta ${din0(f)}` : 'A receber'}</span>`;
+}
+const vazioBox = (titulo, texto, botao, acao) => `<div class="vazio"><p class="vazio-t">${titulo}</p><p>${texto}</p>${botao ? `<button class="btn btn-sec" type="button" data-a="${acao}">${ic('mais')}${botao}</button>` : ''}</div>`;
+const cabeca = (titulo, sub = '', extra = '') => `<header class="cabeca"><div class="cabeca-txt"><h1 tabindex="-1">${titulo}</h1>${sub ? `<p class="sub">${sub}</p>` : ''}</div>${extra}</header>`;
+const bloco = (titulo, corpo, acao = '', cls = '') => `<section class="bloco ${cls}"><div class="bloco-topo"><h2>${titulo}</h2>${acao}</div>${corpo}</section>`;
+const linkAcao = (txt, acao, attrs = '') => `<button class="topo-link" type="button" data-a="${acao}" ${attrs}>${txt}${ic('dir')}</button>`;
+const navMes = (ym, acao) => `<div class="mesnav" role="group" aria-label="Mês"><button type="button" class="ic-btn" data-a="${acao}" data-d="-1" aria-label="Mês anterior">${ic('esq')}</button><span class="mesnav-m" aria-live="polite">${maiuscula(rotMes(ym))}</span><button type="button" class="ic-btn" data-a="${acao}" data-d="1" aria-label="Próximo mês">${ic('dir')}</button>${ym !== mesDe(hoje()) ? `<button type="button" class="btn-mini" data-a="${acao}" data-d="0">Hoje</button>` : ''}</div>`;
+function bannerExemplo() {
+  return `<div class="exemplo-faixa"><p><b>Você está vendo um exemplo.</b> Duas casas inventadas, para mostrar como o painel fica com dados.</p><button class="btn-mini" type="button" data-a="comecar-zero">Começar do zero</button></div>`;
+}
+function primeiroPasso() {
+  return `<section class="passo"><span class="passo-ic">${ic('casa')}</span><h2>Comece cadastrando o seu imóvel</h2><p>Com o imóvel cadastrado, você anota as reservas e o painel monta o calendário, os alertas e o financeiro sozinho.</p><button class="btn" type="button" data-a="novo-imovel">${ic('mais')}Cadastrar imóvel</button></section>`;
+}
+function itemReserva(r, comImovel = true) {
+  const d = parse(r.entrada);
+  const sub = [comImovel ? esc(nomeImovel(r.imovel)) : '', rotPeriodo(r.entrada, r.saida), plural(noites(r), 'noite', 'noites')].filter(Boolean).join(' · ');
+  return `<li><button class="item item-res ${ativa(r) ? '' : 'cancelada'}" type="button" data-a="ver-reserva" data-id="${r.id}">
+    <span class="res-dia" aria-hidden="true"><b>${d.getDate()}</b><small>${MES_C[d.getMonth()]}</small></span>
+    <span class="item-txt"><span class="item-t">${esc(r.hospede)}</span><span class="item-s">${sub}</span><span class="item-m">${pillCanal(r)}${tagPagamento(r)}</span></span>
+    ${r.bloqueio ? '' : `<span class="item-v">${r.total ? din0(r.total) : ''}</span>`}
+  </button></li>`;
+}
+function itemTarefa(x, comData = true) {
+  const t = hoje(), tp = tipoTarefa(x.tipo), atrasada = !x.feita && x.data && x.data < t;
+  const sub = [tp.nome, x.imovel ? esc(nomeImovel(x.imovel)) : '', esc(x.quem || ''), comData && x.data ? rotDia(x.data) : '', x.custo ? din0(x.custo) : ''].filter(Boolean).join(' · ');
+  return `<li class="tarefa ${x.feita ? 'feita' : ''} ${atrasada ? 'atrasada' : ''}">
+    <button class="caixa" type="button" role="checkbox" aria-checked="${x.feita ? 'true' : 'false'}" aria-label="${x.feita ? 'Desmarcar' : 'Concluir'}: ${esc(x.titulo)}" data-a="tarefa-feita" data-id="${x.id}">${ic('check')}</button>
+    <button class="tarefa-txt" type="button" data-a="editar-tarefa" data-id="${x.id}"><span class="item-t">${esc(x.titulo)}</span><span class="item-s">${ic(tp.ic)}${sub}${atrasada ? ' · atrasada' : ''}</span></button>
+  </li>`;
+}
+
+/* ---------- boas-vindas ---------- */
+function viewBoasVindas() {
+  return `<section class="bv">
+    <svg class="bv-marca" viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="9" class="marca-bg"/><g class="marca-chave"><circle cx="12.2" cy="12.2" r="4.4"/><path d="M15.4 15.4 24.2 24.2M20 20l2.7-2.7M23.2 23.2l2.3-2.3"/></g></svg>
+    <h1 tabindex="-1">O painel do seu imóvel</h1>
+    <p class="bv-sub">Calendário único, reservas, limpeza, contas e o lucro do mês, num lugar só. Você anota a reserva e o painel avisa o que falta: pagamento, limpeza, conta vencendo.</p>
+    <form id="bv-form" class="bv-form" novalidate>
+      <label class="campo"><span>Como podemos te chamar?</span><input name="nome" autocomplete="given-name" maxlength="40" placeholder="Seu nome"></label>
+      <div class="bv-botoes">
+        <button class="btn largo" type="submit" name="modo" value="zero">Começar com o meu imóvel</button>
+        <button class="btn btn-sec largo" type="submit" name="modo" value="exemplo">Ver com um exemplo</button>
+        <button class="btn btn-sec largo" type="button" data-a="entrar-conta">${ic('chave')}Já uso em outro aparelho</button>
+      </div>
+    </form>
+    <p class="bv-nota">${ic('cadeado')}Tudo fica guardado neste aparelho. Se quiser usar em mais de um, dá para ligar a nuvem depois, com os dados cifrados.</p>
+  </section>`;
+}
+
+/* ---------- início ---------- */
+function saudacao() { const h = new Date().getHours(); return h < 5 ? 'Boa noite' : h < 12 ? 'Bom dia' : h < 18 ? 'Boa tarde' : 'Boa noite'; }
+function agenda(dias = 7) {
+  const t = hoje(), out = [];
+  for (let i = 0; i < dias; i++) {
+    const d = addDias(t, i), ev = [];
+    for (const r of S.reservas) {
+      if (!ehReserva(r)) continue;
+      const im = imovelPor(r.imovel);
+      if (r.saida === d) ev.push({ k: 'sai', hora: im?.saidaHora || '', r });
+      if (r.entrada === d) ev.push({ k: 'entra', hora: im?.entradaHora || '', r });
+    }
+    const tars = S.tarefas.filter(x => !x.feita && x.data === d);
+    if (ev.length || tars.length) out.push({ d, ev: ev.sort((a, b) => a.hora.localeCompare(b.hora)), tars });
+  }
+  return out;
+}
+function blocoAlertas(al) {
+  if (!al.length) return bloco('Atenção', `<p class="tudo-ok">${ic('check')}Tudo em ordem. Nenhuma reserva sem pagamento, sem limpeza marcada ou conta vencendo.</p>`);
+  const icone = { critico: 'alerta', serio: 'alerta', aviso: 'info' };
+  return bloco('Atenção', `<ul class="alertas">${al.map(a => `<li class="alerta n-${a.nivel}">
+    <span class="alerta-ic">${ic(icone[a.nivel])}</span>
+    <div class="alerta-txt"><p class="alerta-t">${esc(a.titulo)}</p><p class="alerta-s">${esc(a.sub)}</p></div>
+    <button class="btn-mini" type="button" data-a="${a.acao}" ${a.id ? `data-id="${a.id}"` : ''} ${a.aba ? `data-aba="${a.aba}"` : ''}>${a.botao}</button>
+  </li>`).join('')}</ul>`, `<span class="conta-n" aria-label="${plural(al.length, 'alerta', 'alertas')}">${al.length}</span>`);
+}
+function viewInicio() {
+  const t = hoje(), ym = mesDe(t), d = parse(t), mesNome = MESES[d.getMonth()];
+  const cab = `<header class="cabeca"><div class="cabeca-txt"><p class="olho">${maiuscula(DIAS[d.getDay()])}, ${d.getDate()} de ${mesNome}</p><h1 tabindex="-1">${saudacao()}${S.perfil.nome ? `, ${esc(S.perfil.nome.trim().split(/\s+/)[0])}` : ''}</h1></div></header>`;
+  if (!S.imoveis.length) return cab + primeiroPasso();
+  const m = resumoMes(ym), oc = ocupacao(ym), meta = S.perfil.meta || 0;
+  const abertas = S.reservas.filter(r => ehReserva(r) && falta(r) > 0), aReceber = soma(abertas, falta);
+  const painel = `<section class="painel-mes" aria-label="${maiuscula(mesNome)} em números">
+    <div class="pm-heroi">
+      <p class="rot">Reservas de ${mesNome}</p>
+      <p class="heroi-num">${din0(m.bruto)}</p>
+      <p class="pm-sub">${m.reservas.length ? `${plural(m.reservas.length, 'reserva', 'reservas')} · ${din0(m.liquido)} depois das taxas das plataformas` : 'Nenhuma reserva com entrada neste mês ainda'}</p>
+      ${meta > 0 ? `<div class="pm-meta"><div class="pm-meta-l"><span>Meta do mês</span><button type="button" class="link" data-a="meta">${pct(m.bruto / meta)} de ${din0(meta)}</button></div>${medidor(m.bruto / meta, 'Meta do mês')}</div>`
+        : `<button type="button" class="btn-mini" data-a="meta">${ic('alvo')}Definir meta do mês</button>`}
+    </div>
+    <div class="pm-kpis">
+      <div class="kpi"><p class="rot">Ocupação</p><p class="kpi-v">${pct(oc.p)}</p>${medidor(oc.p, 'Ocupação do mês')}<p class="kpi-s">${oc.noites} de ${plural(oc.total, 'noite', 'noites')}</p></div>
+      <div class="kpi"><p class="rot">Lucro do mês</p><p class="kpi-v">${din0(m.lucro)}</p><p class="kpi-s">${m.desp ? `depois de ${din0(m.desp)} em despesas` : 'sem despesas anotadas'}</p></div>
+      <div class="kpi"><p class="rot">A receber</p><p class="kpi-v">${din0(aReceber)}</p><p class="kpi-s">${abertas.length ? `de ${plural(abertas.length, 'reserva', 'reservas')}` : 'tudo recebido'}</p></div>
+    </div>
+  </section>`;
+  const ag = agenda(7);
+  const agendaHtml = ag.length ? ag.map(g => `<div class="ag-dia"><h3>${rotDia(g.d)}${feriado(g.d) ? ` <span class="fer">${ic('estrela')}${feriado(g.d)}</span>` : ''}</h3><ul class="lista">
+      ${g.ev.map(e => `<li><button class="item" type="button" data-a="ver-reserva" data-id="${e.r.id}"><span class="item-ic k-${e.k}">${ic(e.k)}</span><span class="item-txt"><span class="item-t">${e.k === 'entra' ? 'Entra' : 'Sai'} ${esc(e.r.hospede)}</span><span class="item-s">${esc(nomeImovel(e.r.imovel))}${e.hora ? ` · ${e.k === 'entra' ? 'a partir das' : 'até as'} ${e.hora}` : ''}${e.k === 'entra' && e.r.pessoas ? ` · ${plural(e.r.pessoas, 'pessoa', 'pessoas')}` : ''}</span></span>${ic('dir', 'seta')}</button></li>`).join('')}
+      ${g.tars.map(x => itemTarefa(x, false)).join('')}
+    </ul></div>`).join('') : `<p class="calmo">Nada marcado para os próximos 7 dias.</p>`;
+  const proximas = S.reservas.filter(r => ativa(r) && r.entrada > t).sort((a, b) => a.entrada.localeCompare(b.entrada)).slice(0, 5);
+  return cab
+    + blocoResumo()
+    + painel + blocoAlertas(alertas())
+    + `<div class="duas">${bloco('Próximos 7 dias', agendaHtml, linkAcao('Calendário', 'ir', 'data-aba="calendario"'))}
+      ${bloco('Próximas reservas', proximas.length ? `<ul class="lista">${proximas.map(r => itemReserva(r)).join('')}</ul>` : vazioBox('Nenhuma reserva chegando', 'Anote a próxima reserva para ela entrar no calendário.', 'Nova reserva', 'nova-reserva'), linkAcao('Todas', 'ir', 'data-aba="reservas"'))}</div>`;
+}
+
+/* ---------- calendário ---------- */
+function rotulosBarra(r) {
+  if (r.bloqueio) return [r.hospede || 'Bloqueado', 'Bloqueado', ''];
+  const nome = String(r.hospede || '').trim(), primeiro = nome.split(/\s+/)[0] || '';
+  return [...new Set([nome, primeiro, primeiro.charAt(0)])].filter(Boolean).concat('');
+}
+function viewCalendario() {
+  const ym = ui.mes, n = diasNoMes(ym), t = hoje(), ini = `${ym}-01`, fimEx = `${addMes(ym, 1)}-01`;
+  const cab = cabeca('Calendário', 'Todas as reservas, de todos os canais, numa linha por imóvel.', navMes(ym, 'cal-mes'));
+  if (!S.imoveis.length) return cabeca('Calendário') + primeiroPasso();
+  const dias = [...Array(n)].map((_, i) => `${ym}-${pad(i + 1)}`);
+  const clsDia = d => `${[0, 6].includes(parse(d).getDay()) ? 'fds' : ''} ${d === t ? 'hoje' : ''} ${feriado(d) ? 'fer' : ''}`;
+  const topo = dias.map(d => `<div class="cal-dia ${clsDia(d)}"${feriado(d) ? ` title="${esc(feriado(d))}"` : ''}><span class="cal-dl">${DIA_L[parse(d).getDay()]}</span><span class="cal-dn">${Number(d.slice(8))}</span>${feriado(d) ? '<i class="cal-fer" aria-hidden="true"></i>' : ''}</div>`).join('');
+  const linhas = S.imoveis.map(im => {
+    const oc = ocupacao(ym, im.id);
+    const cels = dias.map(d => `<button type="button" class="cal-cel ${clsDia(d)}" data-a="nova-reserva" data-imovel="${im.id}" data-dia="${d}" aria-label="${esc(im.nome)}, ${rotDataLonga(d)}: anotar reserva"></button>`).join('');
+    const barras = S.reservas.filter(r => ativa(r) && r.imovel === im.id && r.entrada < fimEx && r.saida >= ini).sort((a, b) => a.entrada.localeCompare(b.entrada)).map(r => {
+      const a = Math.max(0, difDias(r.entrada, ini) + 0.5), b = Math.min(n, difDias(r.saida, ini) + 0.5);
+      const cls = [r.bloqueio ? 'c-bloqueio' : `c-${r.canal}`, r.entrada < ini ? 'corta-ini' : '', difDias(r.saida, ini) + 0.5 > n ? 'corta-fim' : '', conflitoDe(r) ? 'conflito' : ''].join(' ');
+      const rot = `${r.hospede}${r.bloqueio ? ' (bloqueado)' : `, ${canalDe(r).nome}`}, ${rotPeriodo(r.entrada, r.saida)}, ${plural(noites(r), 'noite', 'noites')}${conflitoDe(r) ? ', em conflito com outra reserva' : ''}`;
+      return `<button type="button" class="cal-res ${cls}" style="left:calc(${(a / n * 100).toFixed(3)}% + 1px);width:calc(${((b - a) / n * 100).toFixed(3)}% - 2px)" data-a="ver-reserva" data-id="${r.id}" data-rot="${esc(JSON.stringify(rotulosBarra(r)))}" title="${esc(rot)}" aria-label="${esc(rot)}"><span></span></button>`;
+    }).join('');
+    return `<div class="cal-nome"><span class="cal-nome-t">${esc(im.nome)}</span><span class="cal-nome-s">${pct(oc.p)} ocupado</span></div><div class="cal-faixa"><div class="cal-cels" style="--n:${n}">${cels}</div>${barras}</div>`;
+  }).join('');
+  const doMes = S.reservas.filter(r => ativa(r) && r.entrada < fimEx && r.saida > ini).sort((a, b) => a.entrada.localeCompare(b.entrada));
+  const fortes = dias.filter(feriado).map(d => `${Number(d.slice(8))} (${feriado(d)})`);
+  const legenda = `<ul class="legenda" aria-label="Legenda">${Object.entries(CANAIS).map(([k, c]) => `<li><i class="quad c-${k}"></i>${c.nome}</li>`).join('')}<li><i class="quad c-bloqueio"></i>Bloqueado</li></ul>`;
+  return cab
+    + `<section class="bloco cal-bloco"><div class="cal-rolo" id="cal-rolo" tabindex="0" role="group" aria-label="Calendário de ${rotMes(ym)}. Role para o lado para ver o mês inteiro.">
+        <div class="cal-grade" style="--n:${n}"><div class="cal-canto"></div><div class="cal-dias" style="--n:${n}">${topo}</div>${linhas}</div>
+      </div>
+      <div class="cal-pe">${legenda}${fortes.length ? `<p class="cal-fortes">${ic('estrela')}Datas fortes: ${fortes.join(', ')}</p>` : ''}</div>
+    </section>`
+    + bloco(`Reservas de ${MESES[Number(ym.slice(5)) - 1]}`, doMes.length ? `<ul class="lista">${doMes.map(r => itemReserva(r)).join('')}</ul>` : vazioBox('Mês livre', 'Nenhuma reserva neste mês. Toque num dia do calendário para anotar.', 'Nova reserva', 'nova-reserva'), `<span class="conta-n neutra">${doMes.length}</span>`);
+}
+function ajustarCalendario() {
+  const rolo = $('#cal-rolo'); if (!rolo) return;
+  for (const b of $$('.cal-res', rolo)) {
+    const sp = b.firstElementChild, cabe = b.clientWidth - 14;
+    let opcoes = []; try { opcoes = JSON.parse(b.dataset.rot || '[]'); } catch (e) { /* sem rótulo */ }
+    sp.textContent = '';
+    for (const o of opcoes) { sp.textContent = o; if (sp.offsetWidth <= cabe) break; sp.textContent = ''; }
+  }
+  if (ui.calScroll != null) { rolo.scrollLeft = ui.calScroll; return; }
+  const alvo = $('.cal-dia.hoje', rolo), nome = $('.cal-nome', rolo);
+  rolo.scrollLeft = alvo && nome ? Math.max(0, alvo.offsetLeft - nome.offsetWidth - alvo.offsetWidth * 1.5) : 0;
+}
+
+/* ---------- reservas e hóspedes ---------- */
+function viewReservas() {
+  const cab = cabeca('Reservas', 'Quem vem, quem está na casa e quem já passou por ela.');
+  if (!S.imoveis.length) return cabeca('Reservas') + primeiroPasso();
+  const segs = [['proximas', 'Próximas'], ['passadas', 'Passadas'], ['hospedes', 'Hóspedes']];
+  return cab
+    + `<div class="filtros"><div class="seg" role="tablist" aria-label="Mostrar">${segs.map(([k, n]) => `<button type="button" role="tab" aria-selected="${ui.resSeg === k}" data-a="res-seg" data-seg="${k}">${n}</button>`).join('')}</div>
+      <label class="busca">${ic('busca')}<span class="sr">Procurar</span><input id="busca-res" type="search" placeholder="Procurar por nome" value="${esc(ui.busca)}" autocomplete="off"></label></div>`
+    + `<div id="res-lista">${listaReservas()}</div>`;
+}
+function listaReservas() {
+  const t = hoje(), q = norm(ui.busca);
+  if (ui.resSeg === 'hospedes') {
+    const hs = listaHospedes().filter(h => !q || norm(h.nome).includes(q));
+    if (!hs.length) return vazioBox(q ? 'Ninguém com esse nome' : 'Ainda sem hóspedes', q ? 'Confira como o nome foi anotado na reserva.' : 'Cada pessoa que reserva aparece aqui, com o histórico de estadias.');
+    return `<section class="bloco"><ul class="lista">${hs.map(h => `<li><button class="item" type="button" data-a="ver-hospede" data-chave="${esc(h.chave)}">
+      <span class="item-ic">${ic('usuario')}</span>
+      <span class="item-txt"><span class="item-t">${esc(h.nome)}</span><span class="item-s">${plural(h.estadias, 'estadia', 'estadias')} · ${plural(h.noites, 'noite', 'noites')} · última em ${rotData(h.ultima.entrada)} ${h.ultima.entrada.slice(0, 4)}</span>${S.hospedes[h.chave]?.nota ? `<span class="item-s nota">${esc(S.hospedes[h.chave].nota)}</span>` : ''}</span>
+      <span class="item-v">${din0(h.total)}</span></button></li>`).join('')}</ul></section>`;
+  }
+  const casa = r => !q || norm(`${r.hospede} ${nomeImovel(r.imovel)}`).includes(q);
+  if (ui.resSeg === 'passadas') {
+    const rs = S.reservas.filter(r => r.saida < t && casa(r)).sort((a, b) => b.entrada.localeCompare(a.entrada));
+    if (!rs.length) return vazioBox(q ? 'Nada encontrado' : 'Nenhuma reserva passada', 'As reservas que já terminaram ficam guardadas aqui.');
+    const porMes = new Map();
+    for (const r of rs) { const k = mesDe(r.entrada); porMes.set(k, [...(porMes.get(k) || []), r]); }
+    return [...porMes].map(([ym, lst]) => bloco(maiuscula(rotMes(ym)), `<ul class="lista">${lst.map(r => itemReserva(r)).join('')}</ul>`, `<span class="conta-n neutra">${lst.length}</span>`)).join('');
+  }
+  const rs = S.reservas.filter(r => r.saida >= t && casa(r)).sort((a, b) => a.entrada.localeCompare(b.entrada));
+  if (!rs.length) return vazioBox(q ? 'Nada encontrado' : 'Nenhuma reserva por vir', q ? 'Tente outro nome.' : 'Anote a próxima reserva e ela entra no calendário e nos alertas.', q ? '' : 'Nova reserva', 'nova-reserva');
+  const agora = rs.filter(r => r.entrada <= t && ativa(r)), vem = rs.filter(r => r.entrada > t && ativa(r)), canc = rs.filter(r => !ativa(r));
+  return (agora.length ? bloco('Na casa agora', `<ul class="lista">${agora.map(r => itemReserva(r)).join('')}</ul>`) : '')
+    + (vem.length ? bloco('Chegando', `<ul class="lista">${vem.map(r => itemReserva(r)).join('')}</ul>`, `<span class="conta-n neutra">${vem.length}</span>`) : '')
+    + (canc.length ? bloco('Canceladas', `<ul class="lista">${canc.map(r => itemReserva(r)).join('')}</ul>`) : '');
+}
+
+/* ---------- tarefas ---------- */
+function viewTarefas() {
+  const t = hoje(), f = ui.tarTipo;
+  const tipos = [['', 'Todas'], ...Object.entries(TIPOS_TAREFA).map(([k, v]) => [k, v.nome])];
+  const doTipo = S.tarefas.filter(x => !f || x.tipo === f);
+  const abertas = doTipo.filter(x => !x.feita).sort((a, b) => (a.data || '9999').localeCompare(b.data || '9999') || a.titulo.localeCompare(b.titulo));
+  const grupos = [
+    ['Atrasadas', abertas.filter(x => x.data && x.data < t)],
+    ['Hoje', abertas.filter(x => x.data === t)],
+    ['Próximos dias', abertas.filter(x => x.data > t)],
+    ['Sem data', abertas.filter(x => !x.data)],
+  ].filter(g => g[1].length);
+  const feitas = doTipo.filter(x => x.feita).sort((a, b) => (b.feitaEm || '').localeCompare(a.feitaEm || '')).slice(0, 15);
+  const form = `<form class="rapido" data-form="tarefa-rapida" autocomplete="off"><label class="sr" for="tar-rapida">Nova tarefa</label>
+    <input id="tar-rapida" name="titulo" maxlength="120" placeholder="${f === 'compra' ? 'Ex.: comprar lâmpadas' : f === 'manutencao' ? 'Ex.: consertar a torneira' : 'Anotar uma tarefa'}">
+    <select name="quando" aria-label="Quando"><option value="0">Hoje</option><option value="1">Amanhã</option><option value="">Sem data</option></select>
+    <button class="btn" type="submit">Anotar</button></form>`;
+  return cabeca('Tarefas', 'Limpeza, manutenção e compras de cada imóvel.')
+    + `<div class="filtros"><div class="seg" role="tablist" aria-label="Tipo de tarefa">${tipos.map(([k, n]) => `<button type="button" role="tab" aria-selected="${f === k}" data-a="tar-tipo" data-tipo="${k}">${n}</button>`).join('')}</div></div>`
+    + form
+    + (grupos.length ? grupos.map(([nome, lst]) => bloco(nome, `<ul class="lista">${lst.map(x => itemTarefa(x, nome !== 'Hoje')).join('')}</ul>`, `<span class="conta-n ${nome === 'Atrasadas' ? '' : 'neutra'}">${lst.length}</span>`)).join('')
+      : vazioBox('Nada pendente', 'Quando você anota uma reserva, a limpeza da saída entra aqui sozinha.'))
+    + (feitas.length ? `<details class="bloco feitas"><summary><h2>Feitas</h2><span class="conta-n neutra">${feitas.length}</span></summary><ul class="lista">${feitas.map(x => itemTarefa(x)).join('')}</ul></details>` : '');
+}
+
+/* ---------- financeiro ---------- */
+function escala(max) {
+  if (!(max > 0)) return { topo: 100, passos: [0, 50, 100] };
+  const bruto = max / 3, pot = 10 ** Math.floor(Math.log10(bruto)), n = bruto / pot;
+  const passo = (n <= 1 ? 1 : n <= 2 ? 2 : n <= 2.5 ? 2.5 : n <= 5 ? 5 : 10) * pot;
+  const topo = Math.ceil(max / passo - 1e-9) * passo, passos = [];
+  for (let v = 0; v <= topo + passo / 2; v += passo) passos.push(v);
+  return { topo, passos };
+}
+const td = (rot, val, cls = '') => `<td data-r="${rot}"${cls ? ` class="${cls}"` : ''}>${val}</td>`;
+function graficoMeses(ym) {
+  const dados = [...Array(6)].map((_, i) => { const k = addMes(ym, i - 5); return { ym: k, ...resumoMes(k) }; });
+  const { topo, passos } = escala(Math.max(...dados.map(d => Math.max(d.liquido, d.desp))));
+  const alt = v => `${(Math.max(0, v) / topo * 100).toFixed(2)}%`;
+  return `<figure class="graf">
+    <div class="graf-area">
+      <div class="graf-plot">
+        ${passos.map(v => `<div class="graf-tick" style="bottom:${alt(v)}"><span>${v ? dinC(v) : 'R$ 0'}</span></div>`).join('')}
+        <div class="graf-cols">${dados.map(d => `<button type="button" class="graf-col ${d.ym === ym ? 'atual' : ''}" data-a="fin-ir-mes" data-mes="${d.ym}" aria-label="${maiuscula(rotMes(d.ym))}: receita ${din(d.liquido)}, despesas ${din(d.desp)}, lucro ${din(d.lucro)}">
+          ${d.liquido > 0 ? `<span class="graf-bar s1" style="height:${alt(d.liquido)}"></span>` : '<span class="graf-bar zero"></span>'}${d.desp > 0 ? `<span class="graf-bar s2" style="height:${alt(d.desp)}"></span>` : '<span class="graf-bar zero"></span>'}
+          <span class="graf-tip" role="tooltip"><b>${maiuscula(rotMes(d.ym))}</b><span><i class="quad s1"></i>Receita ${din0(d.liquido)}</span><span><i class="quad s2"></i>Despesas ${din0(d.desp)}</span><span class="graf-tip-l">Lucro ${din0(d.lucro)}</span></span>
+        </button>`).join('')}</div>
+      </div>
+      <div class="graf-x" aria-hidden="true">${dados.map(d => `<span class="${d.ym === ym ? 'atual' : ''}">${rotMesC(d.ym)}</span>`).join('')}</div>
+    </div>
+    <ul class="legenda"><li><i class="quad s1"></i>Receita das reservas, já sem as taxas</li><li><i class="quad s2"></i>Despesas</li></ul>
+    <details class="ver-tabela"><summary>Ver em tabela</summary><div class="tabela-rolo"><table class="tabela empilha"><thead><tr><th>Mês</th><th>Receita</th><th>Despesas</th><th>Lucro</th></tr></thead><tbody>
+      ${dados.map(d => `<tr><th scope="row">${maiuscula(rotMes(d.ym))}</th>${td('Receita', din(d.liquido))}${td('Despesas', din(d.desp))}${td('Lucro', din(d.lucro), d.lucro < 0 ? 'negativo' : '')}</tr>`).join('')}
+    </tbody></table></div></details>
+  </figure>`;
+}
+function viewFinanceiro() {
+  const ym = ui.finMes, m = resumoMes(ym), ano = ym.slice(0, 4), a = resumoAno(ano), meta = S.perfil.meta || 0, mesNome = MESES[Number(ym.slice(5)) - 1];
+  const cab = cabeca('Financeiro', 'O que entrou, o que saiu e o que sobrou em cada mês.', navMes(ym, 'fin-mes'));
+  if (!S.imoveis.length) return cabeca('Financeiro') + primeiroPasso();
+  const painel = `<section class="painel-mes" aria-label="${maiuscula(mesNome)} em números">
+    <div class="pm-heroi">
+      <p class="rot">Lucro de ${mesNome}</p>
+      <p class="heroi-num ${m.lucro < 0 ? 'negativo' : ''}">${din0(m.lucro)}</p>
+      <p class="pm-sub">${din0(m.bruto)} em reservas, menos ${din0(m.taxas)} de taxas e ${din0(m.desp)} de despesas</p>
+      ${meta > 0 ? `<div class="pm-meta"><div class="pm-meta-l"><span>Meta de faturamento</span><button type="button" class="link" data-a="meta">${pct(m.bruto / meta)} de ${din0(meta)}</button></div>${medidor(m.bruto / meta, 'Meta de faturamento do mês')}</div>`
+        : `<button type="button" class="btn-mini" data-a="meta">${ic('alvo')}Definir meta de faturamento</button>`}
+    </div>
+    <div class="pm-kpis">
+      <div class="kpi"><p class="rot">Reservas</p><p class="kpi-v">${din0(m.bruto)}</p><p class="kpi-s">${plural(m.reservas.length, 'entrada', 'entradas')} no mês</p></div>
+      <div class="kpi"><p class="rot">Despesas</p><p class="kpi-v">${din0(m.desp)}</p><p class="kpi-s">${m.taxas ? `mais ${din0(m.taxas)} de taxas` : 'sem taxas de plataforma'}</p></div>
+      <div class="kpi"><p class="rot">Lucro em ${ano}</p><p class="kpi-v ${a.lucro < 0 ? 'negativo' : ''}">${din0(a.lucro)}</p><p class="kpi-s">de ${din0(a.bruto)} em reservas</p></div>
+    </div>
+  </section>`;
+  // contas a pagar do mês
+  const contas = S.contas.map(c => ({ c, s: statusConta(c, ym) })).sort((x, y) => x.s.venc.localeCompare(y.s.venc));
+  const contasHtml = contas.length ? `<ul class="lista">${contas.map(({ c, s }) => `<li class="item conta-linha">
+      <span class="item-ic">${ic(catDe(c.cat).ic)}</span>
+      <button class="item-txt" type="button" data-a="editar-conta" data-id="${c.id}"><span class="item-t">${esc(c.nome)}</span><span class="item-s">${esc(nomeImovel(c.imovel))} · vence dia ${c.dia} · ${din0(s.despesa ? s.despesa.valor : c.valor)}</span></button>
+      ${s.st === 'paga' ? `<span class="tag tag-ok">${ic('check')}Paga</span>` : `${s.st === 'vencida' ? `<span class="tag tag-aviso">${ic('alerta')}Vencida</span>` : ''}<button class="btn-mini" type="button" data-a="pagar-conta" data-id="${c.id}" data-mes="${ym}">Pagar</button>`}
+    </li>`).join('')}</ul>` : `<p class="calmo">Cadastre condomínio, luz, internet e IPTU uma vez. Todo mês o painel lembra do vencimento.</p>`;
+  // despesas do mês
+  const porCat = new Map();
+  for (const d of m.despesas) porCat.set(d.cat, (porCat.get(d.cat) || 0) + d.valor);
+  const cats = [...porCat].sort((x, y) => y[1] - x[1]), maior = cats[0]?.[1] || 1;
+  const rank = cats.length ? `<ul class="rank" aria-label="Despesas por categoria">${cats.map(([k, v]) => `<li><span class="rank-n">${ic(catDe(k).ic)}${catDe(k).nome}</span><span class="rank-b"><i style="width:${(v / maior * 100).toFixed(1)}%"></i></span><span class="rank-v">${din0(v)}</span></li>`).join('')}</ul>` : '';
+  const despHtml = m.despesas.length ? rank + `<ul class="lista">${m.despesas.slice().sort((x, y) => y.data.localeCompare(x.data)).map(d => `<li><button class="item" type="button" data-a="editar-despesa" data-id="${d.id}">
+      <span class="item-ic">${ic(catDe(d.cat).ic)}</span>
+      <span class="item-txt"><span class="item-t">${esc(d.desc || catDe(d.cat).nome)}</span><span class="item-s">${catDe(d.cat).nome} · ${esc(nomeImovel(d.imovel))} · ${rotData(d.data)}</span></span>
+      <span class="item-v">${din(d.valor)}</span></button></li>`).join('')}</ul>` : vazioBox('Nenhuma despesa neste mês', 'Anote limpeza, manutenção e compras para o lucro sair certo.', 'Anotar despesa', 'nova-despesa');
+  // por imóvel
+  const linhasIm = S.imoveis.map(im => ({ nome: im.nome, r: resumoMes(ym, im.id), oc: ocupacao(ym, im.id) }));
+  const geral = resumoMes(ym, '');
+  const linhaIm = (nome, r, oc) => `<tr><th scope="row">${nome}</th>${td('Reservas', din0(r.bruto))}${td('Taxas', din0(r.taxas))}${td('Despesas', din0(r.desp))}${td('Lucro', din0(r.lucro), r.lucro < 0 ? 'negativo' : '')}${td('Ocupação', pct(oc.p))}</tr>`;
+  const tabIm = `<div class="tabela-rolo"><table class="tabela empilha"><thead><tr><th>Imóvel</th><th>Reservas</th><th>Taxas</th><th>Despesas</th><th>Lucro</th><th>Ocupação</th></tr></thead><tbody>
+    ${linhasIm.map(l => linhaIm(esc(l.nome), l.r, l.oc)).join('')}
+    ${geral.desp ? `<tr><th scope="row">Geral, sem imóvel</th><td></td><td></td>${td('Despesas', din0(geral.desp))}${td('Lucro', din0(-geral.desp), 'negativo')}<td></td></tr>` : ''}
+  </tbody>${S.imoveis.length > 1 || geral.desp ? `<tfoot>${linhaIm('Total', m, ocupacao(ym))}</tfoot>` : ''}</table></div>`;
+  // canais
+  const canais = Object.keys(CANAIS).map(k => { const rs = m.reservas.filter(r => r.canal === k); return { k, n: rs.length, bruto: soma(rs, r => r.total), taxas: soma(rs, r => r.taxa) }; }).filter(c => c.n);
+  const tabCanais = canais.length ? `<div class="tabela-rolo"><table class="tabela empilha"><thead><tr><th>Canal</th><th>Reservas</th><th>Valor</th><th>Taxas</th><th>Você recebe</th></tr></thead><tbody>
+    ${canais.map(c => `<tr><th scope="row"><span class="canal"><i class="ponto c-${c.k}"></i>${CANAIS[c.k].nome}</span></th>${td('Reservas', c.n)}${td('Valor', din0(c.bruto))}${td('Taxas', din0(c.taxas))}${td('Você recebe', din0(c.bruto - c.taxas))}</tr>`).join('')}
+  </tbody></table></div>` : `<p class="calmo">Sem reservas com entrada neste mês.</p>`;
+  return cab + painel
+    + `<div class="fin-acoes"><button class="btn btn-sec" type="button" data-a="relatorio" data-mes="${ym}">${ic('doc')}Relatório de ${mesNome}</button></div>`
+    + bloco('Receita e despesa por mês', graficoMeses(ym))
+    + `<div class="duas">${bloco(`Contas de ${mesNome}`, contasHtml, linkAcao('Adicionar', 'nova-conta'))}${bloco(`Despesas de ${mesNome}`, despHtml, linkAcao('Anotar', 'nova-despesa'))}</div>`
+    + bloco('Por imóvel', tabIm)
+    + bloco('Taxas das plataformas', tabCanais, linkAcao('Mudar as taxas', 'taxas'));
+}
+
+/* ---------- ajustes ---------- */
+function viewAjustes() {
+  const temas = { sistema: 'igual ao aparelho', claro: 'claro', escuro: 'escuro' };
+  const imoveis = S.imoveis.length ? `<ul class="lista">${S.imoveis.map(im => `<li><button class="item" type="button" data-a="editar-imovel" data-id="${im.id}"><span class="item-ic">${ic('casa')}</span><span class="item-txt"><span class="item-t">${esc(im.nome)}</span><span class="item-s">${[esc(im.cidade), im.capacidade ? `até ${plural(im.capacidade, 'pessoa', 'pessoas')}` : '', im.diaria ? `diária de ${din0(im.diaria)}` : ''].filter(Boolean).join(' · ') || 'Toque para completar'}</span></span>${ic('dir', 'seta')}</button></li>`).join('')}</ul>` : `<p class="calmo">Nenhum imóvel cadastrado ainda.</p>`;
+  const epocas = S.epocas.slice().sort((a, b) => a.inicio.localeCompare(b.inicio));
+  const fortes = datasFortes(hoje(), 5);
+  const epocasHtml = (epocas.length ? `<ul class="lista">${epocas.map(e => `<li><button class="item" type="button" data-a="editar-epoca" data-id="${e.id}"><span class="item-ic">${ic('estrela')}</span><span class="item-txt"><span class="item-t">${esc(e.nome)}</span><span class="item-s">${rotPeriodo(e.inicio, e.fim)} · ${e.imovel ? esc(nomeImovel(e.imovel)) : 'todos os imóveis'}</span></span><span class="item-v">${din0(e.diaria)}</span></button></li>`).join('')}</ul>` : `<p class="calmo">Sem preço especial: vale a diária padrão de cada imóvel.</p>`)
+    + `<p class="rot rot-solto">Próximas datas fortes</p><div class="fichas">${fortes.map(f => `<button type="button" class="ficha" data-a="nova-epoca" data-nome="${esc(f.nome)}" data-inicio="${addDias(f.data, -1)}" data-fim="${addDias(f.fim, 1)}">${esc(f.nome)} · ${rotData(f.data)}</button>`).join('')}</div>`;
+  const msgs = `<ul class="lista">${S.mensagens.map(mg => `<li><button class="item" type="button" data-a="editar-modelo" data-id="${mg.id}"><span class="item-ic">${ic('balao')}</span><span class="item-txt"><span class="item-t">${esc(mg.nome)}</span><span class="item-s corta">${esc(mg.texto.split('\n')[0])}</span></span>${ic('dir', 'seta')}</button></li>`).join('')}</ul>`;
+  const chk = `<ul class="lista">${[['entrada', 'Entrada do hóspede', 'entra'], ['saida', 'Saída do hóspede', 'sai']].map(([k, n, i]) => `<li><button class="item" type="button" data-a="checklist" data-lado="${k}"><span class="item-ic">${ic(i)}</span><span class="item-txt"><span class="item-t">${n}</span><span class="item-s">${plural(S.checklist[k].length, 'item', 'itens')}</span></span>${ic('dir', 'seta')}</button></li>`).join('')}</ul>`;
+  const taxas = `<p class="calmo">${Object.entries(CANAIS).map(([k, c]) => `${c.nome} ${String(S.taxas[k] || 0).replace('.', ',')}%`).join(' · ')}. O painel usa esses números para sugerir a taxa de cada reserva. Confira com o que cada plataforma cobra de você.</p>`;
+  return cabeca('Ajustes', 'Imóveis, preços, mensagens e os seus dados.')
+    + bloco('Imóveis', imoveis, linkAcao('Adicionar', 'novo-imovel'))
+    + `<div class="duas">${bloco('Preços por época', epocasHtml, linkAcao('Adicionar', 'nova-epoca'))}${bloco('Mensagens prontas', msgs, linkAcao('Adicionar', 'novo-modelo'))}</div>`
+    + `<div class="duas">${bloco('Checklists', chk)}${bloco('Taxas das plataformas', taxas, linkAcao('Mudar', 'taxas'))}</div>`
+    + blocoNuvem()
+    + blocoCalendarios()
+    + bloco('Você', `<ul class="lista"><li><button class="item" type="button" data-a="perfil"><span class="item-ic">${ic('usuario')}</span><span class="item-txt"><span class="item-t">${esc(S.perfil.nome || 'Sem nome')}</span><span class="item-s">${S.perfil.pix ? `Pix: ${esc(S.perfil.pix)}` : 'Sem chave Pix'} · tema ${temas[S.perfil.tema] || temas.sistema}</span></span>${ic('dir', 'seta')}</button></li></ul>`)
+    + bloco('Seus dados', `<p class="calmo">${nuvem ? 'Fica guardado neste aparelho e, cifrado, na nuvem. Um backup de vez em quando não faz mal: é um arquivo que fica com você.' : 'Tudo fica guardado neste aparelho. Baixe um backup de vez em quando: se trocar de celular ou limpar o navegador, é ele que traz tudo de volta.'}</p>
+      <div class="botoes"><button class="btn btn-sec" type="button" data-a="backup">${ic('baixar')}Baixar backup</button><label class="btn btn-sec">${ic('subir')}Restaurar backup<input type="file" id="arq-backup" accept=".json,application/json" hidden></label></div>
+      <div class="botoes">${S.exemplo || nuvem ? '' : '<button class="btn-mini" type="button" data-a="carregar-exemplo">Ver com o exemplo</button>'}<button class="btn-mini perigo" type="button" data-a="comecar-zero">Apagar tudo e começar do zero</button></div>`)
+    + `<p class="rodape-app">Chave, painel do imóvel. Versão 2.</p>`;
+}
+
+/* ---------- render ---------- */
+const VIEWS = { inicio: viewInicio, calendario: viewCalendario, reservas: viewReservas, tarefas: viewTarefas, financeiro: viewFinanceiro, ajustes: viewAjustes };
+const FAB = { inicio: ['Nova reserva', 'nova-reserva'], calendario: ['Nova reserva', 'nova-reserva'], reservas: ['Nova reserva', 'nova-reserva'], tarefas: ['Nova tarefa', 'nova-tarefa'], financeiro: ['Anotar despesa', 'nova-despesa'] };
+function aplicarTema(t = S.perfil.tema) {
+  const r = document.documentElement;
+  if (t === 'claro') r.dataset.theme = 'light'; else if (t === 'escuro') r.dataset.theme = 'dark'; else delete r.dataset.theme;
+  try { localStorage.setItem('painel:tema', t || 'sistema'); } catch (e) { /* sem localStorage */ }
+}
+function render() {
+  $$('[data-a="ir"][data-nav]').forEach(a => a.setAttribute('aria-current', a.dataset.aba === ui.aba ? 'page' : 'false'));
+  const inicial = S.perfil.nome.trim().charAt(0).toUpperCase();
+  $('#avatar').innerHTML = inicial ? `<span>${esc(inicial)}</span>` : ic('ajustes');
+  document.body.classList.toggle('modo-bv', !!S.boasVindas);
+  if (!pronto) return;
+  aplicarTema();
+  const fab = $('#fab');
+  if (S.boasVindas) { $('#v').innerHTML = avisoArmazenamento() + viewBoasVindas(); fab.hidden = true; return; }
+  $('#v').innerHTML = avisoArmazenamento() + (S.exemplo ? bannerExemplo() : '') + VIEWS[ui.aba]();
+  const f = FAB[ui.aba];
+  fab.hidden = !f || !S.imoveis.length;
+  if (f) { fab.setAttribute('aria-label', f[0]); $('#fab-txt').textContent = f[0]; fab.dataset.acao = f[1]; }
+  if (ui.aba === 'calendario') ajustarCalendario();
+}
+function irPara(aba, extra = {}) {
+  if (!ABAS.includes(aba)) aba = 'inicio';
+  const mudou = ui.aba !== aba;
+  ui.aba = aba; Object.assign(ui, extra);
+  if (mudou) { ui.busca = ''; ui.calScroll = null; }
+  if (location.hash.slice(1) !== aba) history.replaceState(null, '', '#' + aba);
+  render();
+  if (mudou) { window.scrollTo(0, 0); $('#v h1')?.focus({ preventScroll: true }); }
+}
+
+/* ---------- folhas (diálogos) ---------- */
+const dlg = $('#folha');
+let aoEnviar = null, confirmarFn = null, folhaAtual = null, voltar = null;
+function folha(titulo, corpo, { enviar, rodape, cls = '', botao = 'Salvar', attrs = '', refazer = null } = {}) {
+  folhaAtual = refazer; voltar = null;
+  const molde = document.createElement('template');
+  molde.innerHTML = `<form class="folha ${cls}" id="folha-form" novalidate autocomplete="off" ${attrs}>
+    <header class="folha-topo"><h2 id="folha-t">${titulo}</h2><button type="button" class="ic-btn" data-a="fechar" aria-label="Fechar">${ic('x')}</button></header>
+    <div class="folha-corpo">${corpo}<p class="folha-erro" role="alert" hidden></p></div>
+    ${rodape ?? (enviar ? `<footer class="folha-pe"><button class="btn largo" type="submit">${botao}</button></footer>` : '')}
+  </form>`;
+  const velho = $('#folha-form', dlg);
+  if (velho) velho.replaceWith(molde.content); else dlg.prepend(molde.content);
+  dlg.setAttribute('aria-labelledby', 'folha-t');
+  aoEnviar = enviar || null;
+  if (!dlg.open) dlg.showModal();
+  acomodarToast();
+  const foco = $('[autofocus]', dlg); if (foco) setTimeout(() => foco.focus(), 30);
+}
+function fechar() { if (dlg.open) dlg.close(); aoEnviar = null; folhaAtual = null; voltar = null; acomodarToast(); }
+/* Com uma folha aberta, o resto da página fica travado: o aviso precisa estar dentro dela para o "Desfazer" funcionar. */
+function acomodarToast() {
+  const el = $('#toast'), casa = dlg.open ? dlg : document.body;
+  if (!el || el.parentNode === casa) return;
+  const visivel = !el.hidden;
+  casa.appendChild(el);
+  if (visivel && el.showPopover) { try { el.showPopover(); } catch (e) { /* sem popover */ } }
+}
+/* Abre uma folha por cima de outra e, depois de salvar, volta para a primeira. */
+function abrirDentro(fn) { const volta = dlg.open ? folhaAtual : null; fn(); voltar = volta; }
+function erro(msg) { const e = $('.folha-erro', dlg); if (!e) return; e.textContent = msg; e.hidden = false; e.scrollIntoView({ block: 'nearest' }); }
+/* Reabre a folha que está na tela com os dados novos, sem perder a posição da rolagem. */
+function refazerFolha() {
+  if (!folhaAtual || !dlg.open) return;
+  const y = $('.folha-corpo', dlg)?.scrollTop || 0, abertos = $$('details[open]', dlg).map(d => d.dataset.k);
+  folhaAtual();
+  for (const d of $$('details', dlg)) if (abertos.includes(d.dataset.k)) d.open = true;
+  const corpo = $('.folha-corpo', dlg); if (corpo) corpo.scrollTop = y;
+}
+dlg.addEventListener('click', e => { if (e.target === dlg) fechar(); });
+dlg.addEventListener('close', () => { aoEnviar = null; folhaAtual = null; voltar = null; acomodarToast(); });
+dlg.addEventListener('submit', e => {
+  e.preventDefault();
+  if (!aoEnviar) return;
+  const f = e.target, volta = voltar, ok = aoEnviar(new FormData(f), f);
+  if (ok === false) return;
+  fechar();
+  if (volta) volta();
+});
+function confirmar(titulo, texto, botao, fn) {
+  folha(titulo, `<p class="calmo">${texto}</p>`, {
+    rodape: `<footer class="folha-pe duplo"><button class="btn btn-sec" type="button" data-a="fechar">Voltar</button><button class="btn btn-perigo" type="button" data-a="confirmar-ok">${botao}</button></footer>`,
+  });
+  confirmarFn = fn;
+}
+const radios = (nome, opcoes, atual, cls = '') => opcoes.map(([v, rot]) => `<label class="opc ${cls}"><input type="radio" name="${nome}" value="${v}" ${String(v) === String(atual) ? 'checked' : ''}><span>${rot}</span></label>`).join('');
+const campo = (rot, html, dica = '') => `<label class="campo"><span>${rot}</span>${html}${dica ? `<small>${dica}</small>` : ''}</label>`;
+const opcoesImoveis = (sel, vazioRot) => (vazioRot ? `<option value="">${vazioRot}</option>` : '') + S.imoveis.map(i => `<option value="${i.id}" ${i.id === sel ? 'selected' : ''}>${esc(i.nome)}</option>`).join('');
+const pe = (id, acaoExcluir, rotExcluir = 'Excluir') => `<footer class="folha-pe ${id ? 'duplo' : ''}">${id ? `<button class="btn btn-sec perigo" type="button" data-a="${acaoExcluir}" data-id="${id}">${ic('lixo')}${rotExcluir}</button>` : ''}<button class="btn ${id ? '' : 'largo'}" type="submit">Salvar</button></footer>`;
+const inputValor = (nome, v, extra = '') => `<input name="${nome}" inputmode="decimal" placeholder="0,00" value="${numCampo(v)}" ${extra}>`;
+
+/* ---------- imóvel ---------- */
+function formImovel(id) {
+  const im = id ? imovelPor(id) : null, v = im || { nome: '', cidade: '', endereco: '', capacidade: '', diaria: 0, limpeza: 0, entradaHora: '15:00', saidaHora: '11:00', site: '' };
+  folha(im ? 'Editar imóvel' : 'Novo imóvel', `
+    ${campo('Nome do imóvel', `<input name="nome" maxlength="60" required placeholder="Ex.: Casa da Praia" value="${esc(v.nome)}" ${im ? '' : 'autofocus'}>`)}
+    <div class="linha2">${campo('Cidade', `<input name="cidade" maxlength="60" placeholder="Ex.: Ubatuba, SP" value="${esc(v.cidade)}">`)}${campo('Cabem até', `<input name="capacidade" type="number" inputmode="numeric" min="1" max="99" placeholder="pessoas" value="${esc(v.capacidade)}">`)}</div>
+    ${campo('Endereço', `<input name="endereco" maxlength="120" placeholder="Vai na mensagem de chegada" value="${esc(v.endereco)}">`)}
+    <div class="linha2">${campo('Diária padrão (R$)', inputValor('diaria', v.diaria))}${campo('Taxa de limpeza (R$)', inputValor('limpeza', v.limpeza), 'cobrada do hóspede')}</div>
+    <div class="linha2">${campo('Entrada a partir de', `<input name="entradaHora" type="time" value="${esc(v.entradaHora)}">`)}${campo('Saída até', `<input name="saidaHora" type="time" value="${esc(v.saidaHora)}">`)}</div>
+    ${campo('Link do site do imóvel', `<input name="site" type="url" inputmode="url" maxlength="200" placeholder="https://" value="${esc(v.site)}">`)}`,
+  { rodape: pe(id, 'excluir-imovel'), enviar: fd => {
+    const nome = String(fd.get('nome') || '').trim();
+    if (!nome) { erro('Dê um nome ao imóvel.'); return false; }
+    const dados = { nome, cidade: String(fd.get('cidade') || '').trim(), endereco: String(fd.get('endereco') || '').trim(), capacidade: Math.max(0, parseInt(fd.get('capacidade'), 10) || 0), diaria: valorOu0(fd.get('diaria')), limpeza: valorOu0(fd.get('limpeza')), entradaHora: fd.get('entradaHora') || '15:00', saidaHora: fd.get('saidaHora') || '11:00', site: String(fd.get('site') || '').trim() };
+    mudar(() => { if (im) Object.assign(im, dados); else S.imoveis.push({ id: uid(), ...dados }); }, im ? 'Imóvel atualizado' : 'Imóvel cadastrado', !!im);
+  } });
+}
+
+/* ---------- reserva ---------- */
+function criarLimpeza(r) {
+  const ultima = S.tarefas.filter(x => x.tipo === 'limpeza' && x.imovel === r.imovel).sort((a, b) => (b.data || '').localeCompare(a.data || ''))[0];
+  S.tarefas.push({ id: uid(), imovel: r.imovel, tipo: 'limpeza', titulo: `Limpeza depois de ${r.hospede}`, data: r.saida, feita: false, feitaEm: null, reserva: r.id, quem: ultima?.quem || '', custo: ultima?.custo || 0, criada: hoje() });
+}
+function formReserva(id, pre = {}) {
+  if (!S.imoveis.length) { formImovel(); return; }
+  const r = id ? reservaPor(id) : null;
+  const v = r || { imovel: imovelPor(pre.imovel) ? pre.imovel : S.imoveis[0].id, hospede: '', fone: '', canal: 'direto', entrada: pre.dia || '', saida: pre.dia ? addDias(pre.dia, 2) : '', pessoas: '', total: 0, taxa: 0, recebido: 0, obs: '', bloqueio: !!pre.bloqueio };
+  const auto = r ? '' : '1';
+  folha(r ? (r.bloqueio ? 'Editar bloqueio' : 'Editar reserva') : 'Nova reserva', `
+    ${r ? `<input type="hidden" name="tipo" value="${r.bloqueio ? 'bloqueio' : 'reserva'}">` : `<div class="opcs" role="radiogroup" aria-label="O que você quer anotar">${radios('tipo', [['reserva', 'Reserva'], ['bloqueio', 'Bloquear datas']], v.bloqueio ? 'bloqueio' : 'reserva', 'opc-seg')}</div>`}
+    ${S.imoveis.length > 1 ? campo('Imóvel', `<select name="imovel">${opcoesImoveis(v.imovel)}</select>`) : `<input type="hidden" name="imovel" value="${esc(v.imovel)}">`}
+    <div class="linha2">${campo('Entrada', `<input name="entrada" type="date" required value="${esc(v.entrada)}">`)}${campo('Saída', `<input name="saida" type="date" required value="${esc(v.saida)}">`)}</div>
+    <p class="dica" id="dica-res" aria-live="polite"></p>
+    <div class="so-reserva">
+      ${campo('Quem reservou', `<input name="hospede" maxlength="80" placeholder="Nome do hóspede" value="${r && !r.bloqueio ? esc(v.hospede) : ''}" ${r ? '' : 'autofocus'}>`)}
+      <div class="linha2">${campo('WhatsApp', `<input name="fone" type="tel" inputmode="tel" maxlength="20" placeholder="(11) 90000-0000" value="${esc(v.fone)}">`)}${campo('Pessoas', `<input name="pessoas" type="number" inputmode="numeric" min="1" max="99" value="${esc(v.pessoas || '')}">`)}</div>
+      <fieldset class="campo"><legend>Por onde veio</legend><div class="chips">${radios('canal', Object.entries(CANAIS).map(([k, c]) => [k, `<i class="ponto c-${k}"></i>${c.longo}`]), v.canal, 'chip')}</div></fieldset>
+      <div class="linha2">${campo('Valor total (R$)', inputValor('total', v.total, `data-auto="${auto}"`))}${campo('Taxa da plataforma (R$)', inputValor('taxa', v.taxa, `data-auto="${auto}"`))}</div>
+      ${campo('Já recebido (R$)', inputValor('recebido', v.recebido), 'sinal ou pagamento inteiro')}
+    </div>
+    <div class="so-bloqueio">${campo('Motivo', `<input name="motivo" maxlength="80" placeholder="Ex.: uso da família, reforma" value="${r && r.bloqueio ? esc(v.hospede) : ''}">`)}</div>
+    ${campo('Observações', `<textarea name="obs" rows="2" maxlength="500" placeholder="Pedidos, combinados, horário de chegada">${esc(v.obs)}</textarea>`)}
+    ${r ? '' : `<label class="marcar so-reserva"><input type="checkbox" name="limpeza" checked><span>Marcar a limpeza no dia da saída</span></label>`}`,
+  { attrs: `data-form="reserva" data-id="${r ? r.id : ''}" data-tipo="${v.bloqueio ? 'bloqueio' : 'reserva'}"`, rodape: pe(r ? r.id : '', 'excluir-reserva'), enviar: (fd, f) => {
+    const bloqueio = fd.get('tipo') === 'bloqueio', imovel = fd.get('imovel'), entrada = fd.get('entrada'), saida = fd.get('saida');
+    const hospede = String(fd.get(bloqueio ? 'motivo' : 'hospede') || '').trim() || (bloqueio ? 'Bloqueado' : '');
+    if (!imovelPor(imovel)) { erro('Escolha o imóvel.'); return false; }
+    if (!ehData(entrada) || !ehData(saida)) { erro('Preencha a entrada e a saída.'); return false; }
+    if (saida <= entrada) { erro('A saída precisa ser depois da entrada.'); return false; }
+    if (!hospede) { erro('Escreva o nome de quem reservou.'); return false; }
+    const total = bloqueio ? 0 : valorOu0(fd.get('total')), recebido = bloqueio ? 0 : valorOu0(fd.get('recebido')), taxa = bloqueio ? 0 : valorOu0(fd.get('taxa'));
+    if (total && recebido > total) { erro('O valor recebido está maior que o total da reserva.'); return false; }
+    if (taxa > total) { erro('A taxa da plataforma está maior que o total da reserva.'); return false; }
+    const dados = { imovel, hospede, fone: bloqueio ? '' : String(fd.get('fone') || '').trim(), canal: bloqueio ? 'outro' : (CANAIS[fd.get('canal')] ? fd.get('canal') : 'outro'), entrada, saida, pessoas: bloqueio ? 0 : Math.max(0, parseInt(fd.get('pessoas'), 10) || 0), total, taxa, recebido, obs: String(fd.get('obs') || '').trim(), bloqueio };
+    const conf = conflitoDe({ id: r ? r.id : '', ...dados, status: 'confirmada' });
+    if (conf && f.dataset.ciente !== '1') {
+      f.dataset.ciente = '1'; $('button[type=submit]', f).textContent = 'Salvar mesmo assim';
+      erro(`Essas datas batem com ${conf.bloqueio ? 'o bloqueio' : 'a reserva de'} ${conf.hospede} (${rotPeriodo(conf.entrada, conf.saida)}). Confira antes de salvar.`);
+      return false;
+    }
+    mudar(() => {
+      if (r) {
+        Object.assign(r, dados);
+        const lim = limpezaDa(r);
+        if (lim && !lim.feita) { lim.data = saida; lim.imovel = imovel; lim.titulo = `Limpeza depois de ${hospede}`; }
+      } else {
+        const nova = { id: uid(), ...dados, status: 'confirmada', chkE: {}, chkS: {}, msgs: [], criada: hoje() };
+        S.reservas.push(nova);
+        if (!bloqueio && fd.get('limpeza')) criarLimpeza(nova);
+      }
+      if (ui.aba === 'calendario' && mesDe(entrada) !== ui.mes) { ui.mes = mesDe(entrada); ui.calScroll = null; }
+    }, r ? 'Reserva atualizada' : bloqueio ? 'Datas bloqueadas' : 'Reserva anotada');
+  } });
+  atualizarFormReserva($('#folha-form'));
+}
+function atualizarFormReserva(f, alvo) {
+  const el = f.elements, tipo = el.tipo.value, dica = $('#dica-res', f);
+  f.dataset.tipo = tipo;
+  if (alvo && alvo === el.total) el.total.dataset.auto = '';
+  if (alvo && alvo === el.taxa) el.taxa.dataset.auto = '';
+  if (alvo && alvo === el.entrada && ehData(el.entrada.value) && (!ehData(el.saida.value) || el.saida.value <= el.entrada.value)) el.saida.value = addDias(el.entrada.value, 2);
+  const im = imovelPor(el.imovel.value), en = el.entrada.value, sa = el.saida.value;
+  let txt = '', ruim = false;
+  if (ehData(en) && ehData(sa) && sa <= en) { txt = 'A saída precisa ser depois da entrada.'; ruim = true; }
+  else if (ehData(en) && ehData(sa) && im) {
+    const sg = sugestaoPreco(im, en, sa), conf = conflitoDe({ id: f.dataset.id || '', imovel: im.id, entrada: en, saida: sa, status: 'confirmada' });
+    txt = plural(sg.n, 'noite', 'noites');
+    if (tipo !== 'bloqueio' && sg.total) {
+      txt += ` · pela sua tabela: ${din0(sg.total)} com a limpeza${sg.epocas.length ? ` (${sg.epocas.join(', ')})` : ''}`;
+      if (el.total.dataset.auto === '1') el.total.value = num2(sg.total);
+    }
+    if (conf) { txt = `Essas datas batem com ${conf.bloqueio ? 'o bloqueio' : 'a reserva de'} ${conf.hospede} (${rotPeriodo(conf.entrada, conf.saida)}).`; ruim = true; }
+  }
+  dica.textContent = txt; dica.classList.toggle('erro', ruim); dica.hidden = !txt;
+  if (el.taxa.dataset.auto === '1') { const t = valorOu0(el.total.value), p = S.taxas[el.canal.value] || 0; el.taxa.value = t && p ? num2(t * p / 100) : ''; }
+}
+
+/* ---------- uma reserva por dentro ---------- */
+function situacao(r) {
+  const t = hoje();
+  if (!ativa(r)) return 'Cancelada';
+  if (r.saida < t) return `Saiu ${rotDia(r.saida).toLowerCase()}`;
+  if (r.saida === t) return 'Sai hoje';
+  if (r.entrada < t) return 'Na casa agora';
+  if (r.entrada === t) return 'Entra hoje';
+  const d = difDias(r.entrada, t);
+  return d === 1 ? 'Entra amanhã' : `Entra em ${d} dias`;
+}
+function blocoChecklist(r, lado, titulo) {
+  const itens = S.checklist[lado === 'E' ? 'entrada' : 'saida'], marc = r[lado === 'E' ? 'chkE' : 'chkS'] || {};
+  if (!itens.length) return '';
+  const feitos = itens.filter(x => marc[x]).length;
+  return `<details class="chk" data-k="chk${lado}"><summary><span>${titulo}</span><span class="chk-n">${feitos} de ${itens.length}</span></summary><ul>${itens.map((x, i) => `<li><button type="button" class="chk-i" role="checkbox" aria-checked="${marc[x] ? 'true' : 'false'}" data-a="chk" data-id="${r.id}" data-lado="${lado}" data-i="${i}"><span class="caixa">${ic('check')}</span><span>${esc(x)}</span></button></li>`).join('')}</ul></details>`;
+}
+function verReserva(id) {
+  const r = reservaPor(id); if (!r) return;
+  const im = imovelPor(r.imovel) || {}, n = noites(r), conf = conflitoDe(r), lim = limpezaDa(r), dE = parse(r.entrada), dS = parse(r.saida);
+  const fato = (rot, val) => (val ? `<div><dt>${rot}</dt><dd>${val}</dd></div>` : '');
+  const dinheiro = r.bloqueio ? '' : `<dl class="conta-res">
+      <div><dt>Valor total</dt><dd>${din(r.total)}</dd></div>
+      ${r.taxa ? `<div><dt>Taxa da plataforma</dt><dd>− ${din(r.taxa)}</dd></div><div class="forte"><dt>Você recebe</dt><dd>${din(liquido(r))}</dd></div>` : ''}
+      <div><dt>Já recebido</dt><dd>${din(r.recebido)}</dd></div>
+      ${falta(r) > 0 ? `<div class="forte"><dt>Falta receber</dt><dd>${din(falta(r))}</dd></div>` : ''}
+    </dl>`;
+  const acoes = r.bloqueio ? `<div class="det-acoes"><button class="btn btn-sec" type="button" data-a="editar-reserva" data-id="${r.id}">${ic('lapis')}Editar</button></div>`
+    : `<div class="det-acoes"><button class="btn" type="button" data-a="mensagem" data-id="${r.id}">${ic('balao')}Mensagem</button><button class="btn btn-sec" type="button" data-a="pagamento" data-id="${r.id}">${ic('notas')}Pagamento</button><button class="btn btn-sec" type="button" data-a="editar-reserva" data-id="${r.id}">${ic('lapis')}Editar</button></div>`;
+  const limpeza = r.bloqueio ? '' : lim
+    ? `<p class="det-linha">${ic('brilho')}<span>Limpeza ${lim.feita ? 'feita' : `marcada para ${rotDia(lim.data).toLowerCase()}`}${lim.quem ? `, com ${esc(lim.quem)}` : ''}.</span><button type="button" class="btn-mini" data-a="editar-tarefa" data-id="${lim.id}">Abrir</button></p>`
+    : `<p class="det-linha falta">${ic('alerta')}<span>Sem limpeza marcada para a saída.</span><button type="button" class="btn-mini" data-a="marcar-limpeza" data-id="${r.id}">Marcar</button></p>`;
+  const msgs = (r.msgs || []).length ? `<p class="det-msgs">${ic('balao')}Mensagens abertas no WhatsApp: ${r.msgs.map(m => `${esc(m.nome)} (${rotData(m.data)})`).join(', ')}.</p>` : '';
+  folha(esc(r.hospede), `
+    <div class="det-topo">${pillCanal(r)}${tagPagamento(r)}<span class="det-sit">${situacao(r)}</span></div>
+    ${conf ? `<p class="det-linha falta">${ic('alerta')}<span>Datas em conflito com ${conf.bloqueio ? 'o bloqueio' : 'a reserva de'} ${esc(conf.hospede)} (${rotPeriodo(conf.entrada, conf.saida)}).</span></p>` : ''}
+    <dl class="fatos">
+      ${fato('Imóvel', esc(im.nome || 'Imóvel apagado'))}
+      ${fato('Entrada', `${DIA_C[dE.getDay()]}, ${rotData(r.entrada)}${im.entradaHora ? `, a partir das ${im.entradaHora}` : ''}`)}
+      ${fato('Saída', `${DIA_C[dS.getDay()]}, ${rotData(r.saida)}${im.saidaHora ? `, até as ${im.saidaHora}` : ''}`)}
+      ${fato('Noites', String(n))}
+      ${fato('Pessoas', r.pessoas ? String(r.pessoas) : '')}
+      ${fato('WhatsApp', esc(r.fone))}
+    </dl>
+    ${dinheiro}${acoes}${limpeza}
+    ${r.bloqueio ? '' : blocoChecklist(r, 'E', 'Checklist de entrada') + blocoChecklist(r, 'S', 'Checklist de saída')}
+    ${msgs}
+    ${r.obs ? `<div class="det-obs"><p class="rot">Observações</p><p>${esc(r.obs).replace(/\n/g, '<br>')}</p></div>` : ''}`,
+  { refazer: () => verReserva(id), rodape: `<footer class="folha-pe duplo">${r.bloqueio ? '' : `<button class="btn btn-sec" type="button" data-a="cancelar-reserva" data-id="${r.id}">${ativa(r) ? 'Cancelar reserva' : 'Reativar reserva'}</button>`}<button class="btn btn-sec perigo" type="button" data-a="excluir-reserva" data-id="${r.id}">${ic('lixo')}Excluir</button></footer>` });
+}
+function formPagamento(id) {
+  const r = reservaPor(id); if (!r) return;
+  if (!r.total) { formReserva(id); toast('Preencha primeiro o valor total da reserva.'); return; }
+  folha('Registrar pagamento', `
+    <dl class="conta-res"><div><dt>${esc(r.hospede)}</dt><dd>${din(r.total)}</dd></div><div><dt>Já recebido</dt><dd>${din(r.recebido)}</dd></div><div class="forte"><dt>Falta receber</dt><dd>${din(falta(r))}</dd></div></dl>
+    ${campo('Quanto você já recebeu, no total (R$)', inputValor('recebido', falta(r) > 0 ? r.total : r.recebido, 'autofocus'), 'Para um sinal, escreva só o valor do sinal.')}`,
+  { enviar: fd => {
+    const v = valorOu0(fd.get('recebido'));
+    if (v > r.total) { erro('Esse valor está maior que o total da reserva.'); return false; }
+    mudar(() => { r.recebido = v; }, v >= r.total ? 'Reserva paga' : 'Pagamento registrado');
+  } });
+}
+function formMensagem(id) {
+  const r = reservaPor(id); if (!r) return;
+  if (!S.mensagens.length) { toast('Crie uma mensagem pronta em Ajustes.'); return; }
+  const sugerida = falta(r) > 0 && r.recebido > 0 ? 'saldo' : r.saida === hoje() ? 'saida' : r.saida < hoje() ? 'obrigado' : difDias(r.entrada, hoje()) <= 2 && r.entrada >= hoje() ? 'chegada' : 'confirma';
+  const atual = S.mensagens.find(m => m.id === sugerida) || S.mensagens[0];
+  folha(`Mensagem para ${esc(comoChamar(r.hospede))}`, `
+    <fieldset class="campo"><legend>Qual mensagem</legend><div class="chips">${radios('modelo', S.mensagens.map(m => [m.id, esc(m.nome)]), atual.id, 'chip')}</div></fieldset>
+    ${campo('Texto', `<textarea name="texto" id="msg-texto" rows="9">${esc(preencher(atual.texto, r))}</textarea>`, r.fone ? `Vai abrir a conversa com ${esc(r.fone)}.` : 'Sem telefone anotado: o WhatsApp vai pedir para você escolher o contato.')}`,
+  { attrs: `data-form="mensagem" data-id="${r.id}"`, rodape: `<footer class="folha-pe duplo"><button class="btn btn-sec" type="button" data-a="copiar-msg">${ic('copiar')}Copiar</button><a class="btn" href="${esc(linkWhats(r.fone, ''))}" target="_blank" rel="noopener" data-a="abrir-whats" data-id="${r.id}">${ic('balao')}Abrir no WhatsApp</a></footer>` });
+}
+
+/* ---------- hóspede ---------- */
+function verHospede(chave) {
+  const h = listaHospedes().find(x => x.chave === chave); if (!h) return;
+  folha(esc(h.nome), `
+    <dl class="fatos">
+      <div><dt>Estadias</dt><dd>${h.estadias}</dd></div><div><dt>Noites</dt><dd>${h.noites}</dd></div><div><dt>Total em reservas</dt><dd>${din(h.total)}</dd></div>${h.fone ? `<div><dt>WhatsApp</dt><dd>${esc(h.fone)}</dd></div>` : ''}
+    </dl>
+    ${campo('Anotações sobre o hóspede', `<textarea name="nota" rows="3" maxlength="600" placeholder="Preferências, combinados, se voltaria a receber">${esc(S.hospedes[chave]?.nota || '')}</textarea>`)}
+    <p class="rot rot-solto">Histórico</p>
+    <ul class="lista">${h.reservas.map(r => itemReserva(r)).join('')}</ul>`,
+  { enviar: fd => {
+    const nota = String(fd.get('nota') || '').trim();
+    mudar(() => { if (nota) S.hospedes[chave] = { nota }; else delete S.hospedes[chave]; }, 'Anotação guardada');
+  } });
+}
+
+/* ---------- tarefa ---------- */
+function formTarefa(id, pre = {}) {
+  const x = id ? S.tarefas.find(t => t.id === id) : null;
+  const v = x || { titulo: '', tipo: pre.tipo || ui.tarTipo || 'limpeza', imovel: S.imoveis.length === 1 ? S.imoveis[0].id : '', data: hoje(), quem: '', custo: 0 };
+  folha(x ? 'Editar tarefa' : 'Nova tarefa', `
+    ${campo('O que precisa ser feito', `<input name="titulo" maxlength="120" required value="${esc(v.titulo)}" ${x ? '' : 'autofocus'}>`)}
+    <fieldset class="campo"><legend>Tipo</legend><div class="chips">${radios('tipo', Object.entries(TIPOS_TAREFA).map(([k, t]) => [k, ic(t.ic) + t.nome]), v.tipo, 'chip')}</div></fieldset>
+    <div class="linha2">${campo('Quando', `<input name="data" type="date" value="${esc(v.data)}">`)}${campo('Imóvel', `<select name="imovel">${opcoesImoveis(v.imovel, 'Nenhum')}</select>`)}</div>
+    <div class="linha2">${campo('Quem faz', `<input name="quem" maxlength="60" placeholder="Ex.: Dona Lúcia" value="${esc(v.quem)}">`)}${campo('Custo (R$)', inputValor('custo', v.custo), 'vira despesa ao concluir')}</div>`,
+  { rodape: pe(x ? x.id : '', 'excluir-tarefa'), enviar: fd => {
+    const titulo = String(fd.get('titulo') || '').trim();
+    if (!titulo) { erro('Escreva o que precisa ser feito.'); return false; }
+    const data = fd.get('data') || '';
+    if (data && !ehData(data)) { erro('Essa data não existe.'); return false; }
+    const dados = { titulo, tipo: TIPOS_TAREFA[fd.get('tipo')] ? fd.get('tipo') : 'outro', imovel: imovelPor(fd.get('imovel')) ? fd.get('imovel') : '', data, quem: String(fd.get('quem') || '').trim(), custo: valorOu0(fd.get('custo')) };
+    mudar(() => {
+      if (x) { Object.assign(x, dados); const d = S.despesas.find(y => y.tarefa === x.id); if (d) Object.assign(d, { valor: dados.custo, desc: titulo, imovel: dados.imovel, cat: tipoTarefa(dados.tipo).cat }); S.despesas = S.despesas.filter(y => !(y.tarefa === x.id && !y.valor)); }
+      else S.tarefas.push({ id: uid(), ...dados, feita: false, feitaEm: null, reserva: '', criada: hoje() });
+    }, x ? 'Tarefa atualizada' : 'Tarefa anotada');
+  } });
+}
+function alternarTarefa(id) {
+  const x = S.tarefas.find(t => t.id === id); if (!x) return;
+  const vaiFazer = !x.feita;
+  mudar(() => {
+    x.feita = vaiFazer; x.feitaEm = vaiFazer ? hoje() : null;
+    S.despesas = S.despesas.filter(d => d.tarefa !== x.id);
+    if (vaiFazer && x.custo > 0) S.despesas.push({ id: uid(), imovel: x.imovel || '', cat: tipoTarefa(x.tipo).cat, desc: x.titulo, valor: x.custo, data: hoje(), tarefa: x.id });
+  }, vaiFazer ? (x.custo > 0 ? `Feita. ${din0(x.custo)} entrou nas despesas.` : 'Tarefa feita') : null);
+}
+
+/* ---------- despesas, contas e meta ---------- */
+const chipsCat = atual => `<fieldset class="campo"><legend>Categoria</legend><div class="chips">${radios('cat', Object.entries(CATS).map(([k, c]) => [k, ic(c.ic) + c.nome]), atual, 'chip')}</div></fieldset>`;
+function formDespesa(id) {
+  const d = id ? S.despesas.find(x => x.id === id) : null;
+  const v = d || { desc: '', valor: 0, data: mesDe(hoje()) === ui.finMes || ui.aba !== 'financeiro' ? hoje() : `${ui.finMes}-01`, cat: 'manutencao', imovel: S.imoveis.length === 1 ? S.imoveis[0].id : '' };
+  folha(d ? 'Editar despesa' : 'Anotar despesa', `
+    <div class="linha2">${campo('Valor (R$)', inputValor('valor', v.valor, d ? '' : 'autofocus'))}${campo('Data', `<input name="data" type="date" required value="${esc(v.data)}">`)}</div>
+    ${campo('Com o que foi', `<input name="desc" maxlength="100" placeholder="Ex.: conserto da torneira" value="${esc(v.desc)}">`)}
+    ${chipsCat(v.cat)}
+    ${campo('Imóvel', `<select name="imovel">${opcoesImoveis(v.imovel, 'Geral, sem imóvel')}</select>`)}`,
+  { rodape: pe(d ? d.id : '', 'excluir-despesa'), enviar: fd => {
+    const valor = valorOu0(fd.get('valor')), data = fd.get('data');
+    if (!valor) { erro('Escreva o valor da despesa.'); return false; }
+    if (!ehData(data)) { erro('Escolha a data.'); return false; }
+    const dados = { valor, data, desc: String(fd.get('desc') || '').trim(), cat: CATS[fd.get('cat')] ? fd.get('cat') : 'outros', imovel: imovelPor(fd.get('imovel')) ? fd.get('imovel') : '' };
+    mudar(() => { if (d) Object.assign(d, dados); else S.despesas.push({ id: uid(), ...dados }); }, d ? 'Despesa atualizada' : 'Despesa anotada');
+  } });
+}
+function formConta(id) {
+  const c = id ? S.contas.find(x => x.id === id) : null;
+  const v = c || { nome: '', valor: 0, dia: 10, cat: 'contas', imovel: S.imoveis.length === 1 ? S.imoveis[0].id : '' };
+  folha(c ? 'Editar conta' : 'Nova conta fixa', `
+    ${campo('Nome da conta', `<input name="nome" maxlength="60" required placeholder="Ex.: Condomínio" value="${esc(v.nome)}" ${c ? '' : 'autofocus'}>`)}
+    <div class="linha2">${campo('Valor por mês (R$)', inputValor('valor', v.valor))}${campo('Vence todo dia', `<input name="dia" type="number" inputmode="numeric" min="1" max="31" required value="${esc(v.dia)}">`)}</div>
+    ${chipsCat(v.cat)}
+    ${campo('Imóvel', `<select name="imovel">${opcoesImoveis(v.imovel, 'Geral, sem imóvel')}</select>`)}`,
+  { rodape: pe(c ? c.id : '', 'excluir-conta'), enviar: fd => {
+    const nome = String(fd.get('nome') || '').trim(), dia = parseInt(fd.get('dia'), 10);
+    if (!nome) { erro('Dê um nome à conta.'); return false; }
+    if (!(dia >= 1 && dia <= 31)) { erro('O dia do vencimento vai de 1 a 31.'); return false; }
+    const dados = { nome, dia, valor: valorOu0(fd.get('valor')), cat: CATS[fd.get('cat')] ? fd.get('cat') : 'outros', imovel: imovelPor(fd.get('imovel')) ? fd.get('imovel') : '' };
+    mudar(() => { if (c) Object.assign(c, dados); else S.contas.push({ id: uid(), ...dados, pagos: {} }); }, c ? 'Conta atualizada' : 'Conta cadastrada');
+  } });
+}
+function pagarConta(id, ym = mesDe(hoje())) {
+  const c = S.contas.find(x => x.id === id); if (!c) return;
+  folha(`Pagar ${esc(c.nome)}`, `
+    <p class="calmo">${esc(nomeImovel(c.imovel))} · ${maiuscula(rotMes(ym))} · vence dia ${c.dia}</p>
+    <div class="linha2">${campo('Valor pago (R$)', inputValor('valor', c.valor, 'autofocus'))}${campo('Pago em', `<input name="data" type="date" required value="${hoje()}">`)}</div>`,
+  { botao: 'Marcar como paga', enviar: fd => {
+    const valor = valorOu0(fd.get('valor')), data = fd.get('data');
+    if (!valor) { erro('Escreva o valor pago.'); return false; }
+    if (!ehData(data)) { erro('Escolha a data do pagamento.'); return false; }
+    mudar(() => { const d = { id: uid(), imovel: c.imovel || '', cat: c.cat, desc: c.nome, valor, data, conta: c.id }; S.despesas.push(d); c.pagos[ym] = d.id; }, `${c.nome} paga. Entrou nas despesas.`);
+  } });
+}
+function formMeta() {
+  folha('Meta de faturamento', `${campo('Quanto você quer fazer em reservas por mês (R$)', inputValor('meta', S.perfil.meta, 'autofocus'), 'Deixe vazio para não usar meta.')}`,
+    { enviar: fd => { const v = valorOu0(fd.get('meta')); mudar(() => { S.perfil.meta = v; }, v ? 'Meta guardada' : 'Meta removida'); } });
+}
+
+/* ---------- preços, mensagens, checklists, taxas e perfil ---------- */
+function formEpoca(id, pre = {}) {
+  const e = id ? S.epocas.find(x => x.id === id) : null;
+  const v = e || { nome: pre.nome || '', inicio: pre.inicio || '', fim: pre.fim || '', diaria: 0, imovel: '' };
+  folha(e ? 'Editar preço' : 'Preço por época', `
+    ${campo('Nome', `<input name="nome" maxlength="60" required placeholder="Ex.: Réveillon, alta temporada" value="${esc(v.nome)}" ${e || pre.nome ? '' : 'autofocus'}>`)}
+    <div class="linha2">${campo('Da noite de', `<input name="inicio" type="date" required value="${esc(v.inicio)}">`)}${campo('Até a noite de', `<input name="fim" type="date" required value="${esc(v.fim)}">`)}</div>
+    <div class="linha2">${campo('Diária nesta época (R$)', inputValor('diaria', v.diaria, pre.nome ? 'autofocus' : ''))}${campo('Vale para', `<select name="imovel">${opcoesImoveis(v.imovel, 'Todos os imóveis')}</select>`)}</div>`,
+  { rodape: pe(e ? e.id : '', 'excluir-epoca'), enviar: fd => {
+    const nome = String(fd.get('nome') || '').trim(), inicio = fd.get('inicio'), fim = fd.get('fim'), diaria = valorOu0(fd.get('diaria'));
+    if (!nome) { erro('Dê um nome para a época.'); return false; }
+    if (!ehData(inicio) || !ehData(fim) || fim < inicio) { erro('Confira as datas: o fim precisa ser depois do começo.'); return false; }
+    if (!diaria) { erro('Escreva a diária desta época.'); return false; }
+    const dados = { nome, inicio, fim, diaria, imovel: imovelPor(fd.get('imovel')) ? fd.get('imovel') : '' };
+    mudar(() => { if (e) Object.assign(e, dados); else S.epocas.push({ id: uid(), ...dados }); }, e ? 'Preço atualizado' : 'Preço guardado');
+  } });
+}
+function formModelo(id) {
+  const m = id ? S.mensagens.find(x => x.id === id) : null, v = m || { nome: '', texto: '' };
+  folha(m ? 'Editar mensagem' : 'Nova mensagem pronta', `
+    ${campo('Nome', `<input name="nome" maxlength="60" required placeholder="Ex.: Senha do Wi-Fi" value="${esc(v.nome)}" ${m ? '' : 'autofocus'}>`)}
+    ${campo('Texto', `<textarea name="texto" rows="9" required>${esc(v.texto)}</textarea>`, 'O painel troca sozinho: {nome}, {imovel}, {entrada}, {saida}, {hora_entrada}, {hora_saida}, {noites}, {total}, {falta}, {endereco} e {pix}.')}`,
+  { rodape: pe(m ? m.id : '', 'excluir-modelo'), enviar: fd => {
+    const nome = String(fd.get('nome') || '').trim(), texto = String(fd.get('texto') || '').trim();
+    if (!nome || !texto) { erro('Preencha o nome e o texto da mensagem.'); return false; }
+    mudar(() => { if (m) Object.assign(m, { nome, texto }); else S.mensagens.push({ id: uid(), nome, texto }); }, m ? 'Mensagem atualizada' : 'Mensagem guardada');
+  } });
+}
+function formChecklist(lado) {
+  const k = lado === 'saida' ? 'saida' : 'entrada';
+  folha(k === 'entrada' ? 'Checklist de entrada' : 'Checklist de saída', `${campo('Um item por linha', `<textarea name="itens" rows="9" autofocus>${esc(S.checklist[k].join('\n'))}</textarea>`, 'Vale para todas as reservas. O que já foi marcado continua marcado.')}`,
+    { enviar: fd => { const itens = [...new Set(String(fd.get('itens') || '').split('\n').map(x => x.trim()).filter(Boolean))].slice(0, 30); mudar(() => { S.checklist[k] = itens; }, 'Checklist guardado'); } });
+}
+function formTaxas() {
+  folha('Taxas das plataformas', `<p class="calmo">Quanto cada canal fica de cada reserva, em porcentagem. Serve para sugerir a taxa quando você anota uma reserva.</p>
+    <p class="calmo"><b>Airbnb:</b> 16% é a taxa única do anfitrião, que o Airbnb adotou no Brasil em 2026. Se a sua conta ainda está na taxa dividida (o hóspede paga uma parte), use 4%. <b>Booking:</b> 15% é o padrão. No programa Preferencial, 18%.</p>
+    <p class="calmo">Na dúvida, confira o valor no extrato de pagamentos de cada plataforma.</p>
+    <div class="linha2">${Object.entries(CANAIS).map(([k, c]) => campo(`${c.nome} (%)`, `<input name="${k}" inputmode="decimal" value="${String(S.taxas[k] || 0).replace('.', ',')}">`)).join('')}</div>`,
+  { enviar: fd => {
+    const novo = {};
+    for (const k of Object.keys(CANAIS)) { const v = lerValor(fd.get(k)); novo[k] = Number.isFinite(v) && v >= 0 && v <= 100 ? v : 0; }
+    mudar(() => { S.taxas = novo; }, 'Taxas guardadas');
+  } });
+}
+function formPerfil() {
+  folha('Você', `
+    ${campo('Seu nome', `<input name="nome" maxlength="40" autocomplete="given-name" value="${esc(S.perfil.nome)}">`)}
+    ${campo('Chave Pix', `<input name="pix" maxlength="80" placeholder="Vai na mensagem de cobrança" value="${esc(S.perfil.pix)}">`)}
+    <fieldset class="campo"><legend>Aparência</legend><div class="chips">${radios('tema', [['sistema', 'Igual ao aparelho'], ['claro', 'Claro'], ['escuro', 'Escuro']], S.perfil.tema, 'chip')}</div></fieldset>`,
+  { enviar: fd => { mudar(() => { S.perfil.nome = String(fd.get('nome') || '').trim(); S.perfil.pix = String(fd.get('pix') || '').trim(); S.perfil.tema = fd.get('tema') || 'sistema'; }, 'Guardado', false); } });
+}
+
+/* ---------- calendário do Airbnb e do Booking (.ics) ---------- */
+function lerICS(txt) {
+  const linhas = String(txt || '').replace(/\r\n?/g, '\n').replace(/\n[ \t]/g, '').split('\n'), eventos = [];
+  let ev = null;
+  const dataDe = v => { const m = /(\d{4})(\d{2})(\d{2})/.exec(v || ''); return m ? `${m[1]}-${m[2]}-${m[3]}` : ''; };
+  for (const l of linhas) {
+    if (/^BEGIN:VEVENT/i.test(l)) ev = {};
+    else if (/^END:VEVENT/i.test(l)) { if (ev && ehData(ev.entrada) && ehData(ev.saida) && ev.saida > ev.entrada) eventos.push(ev); ev = null; }
+    else if (ev) {
+      const i = l.indexOf(':'); if (i < 0) continue;
+      const chave = l.slice(0, i).split(';')[0].toUpperCase(), valor = l.slice(i + 1).trim();
+      if (chave === 'DTSTART') ev.entrada = dataDe(valor);
+      else if (chave === 'DTEND') ev.saida = dataDe(valor);
+      else if (chave === 'UID') ev.uid = valor;
+      else if (chave === 'SUMMARY') ev.resumo = valor.replace(/\\([,;\\])/g, '$1').replace(/\\n/gi, ' ');
+    }
+  }
+  return eventos;
+}
+let icsLido = null;
+function formImportarICS() {
+  if (!S.imoveis.length) { formImovel(); return; }
+  icsLido = null;
+  folha('Trazer um calendário', `
+    <p class="calmo">No Airbnb: Calendário › Disponibilidade › Conectar calendários › Exportar. No Booking: Calendário › Sincronizar calendários › Exportar. Abra o link que eles dão para baixar o arquivo .ics e escolha ele aqui.</p>
+    ${S.imoveis.length > 1 ? campo('De qual imóvel', `<select name="imovel">${opcoesImoveis(S.imoveis[0].id)}</select>`) : `<input type="hidden" name="imovel" value="${S.imoveis[0].id}">`}
+    <fieldset class="campo"><legend>De onde vem</legend><div class="chips">${radios('canal', [['airbnb', '<i class="ponto c-airbnb"></i>Airbnb'], ['booking', '<i class="ponto c-booking"></i>Booking'], ['outro', '<i class="ponto c-outro"></i>Outro']], 'airbnb', 'chip')}</div></fieldset>
+    ${campo('Arquivo do calendário', `<input type="file" id="arq-ics" accept=".ics,text/calendar">`)}
+    <p class="dica" id="ics-previa" hidden></p>`,
+  { attrs: 'data-form="ics"', botao: 'Trazer para o painel', enviar: fd => {
+    if (!icsLido) { erro('Escolha o arquivo .ics que você baixou.'); return false; }
+    const p = planoICS(icsLido, fd.get('imovel'), fd.get('canal'));
+    if (!p.novos.length && !p.mudaram.length) { erro('Nada novo para trazer: o painel já tem esses períodos.'); return false; }
+    mudar(() => {
+      for (const n of p.novos) S.reservas.push(n);
+      for (const [r, ev] of p.mudaram) { r.entrada = ev.entrada; r.saida = ev.saida; const lim = limpezaDa(r); if (lim && !lim.feita) lim.data = ev.saida; }
+      const d = [...p.novos, ...p.mudaram.map(x => x[0])].map(r => r.entrada).sort()[0];
+      if (d && d >= hoje()) { ui.mes = mesDe(d); ui.calScroll = null; }
+    }, `${plural(p.novos.length, 'período novo', 'períodos novos')}${p.mudaram.length ? ` e ${plural(p.mudaram.length, 'data atualizada', 'datas atualizadas')}` : ''}`);
+  } });
+}
+function planoICS(eventos, imovel, canal, fonte = '') {
+  const corte = `${addMes(mesDe(hoje()), -1)}-01`, novos = [], mudaram = [], ligar = []; let iguais = 0, antigos = 0;
+  const nomeCanal = (CANAIS[canal] || CANAIS.outro).nome;
+  // bloqueio que só repete reservas que já estão no painel (o eco do link do painel na plataforma) não entra
+  const coberto = (de, ate) => { for (let d = de; d < ate; d = addDias(d, 1)) if (!S.reservas.some(x => ativa(x) && x.imovel === imovel && (!fonte || x.fonte !== fonte) && x.entrada <= d && d < x.saida)) return false; return true; };
+  for (const ev of eventos) {
+    if (ev.saida < corte) { antigos++; continue; }
+    const id = ev.uid || `${ev.entrada}/${ev.saida}`;
+    const bloqueio = canal !== 'booking' && /not available|unavailable|blocked|indispon|bloque/i.test(ev.resumo || '');
+    let r = S.reservas.find(x => x.imovel === imovel && x.uid === id);
+    if (r) { if (r.entrada !== ev.entrada || r.saida !== ev.saida) mudaram.push([r, ev]); else iguais++; continue; }
+    r = S.reservas.find(x => x.imovel === imovel && ativa(x) && x.entrada === ev.entrada && x.saida === ev.saida);
+    if (r) { iguais++; if (fonte && !r.uid && !bloqueio && !r.bloqueio) ligar.push([r, id]); continue; }
+    if (bloqueio && coberto(ev.entrada, ev.saida)) { iguais++; continue; }
+    const generico = !ev.resumo || /^(reserved|reservado|closed|booked|airbnb|booking)\b/i.test(ev.resumo);
+    const nova = { id: 'ics-' + hashTexto(`${imovel}|${id}`), uid: id, imovel, hospede: bloqueio ? `Bloqueado no ${nomeCanal}` : generico ? `Reserva ${nomeCanal}` : ev.resumo.slice(0, 80), fone: '', canal: CANAIS[canal] ? canal : 'outro', entrada: ev.entrada, saida: ev.saida, pessoas: 0, total: 0, taxa: 0, recebido: 0, obs: '', status: 'confirmada', bloqueio, chkE: {}, chkS: {}, msgs: [], criada: hoje() };
+    if (fonte) nova.fonte = fonte;
+    if (S.reservas.some(x => x.id === nova.id) || novos.some(x => x.id === nova.id)) nova.id = uid();
+    novos.push(nova);
+  }
+  return { novos, mudaram, ligar, iguais, antigos };
+}
+function previaICS(f) {
+  const el = $('#ics-previa', f); if (!el || !icsLido) return;
+  const p = planoICS(icsLido, f.elements.imovel.value, f.elements.canal.value);
+  const partes = [plural(p.novos.length, 'período novo', 'períodos novos')];
+  if (p.mudaram.length) partes.push(plural(p.mudaram.length, 'com data diferente', 'com datas diferentes'));
+  if (p.iguais) partes.push(`${p.iguais} que o painel já tem`);
+  if (p.antigos) partes.push(`${p.antigos} antigos, que ficam de fora`);
+  el.textContent = icsLido.length ? `Encontrei ${partes.join(', ')}. Depois de trazer, abra cada reserva para completar nome e valor.` : 'Não encontrei nenhum período neste arquivo. Confira se é o .ics do calendário.';
+  el.classList.toggle('erro', !icsLido.length); el.hidden = false;
+}
+
+/* ---------- nuvem: telas ---------- */
+function blocoNuvem() {
+  if (!nuvem) {
+    return bloco('Nuvem e outros aparelhos', `<p class="calmo">Hoje tudo fica só neste aparelho. Ligue a nuvem para usar o painel no celular e no computador ao mesmo tempo, buscar sozinho o calendário do Airbnb e do Booking e receber o resumo do dia escrito pela IA.</p>
+      <p class="nota-ic">${ic('cadeado')}<span>Os dados vão cifrados com um código que só você tem. Nem quem cuida do servidor consegue ler.</span></p>
+      <div class="botoes">${S.exemplo ? '' : `<button class="btn" type="button" data-a="criar-conta">${ic('nuvem')}Ligar a nuvem</button>`}<button class="btn btn-sec" type="button" data-a="entrar-conta">${ic('chave')}Já tenho um código</button></div>
+      ${S.exemplo ? '<p class="dica">Para ligar a nuvem com os seus dados, toque antes em Começar do zero.</p>' : ''}`);
+  }
+  const e = estadoNuvem();
+  const ia = S.perfil.ia === false ? 'Desligado' : !infoServidor ? 'Conferindo…' : infoServidor.ia ? 'Ligado. Escreve o resumo do Início uma vez por dia.' : 'Ainda não ligado no servidor';
+  return bloco('Nuvem e outros aparelhos', `<p id="nuvem-estado" class="estado-nuvem e-${e.k}" role="status"><i aria-hidden="true"></i><span>${esc(e.txt)}</span></p>
+    <p class="calmo">Este aparelho está ligado à sua conta. Para abrir o painel em outro celular ou no computador, use o código.</p>
+    <div class="botoes"><button class="btn btn-sec" type="button" data-a="ver-codigo">${ic('chave')}Ver o código</button><button class="btn btn-sec" type="button" data-a="sincronizar">${ic('atualizar')}Sincronizar agora</button></div>
+    <ul class="lista"><li><button class="item" type="button" data-a="ia-config"><span class="item-ic">${ic('brilho')}</span><span class="item-txt"><span class="item-t">Resumo do dia com IA</span><span class="item-s">${esc(ia)}</span></span>${ic('dir', 'seta')}</button></li></ul>`);
+}
+function blocoCalendarios() {
+  const st = lerCalStatus();
+  const linhas = S.imoveis.map(im => {
+    const cs = im.calendarios || [], xs = cs.map(c => st[c.id] || {});
+    const ok = Math.max(0, ...xs.map(x => x.ok || 0)), comErro = xs.filter(x => x.erro).length;
+    const sub = !cs.length ? 'Nenhum calendário ligado' : [plural(cs.length, 'calendário ligado', 'calendários ligados'), comErro ? plural(comErro, 'com problema', 'com problema') : ok ? `atualizado ${quando(ok)}` : nuvem ? '' : 'ligue a nuvem para buscar'].filter(Boolean).join(' · ');
+    return `<li><button class="item" type="button" data-a="ver-calendarios" data-id="${im.id}"><span class="item-ic">${ic('calendario')}</span><span class="item-txt"><span class="item-t">${esc(im.nome)}</span><span class="item-s">${sub}</span></span>${ic('dir', 'seta')}</button></li>`;
+  }).join('');
+  return bloco('Calendário do Airbnb e do Booking', `<p class="calmo">${nuvem ? 'Cole uma vez o link do calendário de cada plataforma. O painel busca sozinho a cada 30 minutos e te dá um link para as plataformas fecharem as datas umas das outras.' : 'Com a nuvem ligada, o painel busca sozinho o calendário de cada plataforma. Sem ela, dá para trazer o arquivo .ics na mão.'}</p>
+    ${linhas ? `<ul class="lista">${linhas}</ul>` : ''}
+    <div class="botoes"><button class="btn-mini" type="button" data-a="importar-ics">${ic('subir')}Trazer um arquivo .ics</button></div>`);
+}
+function verCodigo(novo = false) {
+  if (!nuvem) return;
+  const c = fmtCodigo(nuvem.codigo);
+  const txt = `Código do painel do imóvel: ${c}\nPara abrir em outro aparelho: ${linkConvite()}`;
+  folha(novo ? 'Nuvem ligada' : 'Código da sua conta', `
+    ${novo ? '<p class="calmo">Pronto: o painel deste aparelho já está guardado na nuvem, cifrado. Agora guarde o código abaixo.</p>' : ''}
+    <p class="codigo-grande" id="codigo-conta">${c}</p>
+    <p class="calmo">Com ele você abre o painel em outro celular ou no computador. Quem tiver o código vê e muda tudo, então não mande para outras pessoas. Se perder o código e os aparelhos, não tem como recuperar.</p>
+    <div class="botoes"><button class="btn btn-sec" type="button" data-a="copiar-codigo">${ic('copiar')}Copiar código</button><button class="btn btn-sec" type="button" data-a="copiar-convite">${ic('link')}Copiar link</button></div>
+    <div class="botoes"><a class="btn btn-sec" href="${esc(linkWhats('', txt))}" target="_blank" rel="noopener">${ic('balao')}Mandar para mim no WhatsApp</a></div>
+    ${novo ? '' : `<p class="rot rot-solto">Este aparelho</p><div class="botoes"><button class="btn-mini" type="button" data-a="desligar-nuvem">Desligar este aparelho</button><button class="btn-mini perigo" type="button" data-a="apagar-nuvem">Apagar a conta da nuvem</button></div>`}`,
+  { rodape: `<footer class="folha-pe"><button class="btn largo" type="button" data-a="fechar">${novo ? 'Já guardei o código' : 'Pronto'}</button></footer>` });
+}
+function formEntrar(pre = '') {
+  const perguntar = S.imoveis.length > 0 && !S.exemplo && !S.boasVindas;
+  folha('Entrar com o código', `<p class="calmo">No aparelho que já usa o painel, abra Ajustes › Nuvem › Ver o código. Digite aqui as 20 letras e números. Os tracinhos não fazem diferença.</p>
+    ${campo('Código da conta', `<input name="codigo" class="codigo-in" autocapitalize="characters" autocomplete="off" autocorrect="off" spellcheck="false" maxlength="40" placeholder="XXXX-XXXX-XXXX-XXXX-XXXX" value="${esc(pre)}" ${pre ? '' : 'autofocus'}>`)}
+    ${perguntar ? `<fieldset class="campo"><legend>E o que já está neste aparelho?</legend><div class="opcs-col">${radios('modo', [['juntar', '<b>Juntar</b> com o que está na nuvem'], ['substituir', '<b>Trocar</b> pelo que está na nuvem (o deste aparelho some)']], 'juntar', 'opc-linha')}</div></fieldset>` : ''}`,
+  { botao: 'Entrar', attrs: 'data-form="entrar"', enviar: (fd, f) => {
+    const codigo = limparCodigo(fd.get('codigo'));
+    if (!codigo) { erro('O código tem 20 letras e números. Confira se copiou inteiro.'); return false; }
+    if (nuvem?.codigo === codigo) { fechar(); toast('Este aparelho já está nessa conta.'); return false; }
+    const btn = $('button[type="submit"]', f);
+    btn.disabled = true; btn.textContent = 'Entrando…';
+    entrarConta(codigo, perguntar ? fd.get('modo') : 'substituir').then(() => {
+      fechar(); irPara('inicio');
+      toast('Pronto. Este aparelho está ligado à nuvem.');
+      conferirServidor().then(() => { render(); atualizarCalendarios().catch(() => {}); pedirResumoIA(); });
+    }, e => { btn.disabled = false; btn.textContent = 'Entrar'; erro(e.message); });
+    return false;
+  } });
+}
+function formIA() {
+  folha('Resumo do dia com IA', `
+    <p class="calmo">Uma vez por dia, e quando você toca em Atualizar, o painel manda para a IA (o Claude, da Anthropic) os números do mês, as entradas e saídas dos próximos dias com o primeiro nome dos hóspedes, os alertas e as tarefas. Telefones, observações e o código da conta não vão.</p>
+    <p class="calmo">A IA devolve um resumo curto do dia e até três sugestões, que aparecem no Início.</p>
+    ${infoServidor && !infoServidor.ia ? '<p class="dica erro">A IA ainda não foi ligada no servidor. Enquanto isso, o Início mostra o resumo feito pelas regras do painel.</p>' : ''}
+    <fieldset class="campo"><legend>Resumo com IA</legend><div class="chips">${radios('ia', [['1', 'Ligado'], ['0', 'Desligado']], S.perfil.ia !== false ? '1' : '0', 'chip')}</div></fieldset>`,
+  { enviar: fd => {
+    const lig = fd.get('ia') === '1';
+    mudar(() => { S.perfil.ia = lig; }, lig ? 'Resumo com IA ligado' : 'Resumo com IA desligado', false);
+    if (lig) pedirResumoIA();
+  } });
+}
+const hostDe = url => { try { return new URL(url).hostname.replace(/^www\./, ''); } catch (e) { return ''; } };
+function verCalendarios(id) {
+  const im = imovelPor(id); if (!im) return;
+  const st = lerCalStatus(), cs = im.calendarios || [];
+  const itens = cs.length ? `<ul class="lista">${cs.map(c => {
+    const x = st[c.id] || {}, nome = (CANAIS[c.canal] || CANAIS.outro).nome;
+    const est = x.erro ? `<span class="cal-erro">${ic('alerta')}${esc(x.erro)}</span>` : x.ok ? `${plural(x.n || 0, 'período', 'períodos')} · ${quando(x.ok)}` : nuvem ? 'Ainda não buscado' : 'Ligue a nuvem para buscar';
+    return `<li class="item cal-link"><span class="item-ic"><i class="ponto c-${esc(c.canal)}"></i></span><span class="item-txt"><span class="item-t">${nome}</span><span class="item-s corta">${esc(hostDe(c.url))}</span><span class="item-s">${est}</span></span><button class="ic-btn" type="button" data-a="cal-remover" data-id="${c.id}" data-imovel="${im.id}" aria-label="Tirar o calendário do ${nome}">${ic('lixo')}</button></li>`;
+  }).join('')}</ul>` : '<p class="calmo">Nenhum calendário ligado a este imóvel ainda.</p>';
+  const linkCopia = (rot, url) => `<div class="link-copia"><span class="rot">${rot}</span><code>${esc(url)}</code><button class="btn-mini" type="button" data-a="copiar-link" data-link="${esc(url)}">${ic('copiar')}Copiar</button></div>`;
+  const exportar = !nuvem ? '<p class="calmo">Ligue a nuvem em Ajustes para ganhar o link do painel.</p>'
+    : im.agenda ? `${linkCopia('Para colar no Airbnb', linkAgenda(im, 'airbnb'))}${linkCopia('Para colar no Booking', linkAgenda(im, 'booking'))}
+      <p class="dica">O link mostra só os dias ocupados, sem nomes nem valores. As plataformas leem de tempos em tempos (o Airbnb, a cada poucas horas): numa reserva de última hora, feche as datas lá também.</p>`
+    : `<div class="botoes"><button class="btn btn-sec" type="button" data-a="agenda-criar" data-id="${im.id}">${ic('link')}Criar o link do painel</button></div>`;
+  folha(`Calendários · ${esc(im.nome)}`, `
+    <h3 class="folha-sub">Trazer das plataformas</h3>
+    ${itens}
+    ${cs.length && nuvem ? `<div class="botoes"><button class="btn-mini" type="button" data-a="cal-buscar" ${buscandoCal ? 'disabled' : ''}>${ic('atualizar')}${buscandoCal ? 'Buscando…' : 'Buscar agora'}</button></div>` : ''}
+    <fieldset class="campo"><legend>Ligar um calendário</legend><div class="chips">${radios('canal', [['airbnb', '<i class="ponto c-airbnb"></i>Airbnb'], ['booking', '<i class="ponto c-booking"></i>Booking'], ['outro', '<i class="ponto c-outro"></i>Outro']], 'airbnb', 'chip')}</div></fieldset>
+    ${campo('Link do calendário (.ics)', `<input name="url" type="url" inputmode="url" autocomplete="off" spellcheck="false" placeholder="https://www.airbnb.com.br/calendar/ical/…">`, 'No Airbnb: Calendário › Disponibilidade › Conectar calendários › Exportar calendário. No Booking: Calendário › Sincronizar calendários › Exportar. Copie o link e cole aqui.')}
+    <div class="botoes"><button class="btn" type="submit">${ic('mais')}Ligar este calendário</button></div>
+    <h3 class="folha-sub">Levar para as plataformas</h3>
+    <p class="calmo">Cole o link do painel na opção de importar calendário de cada plataforma. Assim uma reserva direta, ou de outra plataforma, fecha as datas lá também.</p>
+    ${exportar}`,
+  { attrs: 'data-form="calendarios"', refazer: () => verCalendarios(id), rodape: `<footer class="folha-pe"><button class="btn btn-sec largo" type="button" data-a="fechar">Pronto</button></footer>`, enviar: fd => {
+    const bruto = String(fd.get('url') || '').trim();
+    if (!bruto) { erro('Cole o link do calendário.'); return false; }
+    const u = urlCalendario(bruto);
+    if (u.erro) { erro(u.erro); return false; }
+    const atual = imovelPor(id); if (!atual) return true;
+    if ((atual.calendarios || []).some(c => c.url === u.url)) { erro('Esse calendário já está ligado.'); return false; }
+    const canal = u.canal || fd.get('canal') || 'outro', novo = { id: uid(), canal, url: u.url };
+    mudar(() => { const x = imovelPor(id); x.calendarios = [...(x.calendarios || []), novo]; }, `Calendário do ${(CANAIS[canal] || CANAIS.outro).nome} ligado`, false);
+    refazerFolha();
+    if (nuvem) atualizarCalendarios({ so: novo.id, avisar: true }).catch(() => {});
+    return false;
+  } });
+}
+function lerConvite() {
+  const m = /^#entrar=([A-Za-z0-9-]+)/.exec(location.hash);
+  if (!m) return false;
+  history.replaceState(null, '', location.pathname + location.search + (S.boasVindas ? '' : '#' + ui.aba));
+  formEntrar(m[1]);
+  return true;
+}
+function iniciarNuvem() {
+  dlg.addEventListener('close', () => {
+    if (calPendente) { const x = calPendente; calPendente = null; setTimeout(() => aplicarCalendarios(x), 0); }
+    if (sinc.pendente && nuvem) { sinc.pendente = false; agendarSinc(300); }
+  });
+  setInterval(() => {
+    if (document.visibilityState !== 'visible' || !nuvem || !pronto) return;
+    if (!sinc.rodando && Date.now() - (nuvem.ultimo || 0) > 50 * 1000) sincronizar();
+    atualizarCalendarios().catch(() => {});
+    pedirResumoIA();
+  }, 60 * 1000);
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState !== 'visible' || !nuvem || !pronto) return;
+    sincronizar().then(() => { atualizarCalendarios().catch(() => {}); pedirResumoIA(); });
+  });
+  window.addEventListener('online', () => { if (nuvem && pronto) sincronizar(); });
+  if (!nuvem) return;
+  Promise.all([conferirServidor(), sincronizar()]).then(() => {
+    render();
+    atualizarCalendarios().catch(() => {});
+    pedirResumoIA();
+  });
+}
+
+/* ---------- relatório do mês ---------- */
+function relatorio(ym) {
+  const m = resumoMes(ym), oc = ocupacao(ym), titulo = `Relatório de ${rotMes(ym)}`, noitesMes = oc.noites;
+  const ims = S.imoveis.map(im => ({ im, r: resumoMes(ym, im.id), oc: ocupacao(ym, im.id) })), geral = resumoMes(ym, '');
+  const porCat = new Map(); for (const d of m.despesas) porCat.set(d.cat, (porCat.get(d.cat) || 0) + d.valor);
+  const cats = [...porCat].sort((a, b) => b[1] - a[1]);
+  const texto = [
+    `*${titulo}*`, S.imoveis.map(i => i.nome).join(', '), '',
+    `Reservas com entrada no mês: ${m.reservas.length}`, `Noites ocupadas: ${noitesMes} de ${oc.total} (${pct(oc.p)})`, '',
+    `Valor das reservas: ${din(m.bruto)}`, `Taxas das plataformas: ${din(m.taxas)}`, `Despesas: ${din(m.desp)}`, `*Lucro do mês: ${din(m.lucro)}*`,
+    ...(ims.length > 1 ? ['', ...ims.map(x => `${x.im.nome}: ${din(x.r.lucro)} de lucro, ${pct(x.oc.p)} de ocupação`)] : []),
+    ...(cats.length ? ['', 'Despesas por categoria:', ...cats.map(([k, v]) => `- ${catDe(k).nome}: ${din(v)}`)] : []),
+  ].join('\n');
+  const linha = (a, b, cls = '') => `<tr class="${cls}"><th scope="row">${a}</th><td>${b}</td></tr>`;
+  const html = `<article class="rel">
+    <header><p class="rel-olho">${esc(S.imoveis.map(i => i.nome).join(' · '))}</p><h3>${maiuscula(titulo)}</h3><p class="rel-data">Feito em ${rotDataLonga(hoje())}${S.perfil.nome ? ` por ${esc(S.perfil.nome)}` : ''}</p></header>
+    <table class="rel-t"><tbody>
+      ${linha('Reservas com entrada no mês', m.reservas.length)}${linha('Noites ocupadas', `${noitesMes} de ${oc.total} (${pct(oc.p)})`)}
+      ${linha('Valor das reservas', din(m.bruto))}${linha('Taxas das plataformas', `− ${din(m.taxas)}`)}${linha('Despesas', `− ${din(m.desp)}`)}${linha('Lucro do mês', din(m.lucro), 'forte')}
+    </tbody></table>
+    ${ims.length > 1 || geral.desp ? `<h4>Por imóvel</h4><table class="rel-t cols empilha"><thead><tr><th>Imóvel</th><th>Reservas</th><th>Taxas</th><th>Despesas</th><th>Lucro</th><th>Ocupação</th></tr></thead><tbody>
+      ${ims.map(x => `<tr><th scope="row">${esc(x.im.nome)}</th>${td('Reservas', din(x.r.bruto))}${td('Taxas', din(x.r.taxas))}${td('Despesas', din(x.r.desp))}${td('Lucro', din(x.r.lucro))}${td('Ocupação', pct(x.oc.p))}</tr>`).join('')}
+      ${geral.desp ? `<tr><th scope="row">Geral, sem imóvel</th><td></td><td></td>${td('Despesas', din(geral.desp))}${td('Lucro', din(-geral.desp))}<td></td></tr>` : ''}</tbody></table>` : ''}
+    ${m.reservas.length ? `<h4>Reservas</h4><table class="rel-t cols empilha"><thead><tr><th>Hóspede</th><th>Imóvel</th><th>Datas</th><th>Canal</th><th>Valor</th><th>Recebido</th></tr></thead><tbody>
+      ${m.reservas.slice().sort((a, b) => a.entrada.localeCompare(b.entrada)).map(r => `<tr><th scope="row">${esc(r.hospede)}</th>${td('Imóvel', esc(nomeImovel(r.imovel)))}${td('Datas', rotPeriodo(r.entrada, r.saida))}${td('Canal', canalDe(r).nome)}${td('Valor', din(r.total))}${td('Recebido', din(r.recebido))}</tr>`).join('')}</tbody></table>` : ''}
+    ${m.despesas.length ? `<h4>Despesas</h4><table class="rel-t cols empilha"><thead><tr><th>Data</th><th>Com o que foi</th><th>Categoria</th><th>Imóvel</th><th>Valor</th></tr></thead><tbody>
+      ${m.despesas.slice().sort((a, b) => a.data.localeCompare(b.data)).map(d => `<tr><th scope="row">${rotDataBR(d.data)}</th>${td('Com o que foi', esc(d.desc || ''))}${td('Categoria', catDe(d.cat).nome)}${td('Imóvel', esc(nomeImovel(d.imovel)))}${td('Valor', din(d.valor))}</tr>`).join('')}</tbody></table>` : ''}
+    <p class="rel-nota">A receita de cada reserva conta inteira no mês da entrada.</p>
+  </article>`;
+  return { titulo, texto, html };
+}
+function verRelatorio(ym) {
+  const rel = relatorio(ym);
+  folha(maiuscula(rel.titulo), `<div class="rel-previa">${rel.html}</div>`, {
+    cls: 'larga', attrs: `data-mes="${ym}"`,
+    rodape: `<footer class="folha-pe triplo"><button class="btn btn-sec" type="button" data-a="rel-copiar" data-mes="${ym}">${ic('copiar')}Copiar resumo</button><button class="btn btn-sec" type="button" data-a="rel-whats" data-mes="${ym}">${ic('balao')}WhatsApp</button><button class="btn" type="button" data-a="rel-imprimir" data-mes="${ym}">${ic('imprimir')}Imprimir ou PDF</button></footer>`,
+  });
+}
+async function copiar(texto, msg = 'Copiado') {
+  try { await navigator.clipboard.writeText(texto); toast(msg); }
+  catch (e) {
+    const ta = document.createElement('textarea'); ta.value = texto; ta.style.position = 'fixed'; ta.style.opacity = '0';
+    (dlg.open ? dlg : document.body).appendChild(ta); ta.select();
+    let ok = false; try { ok = document.execCommand('copy'); } catch (e2) { /* sem cópia */ }
+    ta.remove(); toast(ok ? msg : 'Não deu para copiar. Selecione o texto e copie à mão.');
+  }
+}
+
+/* ---------- arquivos ---------- */
+function baixar(nome, conteudo, tipo) {
+  const url = URL.createObjectURL(new Blob([conteudo], { type: tipo }));
+  const a = document.createElement('a'); a.href = url; a.download = nome; document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 2000);
+}
+function restaurar(arq) {
+  const fr = new FileReader();
+  fr.onload = () => {
+    try {
+      const d = JSON.parse(fr.result);
+      if (!d || typeof d !== 'object' || !Array.isArray(d.reservas) || !Array.isArray(d.imoveis)) throw new Error('formato');
+      confirmar('Restaurar este backup?', `O backup tem ${plural(d.imoveis.length, 'imóvel', 'imóveis')} e ${plural(d.reservas.length, 'reserva', 'reservas')}. Ele entra no lugar de tudo o que está no painel agora.`, 'Restaurar', () => {
+        mudar(() => { S = migrar(d); S.boasVindas = false; }, 'Backup restaurado');
+      });
+    } catch (e) { toast('Esse arquivo não é um backup do painel. Escolha o arquivo painel-backup que você baixou.'); }
+  };
+  fr.readAsText(arq);
+}
+
+/* ---------- toast ---------- */
+let toastTimer;
+function toast(msg, desfazer) {
+  const el = $('#toast');
+  acomodarToast();
+  el.innerHTML = `<span>${esc(msg)}</span>${desfazer ? '<button type="button" class="toast-btn">Desfazer</button>' : ''}`;
+  el.hidden = false;
+  if (el.showPopover) { try { if (el.matches(':popover-open')) el.hidePopover(); el.showPopover(); } catch (e) { /* sem popover */ } }
+  el.classList.remove('sai'); void el.offsetWidth; el.classList.add('entra');
+  if (desfazer) $('.toast-btn', el).onclick = () => { desfazer(); some(); };
+  clearTimeout(toastTimer); toastTimer = setTimeout(some, desfazer ? 6000 : 3200);
+  function some() { el.classList.remove('entra'); el.classList.add('sai'); setTimeout(() => { el.hidden = true; try { if (el.hidePopover && el.matches(':popover-open')) el.hidePopover(); } catch (e) { /* sem popover */ } }, 220); }
+}
+
+/* ---------- ações ---------- */
+const idDe = b => b?.dataset?.id || '';
+function excluirCom(titulo, texto, fn, msg) {
+  confirmar(titulo, texto, 'Excluir', () => { mudar(fn, msg); });
+}
+const ACOES = {
+  fechar,
+  ir: b => { fechar(); irPara(b.dataset.aba); },
+  fab: () => { const a = $('#fab').dataset.acao; if (ACOES[a]) ACOES[a]({ dataset: {} }); },
+  'confirmar-ok': () => { const fn = confirmarFn; confirmarFn = null; fechar(); if (fn) fn(); },
+
+  'nova-reserva': b => formReserva('', { imovel: b.dataset.imovel, dia: b.dataset.dia }),
+  'editar-reserva': b => abrirDentro(() => formReserva(idDe(b))),
+  'ver-reserva': b => verReserva(idDe(b)),
+  'pagamento': b => abrirDentro(() => formPagamento(idDe(b))),
+  'mensagem': b => abrirDentro(() => formMensagem(idDe(b))),
+  'excluir-reserva': b => {
+    const r = reservaPor(idDe(b)); if (!r) return;
+    excluirCom(r.bloqueio ? 'Excluir este bloqueio?' : `Excluir a reserva de ${esc(r.hospede)}?`, r.bloqueio ? 'As datas voltam a ficar livres.' : 'Ela sai do calendário e do financeiro. Para guardar o histórico, prefira cancelar.', () => {
+      S.reservas = S.reservas.filter(x => x.id !== r.id);
+      S.tarefas = S.tarefas.filter(x => !(x.reserva === r.id && !x.feita));
+    }, r.bloqueio ? 'Bloqueio excluído' : 'Reserva excluída');
+  },
+  'cancelar-reserva': b => {
+    const r = reservaPor(idDe(b)); if (!r) return;
+    const cancelar = ativa(r);
+    mudar(() => { r.status = cancelar ? 'cancelada' : 'confirmada'; if (cancelar) S.tarefas = S.tarefas.filter(x => !(x.reserva === r.id && !x.feita)); }, cancelar ? 'Reserva cancelada. As datas ficaram livres.' : 'Reserva reativada');
+    refazerFolha();
+  },
+  'marcar-limpeza': b => {
+    const r = reservaPor(idDe(b)); if (!r || limpezaDa(r)) return;
+    mudar(() => criarLimpeza(r), `Limpeza marcada para ${rotDia(r.saida).toLowerCase()}`);
+    refazerFolha();
+  },
+  chk: b => {
+    const r = reservaPor(idDe(b)); if (!r) return;
+    const campoChk = b.dataset.lado === 'E' ? 'chkE' : 'chkS', item = S.checklist[b.dataset.lado === 'E' ? 'entrada' : 'saida'][Number(b.dataset.i)];
+    if (!item) return;
+    mudar(() => { r[campoChk] ||= {}; if (r[campoChk][item]) delete r[campoChk][item]; else r[campoChk][item] = true; });
+    refazerFolha();
+    $(`.chk-i[data-lado="${b.dataset.lado}"][data-i="${b.dataset.i}"]`, dlg)?.focus();
+  },
+  'abrir-whats': a => {
+    const r = reservaPor(idDe(a)), f = a.closest('form'); if (!r || !f) return;
+    a.href = linkWhats(r.fone, f.elements.texto.value);
+    const modelo = S.mensagens.find(m => m.id === f.elements.modelo.value);
+    r.msgs = [...(r.msgs || []), { nome: modelo?.nome || 'Mensagem', data: hoje() }].slice(-12);
+    salvar();
+  },
+  'copiar-msg': b => copiar(b.closest('form').elements.texto.value, 'Mensagem copiada'),
+  'ver-hospede': b => verHospede(b.dataset.chave),
+
+  'nova-tarefa': b => formTarefa('', { tipo: b.dataset.tipo }),
+  'editar-tarefa': b => abrirDentro(() => formTarefa(idDe(b))),
+  'tarefa-feita': b => alternarTarefa(idDe(b)),
+  'excluir-tarefa': b => {
+    const x = S.tarefas.find(t => t.id === idDe(b)); if (!x) return;
+    excluirCom('Excluir esta tarefa?', esc(x.titulo), () => { S.tarefas = S.tarefas.filter(t => t.id !== x.id); }, 'Tarefa excluída');
+  },
+
+  'nova-despesa': () => formDespesa(),
+  'editar-despesa': b => formDespesa(idDe(b)),
+  'excluir-despesa': b => {
+    const d = S.despesas.find(x => x.id === idDe(b)); if (!d) return;
+    excluirCom('Excluir esta despesa?', `${esc(d.desc || catDe(d.cat).nome)}, ${din(d.valor)}.${d.conta ? ' A conta volta a ficar em aberto neste mês.' : ''}`, () => { S.despesas = S.despesas.filter(x => x.id !== d.id); }, 'Despesa excluída');
+  },
+  'nova-conta': () => formConta(),
+  'editar-conta': b => formConta(idDe(b)),
+  'pagar-conta': b => pagarConta(idDe(b), b.dataset.mes || mesDe(hoje())),
+  'excluir-conta': b => {
+    const c = S.contas.find(x => x.id === idDe(b)); if (!c) return;
+    excluirCom(`Excluir a conta ${esc(c.nome)}?`, 'O que já foi pago continua nas despesas.', () => { S.contas = S.contas.filter(x => x.id !== c.id); }, 'Conta excluída');
+  },
+  meta: formMeta,
+
+  'novo-imovel': () => formImovel(),
+  'editar-imovel': b => formImovel(idDe(b)),
+  'excluir-imovel': b => {
+    const im = imovelPor(idDe(b)); if (!im) return;
+    const n = S.reservas.filter(r => r.imovel === im.id).length;
+    excluirCom(`Excluir ${esc(im.nome)}?`, n ? `Junto vão ${plural(n, 'reserva', 'reservas')}, as tarefas, as despesas e as contas deste imóvel.` : 'O imóvel sai do painel.', () => {
+      S.imoveis = S.imoveis.filter(x => x.id !== im.id);
+      for (const k of ['reservas', 'tarefas', 'despesas', 'contas', 'epocas']) S[k] = S[k].filter(x => x.imovel !== im.id);
+    }, 'Imóvel excluído');
+  },
+  'nova-epoca': b => formEpoca('', { nome: b.dataset.nome, inicio: b.dataset.inicio, fim: b.dataset.fim }),
+  'editar-epoca': b => formEpoca(idDe(b)),
+  'excluir-epoca': b => { const e = S.epocas.find(x => x.id === idDe(b)); if (e) excluirCom('Excluir este preço?', esc(e.nome), () => { S.epocas = S.epocas.filter(x => x.id !== e.id); }, 'Preço excluído'); },
+  'novo-modelo': () => formModelo(),
+  'editar-modelo': b => formModelo(idDe(b)),
+  'excluir-modelo': b => { const m = S.mensagens.find(x => x.id === idDe(b)); if (m) excluirCom('Excluir esta mensagem?', esc(m.nome), () => { S.mensagens = S.mensagens.filter(x => x.id !== m.id); }, 'Mensagem excluída'); },
+  checklist: b => formChecklist(b.dataset.lado),
+  taxas: formTaxas,
+  perfil: formPerfil,
+  'importar-ics': formImportarICS,
+  'ver-calendarios': b => { fechar(); verCalendarios(idDe(b)); },
+  'cal-remover': b => {
+    const im = imovelPor(b.dataset.imovel), c = im?.calendarios?.find(x => x.id === idDe(b)); if (!c) return;
+    mudar(() => { im.calendarios = im.calendarios.filter(x => x.id !== c.id); }, 'Calendário tirado. As reservas que vieram dele continuam.');
+    refazerFolha();
+  },
+  'cal-buscar': () => { atualizarCalendarios({ forcar: true, avisar: true }).catch(() => {}); refazerFolha(); },
+  'agenda-criar': b => {
+    const im = imovelPor(idDe(b)); if (!im || !nuvem) return;
+    mudar(() => { im.agenda = novoToken(); }, 'Link do painel criado', false);
+    refazerFolha(); sincronizar();
+  },
+  'copiar-link': b => copiar(b.dataset.link, 'Link copiado'),
+
+  'criar-conta': async b => {
+    if (b.disabled) return;
+    b.disabled = true;
+    try { await criarConta(); render(); verCodigo(true); conferirServidor().then(() => { render(); pedirResumoIA(); }); }
+    catch (e) { toast(e.message); }
+    finally { b.disabled = false; }
+  },
+  'entrar-conta': () => formEntrar(),
+  'ver-codigo': () => verCodigo(),
+  'copiar-codigo': () => copiar(fmtCodigo(nuvem?.codigo), 'Código copiado'),
+  'copiar-convite': () => copiar(linkConvite(), 'Link copiado'),
+  sincronizar: async () => {
+    if (!nuvem) return;
+    await sincronizar();
+    toast(nuvem?.erro ? nuvem.erro : 'Tudo sincronizado');
+    atualizarCalendarios({ forcar: true }).catch(() => {});
+  },
+  'desligar-nuvem': () => confirmar('Desligar este aparelho da nuvem?', 'Os dados continuam neste aparelho, mas param de sincronizar. Para religar, use o código.', 'Desligar', () => { desligarNuvem(); render(); toast('Aparelho desligado da nuvem'); }),
+  'apagar-nuvem': () => confirmar('Apagar a conta da nuvem?', 'A cópia na nuvem e os links de agenda somem. Este e os outros aparelhos ficam com o que já têm, mas param de sincronizar. Não dá para desfazer.', 'Apagar da nuvem', async () => {
+    try { const k = await chaves(); await api(`/cofre/${k.id}`, { metodo: 'DELETE', auth: k.auth }); desligarNuvem(); render(); toast('Conta apagada da nuvem'); }
+    catch (e) { toast(e.message); }
+  }),
+  'ia-config': formIA,
+  'ia-atualizar': () => { pedirResumoIA({ forcar: true }); },
+
+  relatorio: b => verRelatorio(b.dataset.mes || ui.finMes),
+  'rel-copiar': b => copiar(relatorio(b.dataset.mes).texto.replace(/\*/g, ''), 'Resumo copiado'),
+  'rel-whats': b => { window.open(linkWhats('', relatorio(b.dataset.mes).texto), '_blank', 'noopener'); },
+  'rel-imprimir': b => {
+    $('#impressao').innerHTML = relatorio(b.dataset.mes).html;
+    fechar();
+    setTimeout(() => window.print(), 60);
+  },
+
+  backup: () => { baixar(`painel-backup-${hoje()}.json`, JSON.stringify(S, null, 1), 'application/json'); toast('Backup baixado. Guarde o arquivo num lugar seguro.'); },
+  'carregar-exemplo': () => {
+    const carregar = () => { const { nome, tema } = S.perfil; mudar(() => { S = exemplo(); S.perfil.nome = nome; S.perfil.tema = tema; }, 'Exemplo carregado'); irPara('inicio'); };
+    if (S.imoveis.length && !S.exemplo) confirmar('Trocar tudo pelo exemplo?', 'O exemplo entra no lugar do que você anotou. Baixe um backup antes, se quiser guardar.', 'Trocar pelo exemplo', carregar);
+    else carregar();
+  },
+  'comecar-zero': () => confirmar('Apagar tudo e começar do zero?', S.exemplo ? 'O exemplo some e o painel fica vazio, pronto para o seu imóvel.' : nuvem ? 'Imóveis, reservas, tarefas e despesas somem deste aparelho, da nuvem e dos outros aparelhos ligados à conta. Baixe um backup antes, se quiser guardar.' : 'Imóveis, reservas, tarefas e despesas somem deste aparelho. Baixe um backup antes, se quiser guardar.', 'Apagar tudo', () => {
+    const { nome, tema } = S.perfil;
+    mudar(() => { S = vazio(); S.perfil.nome = nome; S.perfil.tema = tema; }, 'Painel zerado');
+    irPara('inicio');
+  }),
+
+  'cal-mes': b => { const d = Number(b.dataset.d); ui.mes = d ? addMes(ui.mes, d) : mesDe(hoje()); ui.calScroll = null; render(); },
+  'fin-mes': b => { const d = Number(b.dataset.d); ui.finMes = d ? addMes(ui.finMes, d) : mesDe(hoje()); render(); },
+  'fin-ir-mes': b => { ui.finMes = b.dataset.mes; render(); },
+  'res-seg': b => { ui.resSeg = b.dataset.seg; render(); },
+  'tar-tipo': b => { ui.tarTipo = b.dataset.tipo || ''; render(); },
+};
+const marcaDe = b => `${b.dataset.a}|${b.dataset.id || b.dataset.d || b.dataset.seg || b.dataset.tipo || b.dataset.mes || ''}`;
+document.addEventListener('click', e => {
+  const b = e.target.closest('[data-a]'); if (!b) return;
+  const fn = ACOES[b.dataset.a]; if (!fn) return;
+  if (b.tagName === 'A' && b.dataset.a !== 'abrir-whats') e.preventDefault();
+  const marca = marcaDe(b);
+  fn(b, e);
+  // a tela foi refeita e o botão clicado sumiu: devolve o foco ao botão equivalente
+  if (!document.contains(b) && !dlg.open) $$('#v [data-a]').find(x => marcaDe(x) === marca)?.focus({ preventScroll: true });
+});
+document.addEventListener('submit', e => {
+  if (e.target.id === 'bv-form') {
+    e.preventDefault();
+    const nome = String(new FormData(e.target).get('nome') || '').trim(), modo = e.submitter?.value || 'zero', tema = S.perfil.tema;
+    S = modo === 'exemplo' ? exemplo() : vazio();
+    S.boasVindas = false; S.perfil.nome = nome; S.perfil.tema = tema;
+    irPara('inicio');
+    salvar().then(() => { if (!falhouSalvar && !armaz.privado) toast(modo === 'exemplo' ? 'Exemplo carregado. Para apagar, toque em Começar do zero.' : 'Tudo pronto. Comece cadastrando o seu imóvel.'); });
+    return;
+  }
+  const f = e.target.closest('[data-form="tarefa-rapida"]');
+  if (!f) return;
+  e.preventDefault();
+  const fd = new FormData(f), titulo = String(fd.get('titulo') || '').trim(), q = fd.get('quando');
+  if (!titulo) { f.querySelector('input').focus(); return; }
+  const data = q === '' ? '' : addDias(hoje(), Number(q));
+  mudar(() => { S.tarefas.push({ id: uid(), titulo, tipo: ui.tarTipo || 'outro', imovel: S.imoveis.length === 1 ? S.imoveis[0].id : '', data, feita: false, feitaEm: null, reserva: '', quem: '', custo: 0, criada: hoje() }); }, data ? `Anotado para ${rotDia(data).toLowerCase()}` : 'Anotado, sem data', false);
+  const novo = $('#tar-rapida'); if (novo) { novo.focus(); novo.form.elements.quando.value = q; }
+});
+document.addEventListener('input', e => {
+  if (e.target.id === 'busca-res') { ui.busca = e.target.value; $('#res-lista').innerHTML = listaReservas(); return; }
+  const f = e.target.closest('form[data-form="reserva"]');
+  if (f && e.target.name !== 'obs') atualizarFormReserva(f, e.target);
+});
+document.addEventListener('change', e => {
+  const alvo = e.target;
+  if (alvo.id === 'arq-backup') { if (alvo.files[0]) restaurar(alvo.files[0]); alvo.value = ''; return; }
+  if (alvo.id === 'arq-ics') {
+    const arq = alvo.files[0], f = alvo.form; if (!arq) return;
+    const fr = new FileReader();
+    fr.onload = () => { icsLido = lerICS(fr.result); previaICS(f); };
+    fr.readAsText(arq);
+    return;
+  }
+  const f = alvo.closest('form[data-form]'); if (!f) return;
+  if (f.dataset.form === 'reserva') atualizarFormReserva(f, alvo);
+  if (f.dataset.form === 'ics') previaICS(f);
+  if (f.dataset.form === 'mensagem' && alvo.name === 'modelo') {
+    const r = reservaPor(f.dataset.id), m = S.mensagens.find(x => x.id === alvo.value);
+    if (r && m) f.elements.texto.value = preencher(m.texto, r);
+  }
+});
+document.addEventListener('scroll', e => { if (e.target.id === 'cal-rolo') ui.calScroll = e.target.scrollLeft; }, true);
+let ajusteTimer;
+window.addEventListener('resize', () => { clearTimeout(ajusteTimer); ajusteTimer = setTimeout(() => { if (ui.aba === 'calendario' && pronto && !S.boasVindas) ajustarCalendario(); }, 120); });
+window.addEventListener('afterprint', () => { $('#impressao').innerHTML = ''; });
+window.addEventListener('hashchange', () => { if (lerConvite()) return; if (!S.boasVindas) irPara(location.hash.slice(1)); });
+document.addEventListener('keydown', e => {
+  if (S.boasVindas || dlg.open || e.target.closest('input, textarea, select') || e.metaKey || e.ctrlKey || e.altKey) return;
+  if (e.key === 'n' && S.imoveis.length) { e.preventDefault(); formReserva(''); }
+  const k = { 1: 'inicio', 2: 'calendario', 3: 'reservas', 4: 'tarefas', 5: 'financeiro' }[e.key]; if (k) irPara(k);
+});
+// virou o dia com o painel aberto: atualiza
+let diaVisto = hoje();
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible' && hoje() !== diaVisto) { diaVisto = hoje(); ui.mes = mesDe(diaVisto); ui.finMes = mesDe(diaVisto); ui.calScroll = null; if (!dlg.open) render(); }
+});
+if (document.fonts?.ready) document.fonts.ready.then(() => { if (ui.aba === 'calendario' && pronto && !S.boasVindas) ajustarCalendario(); });
+
+(async () => {
+  ui.aba = ABAS.includes(location.hash.slice(1)) ? location.hash.slice(1) : 'inicio';
+  S = await carregar();
+  await Promise.all([conferirArmazenamento(), carregarNuvem()]);
+  pronto = true;
+  if (!S.boasVindas) await salvar(); // regrava nas duas cópias (e testa se o navegador deixa)
+  render();
+  lerConvite();
+  iniciarNuvem();
+})();
+})();

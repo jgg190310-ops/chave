@@ -1,0 +1,335 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex, nofollow">
+<meta name="referrer" content="no-referrer">
+<title>Liberar painel · Chave</title>
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<style>
+  :root { --bg: #F3F1EC; --surface: #FFFFFF; --surface-2: #ECE9E2; --ink: #191813; --ink-2: #5C594F; --line: #E5E1D8; --line-2: #D3CFC4; --pos: #006C10; --neg: #B3261E; --aviso: #8A5A00; color-scheme: light; }
+  @media (prefers-color-scheme: dark) { :root { --bg: #0F0F0D; --surface: #191917; --surface-2: #23231F; --ink: #EFEDE7; --ink-2: #A9A69C; --line: #282825; --line-2: #36362F; --pos: #53C556; --neg: #FF8A80; --aviso: #FBB315; color-scheme: dark; } }
+  * { box-sizing: border-box; margin: 0; }
+  body { font: 16px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; background: var(--bg); color: var(--ink); padding: max(20px, env(safe-area-inset-top)) 16px 40px; }
+  main { max-width: 460px; margin: 0 auto; display: flex; flex-direction: column; gap: 16px; }
+  h1 { font: 600 1.5rem/1.2 Georgia, serif; }
+  h2 { font-size: 1.05rem; }
+  p, li { color: var(--ink-2); }
+  ol { padding-left: 20px; display: flex; flex-direction: column; gap: 4px; }
+  .caixa { background: var(--surface); border: 1px solid var(--line); border-radius: 16px; padding: 16px; display: flex; flex-direction: column; gap: 12px; }
+  label { display: flex; flex-direction: column; gap: 6px; font-size: .85rem; font-weight: 500; color: var(--ink-2); }
+  textarea { font: inherit; font-size: 1rem; color: var(--ink); background: var(--surface); border: 1px solid var(--line-2); border-radius: 12px; padding: 12px; min-height: 88px; resize: vertical; }
+  textarea:focus { outline: none; border-color: var(--ink); }
+  input[type=number], input[type=date], input[type=url] { font: inherit; font-size: 1rem; color: var(--ink); background: var(--surface); border: 1px solid var(--line-2); border-radius: 12px; padding: 12px; width: 100%; box-sizing: border-box; }
+  input[type=number]:focus, input[type=date]:focus, input[type=url]:focus { outline: none; border-color: var(--ink); }
+  .cartao { display: flex; flex-direction: column; gap: 10px; padding: 14px; border-radius: 12px; background: var(--surface-2); }
+  .cartao b { color: var(--ink); }
+  input[type=date] { min-height: 48px; -webkit-appearance: none; appearance: none; }
+  .marcar { flex-direction: row; align-items: center; gap: 10px; font-size: .92rem; color: var(--ink); }
+  .marcar input { width: 22px; height: 22px; flex: none; accent-color: var(--ink); }
+  button, .btn { display: inline-flex; align-items: center; justify-content: center; min-height: 46px; padding: 0 18px; border-radius: 12px; border: 1px solid var(--ink); background: var(--ink); color: var(--surface); font: 600 1rem system-ui, sans-serif; text-decoration: none; cursor: pointer; width: 100%; }
+  .sec { background: var(--surface); color: var(--ink); border-color: var(--line-2); }
+  .num { font: 600 1.3rem ui-monospace, Menlo, Consolas, monospace; letter-spacing: .08em; color: var(--ink); }
+  .msg, .pub { white-space: pre-wrap; overflow-wrap: anywhere; font-size: .9rem; color: var(--ink); background: var(--surface-2); border-radius: 12px; padding: 12px; }
+  .pub { font-family: ui-monospace, Menlo, Consolas, monospace; font-size: .82rem; user-select: all; -webkit-user-select: all; }
+  .erro { color: var(--neg); font-weight: 500; }
+  .ok { color: var(--pos); font-weight: 600; }
+  .aviso { color: var(--aviso); font-weight: 600; }
+  .lista { list-style: none; padding: 0; display: flex; flex-direction: column; gap: 6px; font-size: .9rem; }
+  .lista li { display: flex; justify-content: space-between; gap: 12px; border-bottom: 1px solid var(--line); padding-bottom: 6px; }
+  .lista b { font-family: ui-monospace, Menlo, Consolas, monospace; letter-spacing: .06em; color: var(--ink); }
+  details summary { cursor: pointer; font-weight: 500; color: var(--ink-2); }
+  details[open] summary { margin-bottom: 10px; }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Liberar painel</h1>
+
+  <!-- primeira vez: cria a chave secreta neste aparelho -->
+  <div class="caixa" id="criar" hidden>
+    <h2>Primeira vez neste celular</h2>
+    <p>O gerador cria uma chave secreta que fica só neste celular. É com ela que você faz os códigos de liberação.</p>
+    <p>Abra esta página sempre pelo mesmo navegador (Chrome ou Safari), e não pelo navegador de dentro do WhatsApp.</p>
+    <button type="button" id="btn-criar">Criar a chave do gerador</button>
+    <details>
+      <summary>Já tenho uma cópia de segurança</summary>
+      <label>Cole aqui o texto da cópia de segurança
+        <textarea id="txt-restaurar" autocomplete="off" spellcheck="false"></textarea>
+      </label>
+      <p class="erro" id="erro-restaurar" role="alert" hidden></p>
+      <button type="button" class="sec" id="btn-restaurar">Restaurar</button>
+    </details>
+  </div>
+
+  <div id="com-chave" hidden>
+    <!-- a chave ainda não está no painel: mande a parte pública ao Claude -->
+    <div class="caixa" id="falta" hidden>
+      <p class="aviso">Falta um passo: a sua chave ainda não está no painel.</p>
+      <ol>
+        <li>Toque em "Copiar" e mande o texto abaixo para o Claude.</li>
+        <li>Ele coloca no painel. Depois disso, os códigos que você fizer aqui passam a liberar.</li>
+      </ol>
+      <div class="pub" id="pub"></div>
+      <p>Esse texto não é segredo: ele só confere os códigos, não faz códigos.</p>
+      <button type="button" id="btn-pub">Copiar</button>
+      <p class="ok" id="pub-copiado" role="status"></p>
+    </div>
+    <p class="ok" id="pronta" hidden>A sua chave já está no painel. Pode liberar os clientes.</p>
+
+    <form class="caixa" id="f" style="margin-top:16px">
+      <label>Cole a mensagem do cliente (ou só o número do painel)
+        <textarea name="txt" id="txt" autocomplete="off" spellcheck="false" placeholder="Ex.: Olá! Fiz o Pix do Chave: R$ 350 (R$ 300 por 2 imóveis + R$ 50 do plano mensal). O número do meu painel é K7M2-QX9P."></textarea>
+      </label>
+      <label>Quantos imóveis ficam liberados, no total
+        <input name="n" id="n" type="number" inputmode="numeric" min="1" max="200" placeholder="O gerador lê da mensagem; confira">
+      </label>
+      <label>Mensalidade paga até
+        <input name="ate" id="ate" type="date">
+      </label>
+      <label class="marcar"><input type="checkbox" name="sem" id="sem">Sem mensalidade (cliente antigo, que pagou uma vez só)</label>
+      <p class="aviso" id="conta-pix" hidden></p>
+      <!-- pedido no cartão: o link vai antes, o código só depois do pagamento -->
+      <div class="cartao" id="cartao" hidden>
+        <p><b>Pedido no cartão.</b> Faça nesta ordem:</p>
+        <ol>
+          <li>No PicPay, crie o link de <b id="cartao-valor"></b> (Cobrar → Link de pagamento).</li>
+          <li>Cole o link aqui embaixo e mande a mensagem ao cliente.</li>
+          <li>Quando o pagamento aparecer no PicPay, toque em "Gerar a liberação".</li>
+        </ol>
+        <label>Link de pagamento
+          <input type="url" id="cartao-link" inputmode="url" autocomplete="off" spellcheck="false" placeholder="Cole aqui o link que o PicPay criou">
+        </label>
+        <button type="button" class="sec" id="cartao-copiar">Copiar a mensagem com o link</button>
+        <p id="cartao-copiado" class="ok" role="status"></p>
+      </div>
+      <p class="erro" id="alerta" hidden></p>
+      <p class="erro" id="erro" role="alert" hidden></p>
+      <button type="submit">Gerar a liberação</button>
+    </form>
+
+    <div class="caixa" id="resultado" hidden style="margin-top:16px">
+      <p class="ok">Liberação pronta</p>
+      <p>Painel <span class="num" id="num"></span> · <b id="num-imoveis"></b></p>
+      <p id="ainda-nao" class="aviso" hidden>Atenção: enquanto a sua chave não estiver no painel, este código ainda não libera.</p>
+      <p>Confira se o pagamento caiu antes de mandar.</p>
+      <div class="msg" id="msg"></div>
+      <button type="button" id="copiar">Copiar a mensagem</button>
+      <a class="btn sec" id="whats" href="#" target="_blank" rel="noopener">Mandar pelo WhatsApp</a>
+      <p id="copiado" class="ok" role="status"></p>
+    </div>
+
+    <div class="caixa" id="hist-caixa" hidden style="margin-top:16px">
+      <h2>Liberados neste celular</h2>
+      <ul class="lista" id="hist"></ul>
+    </div>
+
+    <div class="caixa" style="margin-top:16px">
+      <h2>Cópia de segurança</h2>
+      <p>Se você limpar o navegador ou trocar de celular, a chave some. Guarde uma cópia num lugar só seu (por exemplo, nas suas notas) e não mande para ninguém.</p>
+      <button type="button" class="sec" id="btn-backup">Copiar a cópia de segurança</button>
+      <p class="ok" id="backup-copiado" role="status"></p>
+    </div>
+  </div>
+</main>
+<script>
+(() => {
+'use strict';
+const B32 = '0123456789ABCDEFGHJKMNPQRSTVWXYZ';
+const K_CHAVE = 'chave:gerador:v2', K_HIST = 'chave:gerador:hist';
+const ALG = { name: 'ECDSA', namedCurve: 'P-256' };
+const $ = s => document.querySelector(s);
+const ler = k => { try { return localStorage.getItem(k); } catch (e) { return null; } };
+const gravar = (k, v) => { try { localStorage.setItem(k, v); return true; } catch (e) { return false; } };
+const b64url = bytes => btoa(String.fromCharCode(...bytes)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+const deB64url = t => { const b = t.replace(/-/g, '+').replace(/_/g, '/'); return Uint8Array.from(atob(b + '='.repeat((4 - b.length % 4) % 4)), c => c.charCodeAt(0)); };
+
+function b32(bytes) {
+  let bits = 0, v = 0, out = '';
+  for (const b of bytes) { v = (v << 8) | b; bits += 8; while (bits >= 5) { bits -= 5; out += B32[(v >> bits) & 31]; } v &= (1 << bits) - 1; }
+  return bits ? out + B32[(v << (5 - bits)) & 31] : out;
+}
+const fmtPid = p => `${p.slice(0, 4)}-${p.slice(4)}`;
+function acharPid(txt) {
+  const t = String(txt || '').toUpperCase().replace(/O/g, '0').replace(/[IL]/g, '1');
+  const m = /(?:^|[^0-9A-Z])([0-9A-HJKMNP-TV-Z]{4})-([0-9A-HJKMNP-TV-Z]{4})(?![0-9A-Z])/.exec(t);
+  if (m) return m[1] + m[2];
+  const so = t.replace(/[^0-9A-Z]/g, '');
+  return so.length === 8 && [...so].every(c => B32.includes(c)) ? so : '';
+}
+async function copiarTexto(txt, alvo, msg) {
+  try { await navigator.clipboard.writeText(txt); $(alvo).textContent = msg; }
+  catch (e) { $(alvo).textContent = 'Não deu para copiar. Segure o dedo no texto e copie à mão.'; }
+}
+
+// a chave secreta: criada aqui e guardada só neste aparelho
+let chave = null; // { priv: CryptoKey, pub: base64 da chave pública (formato do painel) }
+async function abrirChave(privTxt) {
+  const priv = await crypto.subtle.importKey('pkcs8', deB64url(privTxt), ALG, true, ['sign']);
+  const jwk = await crypto.subtle.exportKey('jwk', priv);
+  const raw = new Uint8Array([4, ...deB64url(jwk.x), ...deB64url(jwk.y)]);
+  return { priv, pub: btoa(String.fromCharCode(...raw)), txt: privTxt };
+}
+// O código leva a quantidade de imóveis (1 byte), a validade da mensalidade (2 bytes: dias desde DIA0) e a assinatura
+// do número do painel com as duas coisas. Para cliente antigo, sem mensalidade, vai só a quantidade e a assinatura.
+const DIA0 = '2026-01-01', PRECO = 150;
+const PLANOS = [{ meses: 1, valor: 50, nome: 'plano mensal' }, { meses: 3, valor: 135, nome: 'plano de 3 meses' }, { meses: 12, valor: 500, nome: 'plano de 1 ano' }];
+const iso = d => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+const hoje = () => iso(new Date());
+const parse = s => { const [y, m, d] = s.split('-').map(Number); return new Date(y, m - 1, d); };
+const dataBR = s => (s ? s.split('-').reverse().join('/') : '');
+const diasDesde0 = s => Math.round((parse(s) - parse(DIA0)) / 864e5);
+const reais = v => v.toLocaleString('pt-BR');
+const imoveisTxt = n => `${n} ${n === 1 ? 'imóvel' : 'imóveis'}`;
+// soma meses do calendário, sem pular para o mês seguinte quando o dia não existe (31/01 + 1 mês = 28/02)
+function maisMeses(s, n) { const d = parse(s), dia = d.getDate(); d.setDate(1); d.setMonth(d.getMonth() + n); d.setDate(Math.min(dia, new Date(d.getFullYear(), d.getMonth() + 1, 0).getDate())); return iso(d); }
+async function liberacao(pid, n, ate) {
+  const dias = ate ? diasDesde0(ate) : -1;
+  const msg = ate ? `chave|3|${pid}|${n}|${dias}` : `chave|2|${pid}|${n}`;
+  const sig = await crypto.subtle.sign({ name: 'ECDSA', hash: 'SHA-256' }, chave.priv, new TextEncoder().encode(msg));
+  return b32(new Uint8Array(ate ? [n, dias >> 8, dias & 255, ...new Uint8Array(sig)] : [n, ...new Uint8Array(sig)]));
+}
+// "por 2 imóveis" (painel novo) ou "para 3 imóveis" (aumento e renovação): vale a última quantidade citada
+function acharImoveis(txt) {
+  let n = 0; const re = /(?:por|para)\s+(\d{1,3})\s+im[óo]ve/gi, t = String(txt || '');
+  for (let m; (m = re.exec(t));) n = Number(m[1]);
+  return n;
+}
+/* o que a mensagem do painel conta: que tipo de pedido é, quantos meses pagou, até quando já estava pago e quanto diz ter pago */
+function lerPedido(txt) {
+  const t = String(txt || '');
+  const meses = /plano mensal|renovar por 1 m[êe]s/i.test(t) ? 1 : /plano de 3 meses|renovar por 3 meses/i.test(t) ? 3 : /plano de 1 ano|renovar por 1 ano/i.test(t) ? 12 : 0;
+  const d = /paga até (\d{2})\/(\d{2})\/(\d{4})/i.exec(t), v = /(?:Pix do Chave|Chave no cart[ãa]o):\s*R\$\s*([\d.]+)/i.exec(t), de = /passar de\s+(\d{1,3})\s+im[óo]ve/i.exec(t);
+  return { n: acharImoveis(t), de: de ? Number(de[1]) : 0, meses, pagoAte: d ? `${d[3]}-${d[2]}-${d[1]}` : '', tipo: /para renovar/i.test(t) ? 'renovar' : /para passar de/i.test(t) ? 'mais' : meses ? 'novo' : '', disse: v ? Number(v[1].replace(/\./g, '')) : 0, cartao: /pagar o Chave no cart[ãa]o/i.test(t) };
+}
+// até quando fica pago: quem renova antes de vencer soma a partir do fim do período atual; quem já venceu (ou é novo), a partir de hoje
+const validadeSugerida = p => (p.meses ? maisMeses(p.pagoAte && p.pagoAte > hoje() ? p.pagoAte : hoje(), p.meses) : p.pagoAte);
+function valorEsperado(p, n, antes) {
+  const plano = PLANOS.find(x => x.meses === p.meses);
+  if (p.tipo === 'novo' && plano) return PRECO * n + plano.valor;
+  if (p.tipo === 'renovar' && plano) return plano.valor;
+  if (p.tipo === 'mais' && (p.de || (antes && antes.n))) return PRECO * Math.max(0, n - (p.de || antes.n)); // a diferença: de quantos imóveis para quantos
+  return 0;
+}
+/* confere a mensagem com o que este gerador já liberou para o mesmo painel: a mensagem pode ter sido mexida */
+function estranhezas(p, n, pid, antes) {
+  const out = [];
+  if (antes && antes.n && p.tipo === 'mais' && p.de && p.de > antes.n) out.push(`Neste celular, o painel ${fmtPid(pid)} foi liberado para ${imoveisTxt(antes.n)}. A mensagem diz que ele já tinha ${p.de}.`);
+  if (antes && antes.n && p.tipo === 'renovar' && n > antes.n) out.push(`Neste celular, o painel ${fmtPid(pid)} foi liberado para ${imoveisTxt(antes.n)}. A mensagem diz ${n}.`);
+  if (antes && antes.ate && p.pagoAte && p.pagoAte > antes.ate) out.push(`Neste celular, a mensalidade deste painel foi liberada até ${dataBR(antes.ate)}. A mensagem diz ${dataBR(p.pagoAte)}.`);
+  if (antes && p.tipo === 'novo') out.push(`Este painel já foi liberado aqui antes (${antes.n ? imoveisTxt(antes.n) : 'sem a quantidade'}${antes.ate ? `, até ${dataBR(antes.ate)}` : ''}). Confira se não é uma renovação.`);
+  const conta = valorEsperado(p, n, antes);
+  if (conta && p.disse && conta !== p.disse) out.push(`A mensagem fala em R$ ${reais(p.disse)}, mas a conta dá R$ ${reais(conta)}.`);
+  return out;
+}
+// a chave já está no painel? (o painel guarda as chaves públicas aceitas no painel.js)
+let noPainel = false;
+async function conferirPainel() {
+  try { noPainel = (await (await fetch('painel.js', { cache: 'no-store' })).text()).includes(chave.pub); } catch (e) { noPainel = false; }
+  $('#falta').hidden = noPainel; $('#pronta').hidden = !noPainel;
+  $('#com-chave').dataset.conferido = '1';
+}
+function historico() {
+  let h = [];
+  try { h = JSON.parse(ler(K_HIST)) || []; } catch (e) { h = []; }
+  $('#hist-caixa').hidden = !h.length;
+  $('#hist').innerHTML = h.slice(0, 30).map(x => `<li><b>${fmtPid(x.pid)}</b><span>${[x.n ? imoveisTxt(x.n) : '', x.ate ? `até ${dataBR(x.ate)}` : x.n ? 'sem mensalidade' : '', new Date(x.em).toLocaleDateString('pt-BR')].filter(Boolean).join(' · ')}</span></li>`).join('');
+  return h;
+}
+async function mostrar() {
+  $('#pub').textContent = chave.pub;
+  delete $('#com-chave').dataset.conferido;
+  $('#criar').hidden = true; $('#com-chave').hidden = false;
+  historico();
+  await conferirPainel();
+}
+
+$('#btn-criar').addEventListener('click', async () => {
+  const par = await crypto.subtle.generateKey(ALG, true, ['sign', 'verify']);
+  const txt = b64url(new Uint8Array(await crypto.subtle.exportKey('pkcs8', par.privateKey)));
+  if (!gravar(K_CHAVE, txt)) { alert('Este navegador não deixou guardar a chave. Abra a página no Chrome ou no Safari, fora do modo anônimo.'); return; }
+  chave = await abrirChave(txt);
+  await mostrar();
+});
+$('#btn-restaurar').addEventListener('click', async () => {
+  const m = /[A-Za-z0-9_-]{150,}/.exec($('#txt-restaurar').value || '');
+  const erro = $('#erro-restaurar'); erro.hidden = true;
+  try {
+    if (!m) throw new Error('vazio');
+    chave = await abrirChave(m[0]);
+    gravar(K_CHAVE, m[0]);
+    await mostrar();
+  } catch (e) { erro.textContent = 'Esse texto não é uma cópia de segurança do gerador. Cole o texto inteiro que você guardou.'; erro.hidden = false; }
+});
+$('#btn-pub').addEventListener('click', () => copiarTexto(chave.pub, '#pub-copiado', 'Copiado. Agora mande para o Claude.'));
+$('#btn-backup').addEventListener('click', () => copiarTexto(`Cópia de segurança do gerador do Chave. Não mande para ninguém.\n${chave.txt}`, '#backup-copiado', 'Copiado. Cole nas suas notas e guarde.'));
+
+// o painel tem mais de um endereço: se a mensagem do cliente diz em qual ele está, o link de liberação vai para lá; senão, para o endereço deste gerador
+const ENDERECOS = { 'painelchave.com.br': 'https://painelchave.com.br/' };
+const baseDoPedido = txt => { const m = /\(((?:www\.)?[a-z0-9-]+(?:\.[a-z0-9-]+)+)\)/i.exec(String(txt || '')); return (m && ENDERECOS[m[1].toLowerCase().replace(/^www\./, '')]) || new URL('./', location.href).href; };
+let mensagem = '', ateMexido = false;
+const ultimaDe = pid => { let h = []; try { h = JSON.parse(ler(K_HIST)) || []; } catch (e) { h = []; } return h.find(x => x.pid === pid) || null; };
+$('#f').addEventListener('submit', async e => {
+  e.preventDefault();
+  const erro = $('#erro'); erro.hidden = true; $('#resultado').hidden = true; $('#copiado').textContent = '';
+  const falha = (msg, foco) => { erro.textContent = msg; erro.hidden = false; if (foco) $(foco).focus(); };
+  const fd = new FormData(e.target), pid = acharPid(fd.get('txt')), p = lerPedido(fd.get('txt'));
+  if (!pid) return falha('Não achei o número do painel. Ele tem 8 letras e números, assim: K7M2-QX9P.');
+  const n = Math.floor(Number(fd.get('n')) || p.n);
+  if (!(n >= 1 && n <= 200)) return falha('Não achei quantos imóveis o cliente pagou. Escreva o número no campo "Quantos imóveis ficam liberados".', '#n');
+  const sem = $('#sem').checked, ate = sem ? '' : String(fd.get('ate') || '');
+  if (!sem && !/^\d{4}-\d{2}-\d{2}$/.test(ate)) return falha('Falta dizer até quando a mensalidade fica paga. Escolha a data, ou marque "Sem mensalidade" se for cliente antigo.', '#ate');
+  if (ate && !(diasDesde0(ate) >= 0 && diasDesde0(ate) < 65536)) return falha('Essa data não serve. Escolha uma data de 2026 em diante.', '#ate');
+  const cod = await liberacao(pid, n, ate);
+  const link = baseDoPedido(fd.get('txt')) + '#liberar=' + cod;
+  mensagem = `Pagamento confirmado, obrigado! Seu painel fica liberado para ${imoveisTxt(n)}${ate ? `, com a mensalidade paga até ${dataBR(ate)}` : ''}.\n\nToque no link para liberar o seu painel:\n${link}\n\nSe o painel abrir sem liberar, copie o código abaixo e cole em "Recebeu o código de liberação?":\n${cod}`;
+  $('#num').textContent = fmtPid(pid);
+  $('#num-imoveis').textContent = `${imoveisTxt(n)} · ${ate ? `até ${dataBR(ate)}` : 'sem mensalidade'}`;
+  $('#msg').textContent = mensagem;
+  $('#ainda-nao').hidden = noPainel;
+  $('#whats').href = 'https://wa.me/?text=' + encodeURIComponent(mensagem);
+  $('#resultado').hidden = false;
+  const h = historico().filter(x => x.pid !== pid);
+  h.unshift({ pid, n, ate, em: Date.now() });
+  gravar(K_HIST, JSON.stringify(h.slice(0, 200)));
+  historico();
+});
+/* pedido no cartão: a mensagem que leva o link de pagamento ao cliente */
+let valorCartao = 0;
+$('#cartao-copiar').addEventListener('click', () => {
+  const link = $('#cartao-link').value.trim(), el = $('#cartao-copiado');
+  if (!/^https:\/\/\S+\.\S+/.test(link)) { el.className = 'erro'; el.textContent = 'Cole primeiro o link de pagamento (ele começa com https://).'; return; }
+  el.className = 'ok';
+  copiarTexto(`Segue o link para pagar R$ ${reais(valorCartao)} no cartão de crédito:\n${link}\n\nAssim que o pagamento aparecer aqui, eu te mando o código de liberação do painel.`, '#cartao-copiado', 'Mensagem copiada. Cole na conversa do cliente.');
+});
+/* enquanto a mensagem é colada: preenche a validade, mostra quanto conferir no banco e o que não bate com o histórico */
+function atualizarConta() {
+  const txt = $('#txt').value, p = lerPedido(txt), pid = acharPid(txt), n = Number($('#n').value) || p.n, antes = pid ? ultimaDe(pid) : null;
+  if (p.n && !$('#n').value) $('#n').placeholder = String(p.n);
+  if (!ateMexido) $('#ate').value = validadeSugerida(p);
+  const sem = $('#sem').checked, ate = sem ? '' : $('#ate').value, conta = valorEsperado(p, n, antes), el = $('#conta-pix'), al = $('#alerta');
+  $('#ate').disabled = sem;
+  const partes = [];
+  if (conta || p.disse) partes.push(`${p.cartao ? 'Pedido no cartão' : 'Confira no banco'}: R$ ${reais(conta || p.disse)}${p.tipo === 'novo' ? ` (${imoveisTxt(n)} + ${PLANOS.find(x => x.meses === p.meses).nome})` : p.tipo === 'renovar' ? ` (${PLANOS.find(x => x.meses === p.meses).nome})` : ''}.`);
+  if (n) partes.push(`O código libera ${imoveisTxt(n)}${ate ? `, com a mensalidade paga até ${dataBR(ate)}` : sem ? ', sem mensalidade' : ''}.`);
+  el.textContent = partes.join(' '); el.hidden = !partes.length;
+  valorCartao = p.cartao ? conta || p.disse : 0;
+  $('#cartao').hidden = !valorCartao; $('#cartao-valor').textContent = 'R$ ' + reais(valorCartao); $('#cartao-copiado').textContent = '';
+  const est = n && pid ? estranhezas(p, n, pid, antes) : [];
+  al.textContent = est.length ? 'Atenção: ' + est.join(' ') : ''; al.hidden = !est.length;
+}
+$('#txt').addEventListener('input', () => { ateMexido = false; atualizarConta(); }); $('#n').addEventListener('input', atualizarConta); $('#sem').addEventListener('change', atualizarConta);
+$('#ate').addEventListener('input', () => { ateMexido = true; atualizarConta(); });
+$('#copiar').addEventListener('click', () => copiarTexto(mensagem, '#copiado', 'Mensagem copiada. Cole na conversa do cliente.'));
+
+(async () => {
+  const guardada = ler(K_CHAVE);
+  if (guardada) { try { chave = await abrirChave(guardada); await mostrar(); return; } catch (e) { /* estragada: cria outra */ } }
+  $('#criar').hidden = false;
+})();
+})();
+</script>
+</body>
+</html>

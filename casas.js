@@ -1234,7 +1234,7 @@ function intro(preco, marca) {
         <div class="bv-botoes">
           <button class="btn largo" type="submit" name="modo" value="exemplo">Ver como funciona, com um exemplo</button>
           <button class="btn btn-sec largo" type="submit" name="modo" value="zero">Começar com as minhas casas</button>
-          <button class="btn-mini intro-outro" type="button" data-a="entrar-conta">${ic('chave')}Já uso em outro aparelho</button>
+          <button class="btn-mini intro-outro" type="button" data-a="entrar-conta">${ic('usuario')}Já tenho conta</button>
         </div>
       </form>
     </div>

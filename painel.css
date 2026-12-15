@@ -952,7 +952,7 @@ body:not(.area-v) .nav-v, body.area-v .nav-t { display: none; }
 .pg-plano-n small { font-weight: 400; font-size: .82rem; color: var(--ink-3); }
 .pg-plano b { font: 600 1.05rem/1 var(--f-body); white-space: nowrap; font-variant-numeric: tabular-nums; }
 .pg-total { padding-top: 16px; border-top: 1px solid var(--line); }
-.pg-total .trava-valor { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; margin: 0; }
+.pg-total .trava-valor { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 2px 12px; margin: 0; }
 .pg-total .trava-valor span { font-size: 1rem; font-weight: 600; color: var(--ink); }
 .pg-total .trava-valor b { font-size: 2.1rem; font-weight: 700; }
 .pg-total .trava-valor b.longo { font-size: 1.8rem; }
@@ -970,6 +970,27 @@ body:not(.area-v) .nav-v, body.area-v .nav-t { display: none; }
 .pg-ou { display: flex; align-items: center; gap: 12px; font-size: .86rem; color: var(--ink-3); }
 .pg-ou::before, .pg-ou::after { content: ""; flex: 1; height: 1px; background: var(--line); }
 .pg-nota.pg-centro { margin-top: -6px; text-align: center; }
+/* cartão em passos: a liberação e a assinatura, cada uma na sua página do Mercado Pago */
+.pg-cartao-passos { display: flex; flex-direction: column; gap: 12px; }
+.pg-passos { display: grid; gap: 12px; margin: 0; padding: 0; list-style: none; counter-reset: passo; }
+.pg-passos li { display: grid; gap: 10px; }
+.pg-passos.dois li { counter-increment: passo; padding: 14px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface-2); }
+.pg-passo-t { display: grid; gap: 3px; line-height: 1.35; }
+.pg-passo-t b { font-weight: 600; }
+.pg-passos.dois .pg-passo-t b::before { content: counter(passo) ". "; }
+.pg-passo-t span { font-size: .9rem; color: var(--ink-2); }
+.pg-passos .pg-nota { margin-top: -2px; }
+.pg-cartao-passos > .pg-nota { margin-top: 0; }
+/* pagamento automático: o pedido em aberto, e o Pix direto guardado para quem preferir */
+.pg-espera { padding-block: 22px; margin-top: 0; }
+.pg-pendente { padding: 16px; border: 1px solid var(--line-2); border-radius: 12px; }
+.pg-pendente .pg-nota { margin-top: -8px; }
+.pg-manual { padding-top: 14px; border-top: 1px solid var(--line); }
+.pg-manual summary { color: var(--ink-2); font-size: .92rem; text-align: center; text-decoration: underline; text-decoration-color: var(--ink-3); text-underline-offset: 3px; list-style: none; cursor: pointer; }
+.pg-manual summary::-webkit-details-marker { display: none; }
+.pg-manual[open] summary { margin-bottom: 16px; }
+.pg-corpo.auto > .pg-comprovante { display: none; }
+#pg-erro { margin-top: -4px; text-align: center; }
 .pg .link { color: var(--ink); text-decoration-color: var(--ink-3); }
 .pg .trava-qr { width: min(216px, 62vw); margin: 0 auto; padding: 10px; border: 0; border-radius: 12px; }
 .pg .btn { min-height: 52px; padding-block: 8px; border-radius: 12px; white-space: normal; text-align: center; line-height: 1.25; }
@@ -990,6 +1011,7 @@ body:not(.area-v) .nav-v, body.area-v .nav-t { display: none; }
 }
 @media (max-width: 359px) {
   .trava-caixa.pg { padding-inline: 16px; }
+  .pg-total .trava-valor b, .pg-total .trava-valor b.longo { font-size: 1.45rem; }
   .pg-conta { padding: 14px 12px; }
   .mexe button { width: 38px; height: 38px; font-size: 1.25rem; }
   .mexe output { min-width: 30px; font-size: 1.15rem; }

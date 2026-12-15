@@ -81,7 +81,7 @@
 
     <form class="caixa" id="f" style="margin-top:16px">
       <label>Cole a mensagem do cliente (ou só o número do painel)
-        <textarea name="txt" id="txt" autocomplete="off" spellcheck="false" placeholder="Ex.: Olá! Fiz o Pix do Chave: R$ 350 (R$ 300 por 2 imóveis + R$ 50 do plano mensal). O número do meu painel é K7M2-QX9P."></textarea>
+        <textarea name="txt" id="txt" autocomplete="off" spellcheck="false" placeholder="Ex.: Olá! Paguei o Chave: R$ 349,90 (R$ 300 por 2 imóveis + R$ 49,90 do plano mensal). O número do meu painel é K7M2-QX9P."></textarea>
       </label>
       <label>Quantos imóveis ficam liberados, no total
         <input name="n" id="n" type="number" inputmode="numeric" min="1" max="200" placeholder="O gerador lê da mensagem; confira">
@@ -95,12 +95,12 @@
       <div class="cartao" id="cartao" hidden>
         <p><b>Pedido no cartão.</b> Faça nesta ordem:</p>
         <ol>
-          <li>No PicPay, crie o link de <b id="cartao-valor"></b> (Cobrar → Link de pagamento).</li>
+          <li>No Mercado Pago, crie o link de pagamento de <b id="cartao-valor"></b>.</li>
           <li>Cole o link aqui embaixo e mande a mensagem ao cliente.</li>
-          <li>Quando o pagamento aparecer no PicPay, toque em "Gerar a liberação".</li>
+          <li>Quando o pagamento aparecer no Mercado Pago, e a mensalidade também estiver paga, gere a liberação com o comprovante do cliente.</li>
         </ol>
         <label>Link de pagamento
-          <input type="url" id="cartao-link" inputmode="url" autocomplete="off" spellcheck="false" placeholder="Cole aqui o link que o PicPay criou">
+          <input type="url" id="cartao-link" inputmode="url" autocomplete="off" spellcheck="false" placeholder="Cole aqui o link que o Mercado Pago criou">
         </label>
         <button type="button" class="sec" id="cartao-copiar">Copiar a mensagem com o link</button>
         <p id="cartao-copiado" class="ok" role="status"></p>
@@ -175,13 +175,14 @@ async function abrirChave(privTxt) {
 // O código leva a quantidade de imóveis (1 byte), a validade da mensalidade (2 bytes: dias desde DIA0) e a assinatura
 // do número do painel com as duas coisas. Para cliente antigo, sem mensalidade, vai só a quantidade e a assinatura.
 const DIA0 = '2026-01-01', PRECO = 150;
-const PLANOS = [{ meses: 1, valor: 50, nome: 'plano mensal' }, { meses: 3, valor: 135, nome: 'plano de 3 meses' }, { meses: 12, valor: 500, nome: 'plano de 1 ano' }];
+const PLANOS = [{ meses: 1, valor: 49.9, nome: 'plano mensal' }, { meses: 3, valor: 134.9, nome: 'plano de 3 meses' }, { meses: 12, valor: 499.9, nome: 'plano de 1 ano' }];
 const iso = d => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 const hoje = () => iso(new Date());
 const parse = s => { const [y, m, d] = s.split('-').map(Number); return new Date(y, m - 1, d); };
 const dataBR = s => (s ? s.split('-').reverse().join('/') : '');
 const diasDesde0 = s => Math.round((parse(s) - parse(DIA0)) / 864e5);
-const reais = v => v.toLocaleString('pt-BR');
+const centavos = v => Math.round(v * 100);
+const reais = v => (centavos(v) % 100 ? v.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : Math.round(v).toLocaleString('pt-BR')); // 150 ou 49,90
 const imoveisTxt = n => `${n} ${n === 1 ? 'imóvel' : 'imóveis'}`;
 // soma meses do calendário, sem pular para o mês seguinte quando o dia não existe (31/01 + 1 mês = 28/02)
 function maisMeses(s, n) { const d = parse(s), dia = d.getDate(); d.setDate(1); d.setMonth(d.getMonth() + n); d.setDate(Math.min(dia, new Date(d.getFullYear(), d.getMonth() + 1, 0).getDate())); return iso(d); }
@@ -201,8 +202,8 @@ function acharImoveis(txt) {
 function lerPedido(txt) {
   const t = String(txt || '');
   const meses = /plano mensal|renovar por 1 m[êe]s/i.test(t) ? 1 : /plano de 3 meses|renovar por 3 meses/i.test(t) ? 3 : /plano de 1 ano|renovar por 1 ano/i.test(t) ? 12 : 0;
-  const d = /paga até (\d{2})\/(\d{2})\/(\d{4})/i.exec(t), v = /(?:Pix do Chave|Chave no cart[ãa]o):\s*R\$\s*([\d.]+)/i.exec(t), de = /passar de\s+(\d{1,3})\s+im[óo]ve/i.exec(t);
-  return { n: acharImoveis(t), de: de ? Number(de[1]) : 0, meses, pagoAte: d ? `${d[3]}-${d[2]}-${d[1]}` : '', tipo: /para renovar/i.test(t) ? 'renovar' : /para passar de/i.test(t) ? 'mais' : meses ? 'novo' : '', disse: v ? Number(v[1].replace(/\./g, '')) : 0, cartao: /pagar o Chave no cart[ãa]o/i.test(t) };
+  const d = /paga até (\d{2})\/(\d{2})\/(\d{4})/i.exec(t), v = /(?:Paguei o Chave|Pix do Chave|Chave no cart[ãa]o|foi cobrada):\s*R\$\s*([\d.]+(?:,\d{1,2})?)/i.exec(t), de = /passar de\s+(\d{1,3})\s+im[óo]ve/i.exec(t);
+  return { n: acharImoveis(t), de: de ? Number(de[1]) : 0, meses, pagoAte: d ? `${d[3]}-${d[2]}-${d[1]}` : '', tipo: /para renovar/i.test(t) ? 'renovar' : /para passar de/i.test(t) ? 'mais' : meses ? 'novo' : '', disse: v ? Number(v[1].replace(/\./g, '').replace(',', '.')) : 0, cartao: /pagar (?:a liberação d)?o Chave no cart[ãa]o/i.test(t) };
 }
 // até quando fica pago: quem renova antes de vencer soma a partir do fim do período atual; quem já venceu (ou é novo), a partir de hoje
 const validadeSugerida = p => (p.meses ? maisMeses(p.pagoAte && p.pagoAte > hoje() ? p.pagoAte : hoje(), p.meses) : p.pagoAte);
@@ -221,7 +222,7 @@ function estranhezas(p, n, pid, antes) {
   if (antes && antes.ate && p.pagoAte && p.pagoAte > antes.ate) out.push(`Neste celular, a mensalidade deste painel foi liberada até ${dataBR(antes.ate)}. A mensagem diz ${dataBR(p.pagoAte)}.`);
   if (antes && p.tipo === 'novo') out.push(`Este painel já foi liberado aqui antes (${antes.n ? imoveisTxt(antes.n) : 'sem a quantidade'}${antes.ate ? `, até ${dataBR(antes.ate)}` : ''}). Confira se não é uma renovação.`);
   const conta = valorEsperado(p, n, antes);
-  if (conta && p.disse && conta !== p.disse) out.push(`A mensagem fala em R$ ${reais(p.disse)}, mas a conta dá R$ ${reais(conta)}.`);
+  if (conta && p.disse && centavos(conta) !== centavos(p.disse)) out.push(`A mensagem fala em R$ ${reais(p.disse)}, mas a conta dá R$ ${reais(conta)}.`);
   return out;
 }
 // a chave já está no painel? (o painel guarda as chaves públicas aceitas no painel.js)
@@ -302,7 +303,7 @@ $('#cartao-copiar').addEventListener('click', () => {
   const link = $('#cartao-link').value.trim(), el = $('#cartao-copiado');
   if (!/^https:\/\/\S+\.\S+/.test(link)) { el.className = 'erro'; el.textContent = 'Cole primeiro o link de pagamento (ele começa com https://).'; return; }
   el.className = 'ok';
-  copiarTexto(`Segue o link para pagar R$ ${reais(valorCartao)} no cartão de crédito:\n${link}\n\nAssim que o pagamento aparecer aqui, eu te mando o código de liberação do painel.`, '#cartao-copiado', 'Mensagem copiada. Cole na conversa do cliente.');
+  copiarTexto(`Segue o link para pagar R$ ${reais(valorCartao)} no cartão de crédito:\n${link}\n\nDepois é só assinar a mensalidade, pelo botão do painel, e me mandar o comprovante.`, '#cartao-copiado', 'Mensagem copiada. Cole na conversa do cliente.');
 });
 /* enquanto a mensagem é colada: preenche a validade, mostra quanto conferir no banco e o que não bate com o histórico */
 function atualizarConta() {
@@ -312,10 +313,10 @@ function atualizarConta() {
   const sem = $('#sem').checked, ate = sem ? '' : $('#ate').value, conta = valorEsperado(p, n, antes), el = $('#conta-pix'), al = $('#alerta');
   $('#ate').disabled = sem;
   const partes = [];
-  if (conta || p.disse) partes.push(`${p.cartao ? 'Pedido no cartão' : 'Confira no banco'}: R$ ${reais(conta || p.disse)}${p.tipo === 'novo' ? ` (${imoveisTxt(n)} + ${PLANOS.find(x => x.meses === p.meses).nome})` : p.tipo === 'renovar' ? ` (${PLANOS.find(x => x.meses === p.meses).nome})` : ''}.`);
+  if (conta || p.disse) partes.push(`${p.cartao ? 'Pedido no cartão' : 'Confira o pagamento (banco ou Mercado Pago)'}: R$ ${reais(p.cartao ? p.disse || conta : conta || p.disse)}${p.tipo === 'novo' ? ` (${imoveisTxt(n)} + ${PLANOS.find(x => x.meses === p.meses).nome})` : p.tipo === 'renovar' ? ` (${PLANOS.find(x => x.meses === p.meses).nome})` : ''}.`);
   if (n) partes.push(`O código libera ${imoveisTxt(n)}${ate ? `, com a mensalidade paga até ${dataBR(ate)}` : sem ? ', sem mensalidade' : ''}.`);
   el.textContent = partes.join(' '); el.hidden = !partes.length;
-  valorCartao = p.cartao ? conta || p.disse : 0;
+  valorCartao = p.cartao ? p.disse || conta : 0;
   $('#cartao').hidden = !valorCartao; $('#cartao-valor').textContent = 'R$ ' + reais(valorCartao); $('#cartao-copiado').textContent = '';
   const est = n && pid ? estranhezas(p, n, pid, antes) : [];
   al.textContent = est.length ? 'Atenção: ' + est.join(' ') : ''; al.hidden = !est.length;

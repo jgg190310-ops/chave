@@ -502,8 +502,10 @@ async function api(caminho, { metodo = 'GET', auth, id, corpo, aceitar = [] } = 
 }
 async function conferirServidor() {
   // pagamento: só vale se o servidor assina com uma chave que este painel conhece (senão o código dele não abriria nada)
-  try { const r = await api('/ping'); infoServidor = { ok: !!r.ok, ia: !!r.ia, pagamento: !!r.pagamento && LIC_PUBS.includes(r.licpub) }; }
-  catch (e) { infoServidor = { ok: false, ia: false, pagamento: false, erro: e.message }; }
+  // O servidor responde para o painel que pergunta: o pagamento pode estar aberto para todos ou só para o painel de teste.
+  const pid = S.pid || '';
+  try { const r = await api('/ping' + (pid ? `?p=${pid}` : '')); infoServidor = { ok: !!r.ok, ia: !!r.ia, pagamento: !!r.pagamento && LIC_PUBS.includes(r.licpub), teste: !!r.teste, pid }; }
+  catch (e) { infoServidor = { ok: false, ia: false, pagamento: false, erro: e.message, pid }; }
   return infoServidor;
 }
 
@@ -1572,6 +1574,7 @@ const linkLiberacao = q => (typeof PIX.liberacaoCartao === 'string' ? PIX.libera
 const LIC_PUBS = [
   'BAvY30Y/CUcJBBtELxBjefV2OiM0TfrXl0y67reB2k58mVqFayS23KsLziZT7fap8syNMx7nRfRXF+qUxSe3XYY=', // gerador do João, criada no celular dele (09/12/2026)
   'BC0YYTtUgLLI4W2oo3Ry2Xu/4lKFDleNCLjKUbPMCcpdBu21qkBcPQrdtbl21PYg6o1H4ZXKu628+rSlUKIMx1w=', // segundo gerador do João, no iPhone (09/12/2026)
+  'BGFaS1ep516nzJKAShBi/S4Kf211fWC/+ElXq8S12eN4eq3xSyleYutj8r2KxQF+Vf/q4aiq8nOFzzygHJT9y04=', // o servidor do painel: assina sozinho, depois que o Mercado Pago confirma o pagamento (a secreta nasce e fica dentro dele)
 ];
 const K_LIC = 'painel:licenca';
 const LIC = { k: null, ok: false, n: 0, ate: '' }; // n: imóveis cobertos (Infinity nas liberações antigas); ate: último dia pago ('' = sem mensalidade, de quem liberou antes dela)
@@ -1779,13 +1782,14 @@ function folhaAceite(cod = '') {
    Só existe quando o servidor responde que tem (ver conferirServidor). Sem servidor, sem internet ou sem resposta em poucos
    segundos, a tela mostra o caminho manual: Pix pela chave, comprovante pelo WhatsApp e código gerado à mão. */
 const K_PEDIDO = 'painel:pedido';
-const pg = { estado: 'esperando', pediu: false, timer: 0, vezes: 0, recusado: false, olhando: false }; // estado: 'esperando' | 'auto' | 'manual'
+const pg = { estado: 'esperando', pediu: '', timer: 0, vezes: 0, recusado: false, olhando: false }; // estado: 'esperando' | 'auto' | 'manual'; pediu: o painel para o qual já perguntou
 function repintarPagamentos() { for (const raiz of $$('.pg-corpo')) repintarPagar(raiz); }
 function verPagamento() {
-  if (pg.pediu) return;
-  pg.pediu = true;
+  const pid = S.pid || '-';
+  if (pg.pediu === pid) return; // uma pergunta por painel (quem sai da conta e começa outro painel pergunta de novo)
+  pg.pediu = pid;
   const decidir = () => { const novo = infoServidor?.pagamento ? 'auto' : 'manual'; if (novo !== pg.estado) { pg.estado = novo; repintarPagamentos(); } if (novo === 'auto') olharPedido(); };
-  if (infoServidor) return decidir();
+  if (infoServidor && infoServidor.pid === (S.pid || '')) return decidir();
   setTimeout(() => { if (pg.estado === 'esperando') { pg.estado = 'manual'; repintarPagamentos(); } }, 4000); // o servidor demorou: não deixa ninguém sem ter como pagar
   conferirServidor().then(decidir);
 }
@@ -1810,13 +1814,18 @@ async function olharPedido() {
   pg.vezes++;
   pg.timer = setTimeout(olharPedido, document.hidden ? 20000 : pg.vezes < 75 ? 4000 : 20000);
 }
-/* voltou da página de pagamento: o endereço traz o número do pedido */
+/* Voltou da página de pagamento: o endereço traz o número do pedido em "?pago=ID", e o Mercado Pago repete o mesmo número
+   em external_reference, junto com os dados dele. O formato antigo, "#pago=ID", continua valendo. */
+const DO_PAGAMENTO = ['pago', 'collection_id', 'collection_status', 'payment_id', 'status', 'external_reference', 'payment_type', 'merchant_order_id', 'preference_id', 'site_id', 'processing_mode', 'merchant_account_id'];
 function lerPago() {
-  const m = /^#pago=([A-Za-z0-9_-]{24,64})/.exec(location.hash);
-  if (!m) return false;
-  history.replaceState(null, '', location.pathname + location.search + (S.boasVindas ? '' : '#' + ui.aba));
+  const q = new URLSearchParams(location.search), ehPedido = t => /^[A-Za-z0-9_-]{24,64}$/.test(t || '');
+  const id = [q.get('pago'), q.get('external_reference'), (/^#pago=([A-Za-z0-9_-]{24,64})/.exec(location.hash) || [])[1]].find(ehPedido);
+  if (!id) return false;
+  for (const k of DO_PAGAMENTO) q.delete(k); // o endereço volta a ficar limpo; o que não é do pagamento continua nele
+  const resto = q.toString();
+  history.replaceState(null, '', location.pathname + (resto ? '?' + resto : '') + (S.boasVindas ? '' : '#' + ui.aba));
   const ped = pedidoPendente();
-  if (ped && ped.id === m[1]) { pg.vezes = 0; olharPedido(); toast('Conferindo o pagamento…'); }
+  if (ped && ped.id === id) { pg.vezes = 0; olharPedido(); toast('Conferindo o pagamento…'); }
   else folha('Pagamento', '<p class="calmo">Se o pagamento foi aprovado, o painel libera sozinho. Volte para a tela onde você começou o pagamento: é lá que ele abre.</p>', { rodape: '<footer class="folha-pe"><button class="btn largo" type="button" data-a="fechar">Entendi</button></footer>' });
   return true;
 }
@@ -1860,12 +1869,15 @@ function pgAuto(c) {
       <button class="btn btn-sec largo" type="button" data-a="lic-desistir">Mudar o pedido</button></div>`;
   return `<div class="pg-pix">
       <button class="btn btn-ouro largo pg-pagar" type="button" data-a="lic-pagar">${ic('cartao')}Pagar com cartão ou Pix</button>
-      <p class="pg-nota pg-centro">Abre a página de pagamento do Mercado Pago. Pagou, o painel libera sozinho.</p>
+      <p class="pg-nota pg-centro">${infoServidor?.teste ? 'Painel de teste: a página de pagamento cobra R$&nbsp;1,00 e libera por 1 dia.' : 'Abre a página de pagamento do Mercado Pago. Pagou, o painel libera sozinho.'}</p>
       <p class="dica erro" id="pg-erro" role="alert" hidden></p>
-      <details class="pg-manual"><summary>Pagar o Pix direto pela chave</summary>
-        <div class="pg-pix">${pgPixDireto(c)}
+      <details class="pg-manual"><summary>Outras formas de pagar</summary>
+        <div class="pg-pix">
+          <p class="pg-nota">Nestas formas, a liberação chega pelo WhatsApp, depois que o pagamento é conferido.</p>
+          ${pgCartao(c)}
+          <p class="pg-ou"><span>ou o Pix direto pela chave</span></p>
+          ${pgPixDireto(c)}
           <a class="btn btn-sec largo" href="${whatsPix(msgComprovante(c))}" target="_blank" rel="noopener" data-a="lic-link">${ic('balao')}Já paguei: mandar o comprovante</a>
-          <p class="pg-nota pg-centro">Nesse caminho, a liberação chega pelo WhatsApp, depois que o comprovante é conferido.</p>
         </div>
       </details></div>`;
 }
@@ -3012,7 +3024,7 @@ const ACOES = {
     } catch (e) {
       repintarPagar(raiz);
       const el = raiz.querySelector('#pg-erro');
-      if (el) { el.textContent = `${e.message} Se preferir, pague o Pix direto pela chave, logo abaixo.`; el.hidden = false; raiz.querySelector('.pg-manual')?.setAttribute('open', ''); }
+      if (el) { el.textContent = `${e.message} Se preferir, use uma das outras formas, logo abaixo.`; el.hidden = false; raiz.querySelector('.pg-manual')?.setAttribute('open', ''); }
     }
   },
   'lic-desistir': b => { const raiz = b.closest('.pg-corpo'); largarPedido(); repintarPagar(raiz); },

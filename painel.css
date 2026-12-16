@@ -754,6 +754,12 @@ body.travado { overflow: hidden; }
 .nota-senha b { color: var(--ink); }
 .como > p { padding-bottom: 10px; font-size: .88rem; }
 .como.como-junto { margin-top: -6px; }
+/* renovar sozinho no cartão */
+.assina-oferta { margin-top: 14px; }
+.assina-estado { display: flex; align-items: flex-start; gap: 8px; margin-top: 12px; }
+.assina-estado .ic { width: 18px; height: 18px; flex: none; margin-top: 2px; }
+.pg-assinar { margin-top: 10px; }
+.bloco .dica + .dica { margin-top: 12px; }
 .codigo-in { font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; letter-spacing: .05em; text-transform: uppercase; }
 .codigo-in::placeholder { text-transform: none; letter-spacing: .02em; }
 .opcs-col { display: flex; flex-direction: column; gap: 8px; }

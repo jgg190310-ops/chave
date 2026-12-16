@@ -1807,7 +1807,7 @@ function folhaAceite(cod = '') {
    Só existe quando o servidor responde que tem (ver conferirServidor). Sem servidor, sem internet ou sem resposta em poucos
    segundos, a tela mostra o caminho manual: Pix pela chave, comprovante pelo WhatsApp e código gerado à mão. */
 const K_PEDIDO = 'painel:pedido';
-const pg = { estado: 'esperando', pediu: '', timer: 0, vezes: 0, recusado: false, olhando: false }; // estado: 'esperando' | 'auto' | 'manual'; pediu: o painel para o qual já perguntou
+const pg = { estado: 'esperando', pediu: '', timer: 0, vezes: 0, recusado: false, olhando: false, cartao: null }; // cartao: { pedido, ate } quando o mês grátis foi pago e falta o cartão; // estado: 'esperando' | 'auto' | 'manual'; pediu: o painel para o qual já perguntou
 function repintarPagamentos() { for (const raiz of $$('.pg-corpo')) repintarPagar(raiz, '', { estado: true }); }
 function verPagamento() {
   const pid = S.pid || '-';
@@ -1831,7 +1831,9 @@ async function olharPedido() {
   try {
     const r = await api(`/liberacao?pedido=${encodeURIComponent(ped.id)}`, { aceitar: [404] });
     if (r.status === 404) { largarPedido(); repintarPagamentos(); return; }
-    if (r.situacao === 'pago' && r.codigo) { largarPedido(); await liberarCom(r.codigo, true); repintarPagamentos(); if (ped.gratis) setTimeout(cartaoDoMesGratis, 600); return; }
+    if (r.situacao === 'pago' && r.cartao) { // mês grátis pago: o código só sai com o cartão cadastrado
+      if (!pg.cartao || pg.cartao.pedido !== ped.id) { pg.cartao = { pedido: ped.id, ate: r.ate || '' }; render(); }
+    } else if (r.situacao === 'pago' && r.codigo) { largarPedido(); pg.cartao = null; await liberarCom(r.codigo, true); repintarPagamentos(); return; }
     if ((r.situacao === 'recusado') !== pg.recusado) { pg.recusado = r.situacao === 'recusado'; repintarPagamentos(); }
   } catch (e) { /* sem internet agora: tenta de novo */ }
   finally { pg.olhando = false; }
@@ -1877,6 +1879,7 @@ async function olharAssinatura({ forcar = false } = {}) {
     const r = await api(`/assinatura?id=${encodeURIComponent(a.id)}`, { aceitar: [404] });
     if (r.status === 404) { guardarAssinatura(null); repintarAssinatura(); return; }
     guardarAssinatura({ ...a, estado: r.situacao || a.estado, proxima: r.proxima || '', visto: Date.now() });
+    if (a.pedido && r.situacao === 'ativa') { pg.vezes = 0; olharPedido(); } // cartão cadastrado: o código do mês grátis pode sair
     if (r.codigo) { // código novo, de uma cobrança aprovada: só entra se der mais tempo e não tirar imóvel
       const novo = await codigoVale(S.pid, r.codigo);
       if (novo && novo.ate && (!LIC.ate || novo.ate > LIC.ate) && novo.n >= LIC.n) await liberarCom(r.codigo, true);
@@ -1887,29 +1890,23 @@ async function olharAssinatura({ forcar = false } = {}) {
   const atual = assinaturaAuto();
   if (atual && atual.estado === 'aberta') { asg.vezes++; asg.timer = setTimeout(() => olharAssinatura({ forcar: true }), document.hidden ? 20000 : asg.vezes < 60 ? 5000 : 30000); }
 }
-async function abrirAssinatura(planoId, f) {
+async function abrirAssinatura(planoId, f, pedido = '') {
   if (!aceitou()) { fechar(); folhaAceite(); return; }
-  const btn = $('button[type="submit"]', f), rot = btn.textContent;
+  const btn = f.matches('button') ? f : $('button[type="submit"]', f), rot = btn.textContent;
   btn.disabled = true; btn.textContent = 'Abrindo o Mercado Pago…';
   try {
-    const r = await api('/assinar', { metodo: 'POST', corpo: { pid: S.pid, plano: planoId, licenca: S.licenca, volta: location.origin + location.pathname } });
+    const r = await api('/assinar', { metodo: 'POST', corpo: { pid: S.pid, plano: planoId, ...(pedido ? { pedido } : { licenca: S.licenca }), volta: location.origin + location.pathname } });
     if (!r.assinatura || !/^https?:\/\//.test(r.url || '')) throw new Error('O Mercado Pago não abriu agora.');
-    guardarAssinatura({ id: r.assinatura, pid: S.pid, url: r.url, plano: planoId, valor: r.valor, meses: r.meses, estado: 'aberta', criado: Date.now(), visto: 0 });
+    guardarAssinatura({ id: r.assinatura, pid: S.pid, url: r.url, plano: planoId, valor: r.valor, meses: r.meses, estado: 'aberta', criado: Date.now(), visto: 0, ...(pedido ? { pedido } : {}) });
     asg.vezes = 0;
     location.href = r.url;
   } catch (e) { btn.disabled = false; btn.textContent = rot; erro(e.message); }
 }
-/* pagou a liberação com o mês grátis: pede o cartão logo, para a mensalidade seguir sozinha quando o mês acabar */
-function cartaoDoMesGratis() { if (liberado() && LIC.ate && infoServidor?.assinatura && !assinaturaAuto() && !dlg.open) folhaAssinar(true); }
-function folhaAssinar(gratis = false) {
+function folhaAssinar() {
   if (!liberado() || !LIC.ate || !infoServidor?.assinatura) return;
   const sel = (PIX.planos.find(x => x.id === assinaturaAuto()?.plano) || PIX.planos.find(x => x.id === ui.plano) || PIX.planos[0]).id;
   const venceu = LIC.ate < hoje();
-  const mensal = PIX.planos[0];
-  folha(gratis ? 'Cadastre o cartão do segundo mês' : 'Renovar sozinho no cartão', gratis ? `<p class="calmo">Painel liberado! O seu primeiro mês é grátis, até <b>${dataLonga(LIC.ate)}</b>. Para o painel não travar quando o mês acabar, cadastre o cartão agora: <b>nada é cobrado hoje</b>.</p>
-    <p class="calmo">A primeira cobrança é no dia <b>${dataLonga(LIC.ate)}</b>, de <b>${dinP(mensal.valor)}</b>, e depois todo mês no mesmo valor. Você cancela quando quiser, pelo app do Mercado Pago, antes dessa data, e nada é cobrado.</p>
-    <input type="hidden" name="plano" value="m">
-    <p class="dica">Você termina o cadastro na página do Mercado Pago e volta para cá.</p>` : `<p class="calmo">${venceu ? 'A mensalidade deste painel venceu. A primeira cobrança é agora.' : `A mensalidade deste painel está paga até <b>${dataLonga(LIC.ate)}</b>. A primeira cobrança é nesse dia, quando o período acaba: você não paga nada agora.`} Depois, o Mercado Pago cobra no cartão a cada período e o painel renova sozinho.</p>
+  folha('Renovar sozinho no cartão', `<p class="calmo">${venceu ? 'A mensalidade deste painel venceu. A primeira cobrança é agora.' : `A mensalidade deste painel está paga até <b>${dataLonga(LIC.ate)}</b>. A primeira cobrança é nesse dia, quando o período acaba: você não paga nada agora.`} Depois, o Mercado Pago cobra no cartão a cada período e o painel renova sozinho.</p>
     <fieldset class="campo"><legend>Plano</legend><div class="opcs-col">${radios('plano', PIX.planos.map(pl => [pl.id, `<b>${pl.nome}</b> ${dinP(pl.valor)}, ${pl.cobra}`]), sel, 'opc-linha')}</div></fieldset>
     ${infoServidor.teste ? '<p class="dica">Painel de teste: a assinatura cobra R$&nbsp;1,00 por mês, seja qual for o plano.</p>' : ''}
     <p class="dica">Você termina a assinatura na página do Mercado Pago e volta para cá. Cancela quando quiser, pelo app do Mercado Pago.</p>`,
@@ -2063,7 +2060,23 @@ const topoTrava = modo => {
     mais: ['Libere mais imóveis', precoPagar(PIX.preco, 'por imóvel a mais'), `A liberação deste painel cobre ${plurImoveis(LIC.n)} e ele tem ${S.imoveis.length}. Você paga só a diferença.`],
   }[modo];
 };
+/* mês grátis pago: o painel só abre depois do cartão. Pode sair daqui só falando com a gente. */
+function viewCartaoGratis() {
+  const ate = pg.cartao.ate, mensal = PIX.planos[0];
+  return `<div class="trava-caixa pg">
+    <div class="pg-cab"><div class="pg-topo"><svg class="bv-marca" viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="7.2" class="marca-bg"/><g transform="translate(4.125 3.94) scale(.04637)"><path class="marca-casa" d="M96 232 256 96l160 136v168a26 26 0 0 1-26 26H122a26 26 0 0 1-26-26Z"/><g class="marca-fura"><circle cx="256" cy="232" r="40"/><path d="M256 272v120M256 332h40M256 384h32"/></g></g></svg><h2 id="trava-t">Último passo: o cartão</h2></div>
+      <p class="pg-sub">Pagamento da liberação confirmado. Para abrir o painel com o primeiro mês grátis, cadastre o cartão da mensalidade.</p></div>
+    <section class="pg-sec"><h3 class="pg-h"><span class="pg-n">✓</span>Como funciona</h3>
+      <dl class="pg-recibo"><div><dt>Hoje<small>nada é cobrado agora</small></dt><dd>R$&nbsp;0</dd></div>
+        ${ate ? `<div><dt>Primeira cobrança<small>no dia ${dataBR(ate)}, depois todo mês</small></dt><dd>${dinP(mensal.valor)}</dd></div>` : `<div><dt>Mensalidade<small>depois do mês grátis, todo mês</small></dt><dd>${dinP(mensal.valor)}</dd></div>`}</dl>
+      <p class="pg-nota">Você cancela quando quiser, pelo app do Mercado Pago. Cancelando antes da primeira cobrança, nada é cobrado. Você termina o cadastro na página do Mercado Pago e volta para cá, e o painel abre sozinho.</p>
+      <button class="btn btn-ouro largo pg-pagar" type="button" data-a="cartao-gratis">${ic('cartao')}Cadastrar o cartão</button>
+      <p class="pg-nota" id="pg-erro" role="alert" hidden></p></section>
+    <p class="pg-nota">Algum problema? <a class="link" href="${whatsPix('Olá! Paguei a liberação do Chave com o mês grátis e preciso de ajuda com o cartão. O número do meu painel é ' + fmtPid(S.pid) + '.')}" target="_blank" rel="noopener">Chame no WhatsApp</a>.</p>
+  </div>`;
+}
 function viewTrava() {
+  if (pg.cartao) return viewCartaoGratis();
   const modo = modoTrava(), topo = topoTrava(modo);
   const cab = `<div class="pg-cab">
     <div class="pg-topo"><svg class="bv-marca" viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="7.2" class="marca-bg"/><g transform="translate(4.125 3.94) scale(.04637)"><path class="marca-casa" d="M96 232 256 96l160 136v168a26 26 0 0 1-26 26H122a26 26 0 0 1-26-26Z"/><g class="marca-fura"><circle cx="256" cy="232" r="40"/><path d="M256 272v120M256 332h40M256 384h32"/></g></g></svg><h2 class="pg-olho" id="trava-t" tabindex="-1">${topo[0]}</h2></div>
@@ -2097,7 +2110,7 @@ function mostrarTrava(on) {
   for (const x of $$('.app > *')) x.inert = on;
   document.body.classList.toggle('travado', on);
   if (!on) { el?.remove(); return; }
-  const marca = `${S.pid}|${modoTrava()}|${LIC.ate}`;
+  const marca = `${S.pid}|${modoTrava()}|${LIC.ate}|${pg.cartao ? 'cartao' : ''}`;
   if (el && el.dataset.pid === marca) return; // já está na tela: não apaga o que a pessoa está colando
   const novo = !el;
   if (novo) {
@@ -3189,6 +3202,7 @@ const ACOES = {
   'lic-qtd': b => { const raiz = b.closest('.pg-corpo'); if (!raiz) return; ui.qtd = Number(b.dataset.q) || 1; repintarPagar(raiz, b.dataset.foco || '+'); },
   'lic-plano': b => { const raiz = b.closest('.pg-corpo'); if (!raiz) return; ui.plano = b.dataset.plano; repintarPagar(raiz, b.dataset.foco); },
   renovar: () => { if (liberado() && LIC.ate) folhaRenovar(); },
+  'cartao-gratis': b => { if (!pg.cartao) return; abrirAssinatura('m', b, pg.cartao.pedido).catch(() => {}); },
   'assinar-abrir': () => { if (!aceitou()) return folhaAceite(); folhaAssinar(); },
   'assinar-largar': () => { guardarAssinatura(null); asg.vezes = 0; repintarAssinatura(); if (!dlg.open) render(); },
   'lic-chave': b => { if (!aceitou()) return pedirAceite(b); copiar(PIX.chave, 'Chave Pix copiada'); },

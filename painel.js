@@ -1159,7 +1159,15 @@ function bannerExemplo() {
   return `<div class="exemplo-faixa" role="note"><p><b>Você está no exemplo.</b> O que você anotar aqui não fica guardado.</p><button class="btn-mini" type="button" data-a="comecar-zero">Começar o meu painel</button></div>`;
 }
 function primeiroPasso() {
-  return `<section class="passo"><span class="passo-ic">${ic('casa')}</span><h2>Comece cadastrando o seu imóvel</h2><p>É o primeiro passo. Logo depois, você liga o Airbnb e o Booking, as reservas entram sozinhas e o painel monta o calendário, os alertas e o financeiro.</p><button class="btn" type="button" data-a="novo-imovel">${ic('mais')}Cadastrar imóvel</button></section>`;
+  const passos = [
+    ['Cadastre o seu imóvel', 'Nome, diária e os horários de entrada e saída.', false],
+    ['Ligue o Airbnb e o Booking', 'Você cola o link do calendário de cada anúncio, uma vez. As reservas entram sozinhas e o painel monta o calendário, os alertas e o financeiro.', false],
+    ['Crie a sua conta', 'Com e-mail e senha, o painel fica guardado e abre em qualquer celular ou computador.', !!nuvem],
+  ];
+  const agora = passos.findIndex(x => !x[2]);
+  return `<section class="passo passos-ini"><h2>Vamos deixar o painel pronto</h2>
+    <p class="passos-sub">São três passos. O primeiro leva um minuto.</p>
+    <ol class="passos-lista">${passos.map(([t, d, feito], k) => `<li class="${feito ? 'feito' : k === agora ? 'agora' : 'depois'}"><span class="passos-n" aria-hidden="true">${feito ? ic('check') : k + 1}</span><div><b>${t}</b><span>${d}</span>${k === agora && k === 0 ? `<button class="btn" type="button" data-a="novo-imovel">${ic('mais')}Cadastrar imóvel</button>` : ''}</div></li>`).join('')}</ol></section>`;
 }
 function itemReserva(r, comImovel = true) {
   const d = parse(r.entrada);
@@ -1184,23 +1192,27 @@ const MARCA_SVG = '<svg viewBox="0 0 32 32"><rect width="32" height="32" rx="7.2
 function viewBoasVindas() {
   const preco = `R$ ${PIX.preco} por imóvel para liberar e R$ ${numP(PIX.planos[0].valor)} por mês, por Pix ou cartão`;
   if (areaV()) return CV.intro(preco, MARCA_SVG);
-  return `<section class="bv intro">
+  return `<section class="bv intro bv-t">
     <div class="intro-topo">
       <p class="intro-marca" aria-hidden="true"><svg viewBox="0 0 32 32"><rect width="32" height="32" rx="7.2" class="marca-bg"/><g transform="translate(4.125 3.94) scale(.04637)"><path class="marca-casa" d="M96 232 256 96l160 136v168a26 26 0 0 1-26 26H122a26 26 0 0 1-26-26Z"/><g class="marca-fura"><circle cx="256" cy="232" r="40"/><path d="M256 272v120M256 332h40M256 384h32"/></g></g></svg>Chave</p>
       <p class="intro-selo">Para quem aluga casa por temporada</p>
       <h1 tabindex="-1">O painel do seu imóvel</h1>
       <p class="bv-sub">Airbnb, Booking e reservas diretas num calendário só. Você vê quem chega, quanto falta receber, a limpeza da semana e o lucro do mês, sem planilha e sem caderno.</p>
       <form id="bv-form" class="bv-form" novalidate>
-        <label class="campo"><span>Como podemos te chamar?</span><input name="nome" autocomplete="given-name" maxlength="40" placeholder="Seu nome"></label>
+        <label class="campo campo-nome"><span>Como podemos te chamar? <small>Opcional</small></span><input name="nome" autocomplete="given-name" maxlength="40" placeholder="Seu nome"></label>
         <div class="bv-botoes">
-          <button class="btn largo" type="submit" name="modo" value="exemplo">Ver como funciona, com um exemplo</button>
+          <button class="btn largo" type="submit" name="modo" value="exemplo">Ver o exemplo</button>
+          <p class="bvt-dica">Duas casas inventadas, com meses de reservas, para você mexer à vontade. Não pede cadastro e não cobra nada.</p>
           <button class="btn btn-sec largo" type="submit" name="modo" value="zero">Começar com o meu imóvel</button>
-          <button class="btn-mini intro-outro" type="button" data-a="entrar-conta">${ic('usuario')}Já tenho conta</button>
         </div>
       </form>
+      <p class="bvt-entrar-linha"><button class="bvt-entrar" type="button" data-a="entrar-conta">${ic('usuario')}Já tenho conta</button></p>
     </div>
 
-    <figure class="intro-tela intro-tela-1"><img src="intro-inicio.jpg" width="624" height="1216" alt="A tela de início do painel: o resumo do dia, quanto entrou em reservas no mês, a meta, a ocupação e o lucro."></figure>
+    <div class="bvt-palco">
+      <p class="bvt-leg">O Início do painel, com dados de exemplo</p>
+      <figure class="intro-tela intro-tela-1"><img src="intro-inicio.jpg" width="624" height="1216" alt="A tela de início do painel: o resumo do dia, quanto entrou em reservas no mês, a meta, a ocupação e o lucro."></figure>
+    </div>
 
     <div class="intro-bloco">
       <h2>Tudo o que a casa pede, num lugar só</h2>
@@ -1740,7 +1752,7 @@ function pgConta(c) {
     : c.q >= 10 ? `Tem mais de 10 imóveis? <a class="link" href="${whatsPix('Olá! Tenho mais de 10 imóveis e quero o Chave. O número do meu painel é ' + fmtPid(S.pid) + '.')}" target="_blank" rel="noopener">Chame no WhatsApp</a>.` : '';
   return `<div class="pg-conta">
       <p class="pg-conta-r" id="pg-r">${c.muitos ? 'Imóveis neste painel' : c.modo === 'mais' ? 'Quantos imóveis a mais?' : 'Quantos imóveis você tem?'}</p>
-      <div class="pg-conta-l">${mexe}${c.modo === 'mais' ? valorPg(`${plurImoveis(c.q)} a mais`, c.valor) : valorPg(plurImoveis(c.q), c.imoveis, 'pg-parcial')}</div>
+      <div class="pg-conta-l">${mexe}${c.modo === 'mais' ? valorPg(`${plurImoveis(c.q)} a mais`, c.valor) : `<span class="pg-parcial"><span>${plurImoveis(c.q)}</span></span>`}</div>
       ${nota ? `<p class="pg-nota">${nota}</p>` : ''}
     </div>`;
 }
@@ -1754,9 +1766,11 @@ function pgPlanos(c) {
 }
 /* o total, com a conta aberta */
 function pgTotal(c) {
-  const nota = c.modo === 'renovar' ? `Renova por ${c.plano.vale}${LIC.ate && hoje() <= LIC.ate ? `, a partir de ${dataBR(addDias(LIC.ate, 1))}` : ''}.`
-    : `${dinP(c.imoveis)} para liberar ${plurImoveis(c.q)}, uma vez só, mais ${dinP(c.plano.valor)} do ${c.plano.fala}.`;
-  return `<div class="pg-total">${valorPg(c.modo === 'renovar' ? 'Total a pagar' : 'Total para começar', c.valor)}<p class="pg-nota">${nota}</p></div>`;
+  const linhas = c.modo === 'renovar'
+    ? `<div><dt>Mensalidade, ${c.plano.fala}<small>renova por ${c.plano.vale}${LIC.ate && hoje() <= LIC.ate ? `, a partir de ${dataBR(addDias(LIC.ate, 1))}` : ''}</small></dt><dd>${dinP(c.plano.valor)}</dd></div>`
+    : `<div><dt>Liberação de ${plurImoveis(c.q)}<small>uma vez só</small></dt><dd>${dinP(c.imoveis)}</dd></div>
+      <div><dt>Mensalidade, ${c.plano.fala}<small>${c.plano.vale}, pelo painel inteiro</small></dt><dd>${dinP(c.plano.valor)}</dd></div>`;
+  return `<div class="pg-total"><dl class="pg-recibo">${linhas}</dl>${valorPg(c.modo === 'renovar' ? 'Total a pagar' : 'Total para começar', c.valor)}</div>`;
 }
 /* o aceite dos termos vem antes do pagamento. Marcou, fica guardado no painel; quem já aceitou esta versão e está liberado vê só o lembrete */
 function pgAceite() {
@@ -1783,7 +1797,7 @@ function folhaAceite(cod = '') {
    segundos, a tela mostra o caminho manual: Pix pela chave, comprovante pelo WhatsApp e código gerado à mão. */
 const K_PEDIDO = 'painel:pedido';
 const pg = { estado: 'esperando', pediu: '', timer: 0, vezes: 0, recusado: false, olhando: false }; // estado: 'esperando' | 'auto' | 'manual'; pediu: o painel para o qual já perguntou
-function repintarPagamentos() { for (const raiz of $$('.pg-corpo')) repintarPagar(raiz); }
+function repintarPagamentos() { for (const raiz of $$('.pg-corpo')) repintarPagar(raiz, '', { estado: true }); }
 function verPagamento() {
   const pid = S.pid || '-';
   if (pg.pediu === pid) return; // uma pergunta por painel (quem sai da conta e começa outro painel pergunta de novo)
@@ -1928,14 +1942,21 @@ function pgCartao(c) {
     nota: 'Cancelou a assinatura? <button class="link" type="button" data-a="lic-sem-assinatura">Assinar de novo</button>.' });
   else if (c.modo !== 'mais') passos.push({ k: 'ass', t: `Mensalidade, ${c.plano.fala}`, s: `${dinP(c.plano.valor)}, cobrados no cartão ${c.plano.cobra}`, b: 'Assinar a mensalidade', href: c.plano.cartao, nota: '' });
   return `<div class="pg-cartao-passos">
-      <p class="pg-conta-r">No cartão de crédito</p>
-      <ol class="pg-passos${passos.length > 1 ? ' dois' : ''}">${passos.map(x => `<li>
+      <ol class="pg-passos${passos.length > 1 ? ' dois' : ''}">${passos.map((x, i) => `<li>
         <p class="pg-passo-t"><b>${x.t}</b> <span>${x.s}.</span></p>
-        <a class="btn btn-ouro largo pg-cartao-btn" data-passo="${x.k}" href="${esc(x.href)}" target="_blank" rel="noopener" data-a="lic-link">${ic(x.k === 'cod' ? 'balao' : 'cartao')}${x.b}</a>
+        <a class="btn ${i === 0 ? 'btn-ouro' : 'btn-sec'} largo pg-cartao-btn" data-passo="${x.k}" href="${esc(x.href)}" target="_blank" rel="noopener" data-a="lic-link">${ic(x.k === 'cod' ? 'balao' : 'cartao')}${x.b}</a>
         ${x.nota ? `<p class="pg-nota pg-centro">${x.nota}</p>` : ''}</li>`).join('')}</ol>
-      ${assina ? '' : `<p class="pg-nota">${passos.length > 1 ? 'São dois pagamentos, cada um na sua página do Mercado Pago.' : passos[0].k === 'lib' && !linkLiberacao(c.q) ? '' : 'O pagamento é feito na página do Mercado Pago.'} Depois de pagar, mande o comprovante pelo botão abaixo.</p>`}
+      ${assina ? '' : `<p class="pg-nota">${passos.length > 1 ? 'São dois pagamentos, cada um na sua página do Mercado Pago.' : passos[0].k === 'lib' && !linkLiberacao(c.q) ? '' : 'O pagamento é feito na página do Mercado Pago.'} Depois de pagar, siga o passo 3.</p>`}
     </div>`;
 }
+const K_FORMA = 'painel:forma'; // a aba escolhida (Cartão ou Pix) fica lembrada neste aparelho
+const formaPg = () => ((ui.pgForma || lsLer(K_FORMA)) === 'pix' ? 'pix' : 'cartao');
+function pgAbas() {
+  const f = formaPg();
+  return `<div class="pg-abas" role="tablist" aria-label="Forma de pagamento">${[['cartao', 'Cartão', 'cartao'], ['pix', 'Pix', 'raio']].map(([k, rot, ico]) => `<button type="button" role="tab" class="pg-aba" id="pg-aba-${k}" aria-selected="${f === k}" aria-controls="pg-painel-${k}" data-a="pg-forma" data-forma="${k}" tabindex="${f === k ? 0 : -1}">${ic(ico)}${rot}</button>`).join('')}</div>`;
+}
+const pgPainelCartao = c => `<div class="pg-painel" role="tabpanel" id="pg-painel-cartao" aria-labelledby="pg-aba-cartao"${formaPg() === 'cartao' ? '' : ' hidden'}>${pgCartao(c)}</div>`;
+const pgPainelPix = c => `<div class="pg-painel" role="tabpanel" id="pg-painel-pix" aria-labelledby="pg-aba-pix"${formaPg() === 'pix' ? '' : ' hidden'}>${pgPixDireto(c)}${c.modo === 'mais' ? '' : '<p class="pg-nota pg-centro">No Pix não há cobrança automática: você renova quando o período acabar.</p>'}</div>`;
 function pgAuto(c) {
   const ped = pedidoPendente();
   if (ped) return `<div class="pg-pix pg-pendente">
@@ -1951,9 +1972,7 @@ function pgAuto(c) {
       <details class="pg-manual"><summary>Outras formas de pagar</summary>
         <div class="pg-pix">
           <p class="pg-nota">Nestas formas, a liberação chega pelo WhatsApp, depois que o pagamento é conferido.</p>
-          ${pgCartao(c)}
-          <p class="pg-ou"><span>ou o Pix direto pela chave</span></p>
-          ${pgPixDireto(c)}
+          ${pgAbas()}${pgPainelCartao(c)}${pgPainelPix(c)}
           <a class="btn btn-sec largo" href="${whatsPix(msgComprovante(c))}" target="_blank" rel="noopener" data-a="lic-link">${ic('balao')}Já paguei: mandar o comprovante</a>
         </div>
       </details></div>`;
@@ -1962,35 +1981,54 @@ function pgAuto(c) {
 function pgPix(c) {
   if (pg.estado === 'esperando') return '<div class="pg-pix"><p class="pg-nota pg-centro pg-espera" role="status">Carregando as formas de pagamento…</p></div>';
   if (pg.estado === 'auto') return pgAuto(c);
-  // manual: o cartão vem primeiro (é o que a maioria escolhe); o Pix fica logo abaixo, com o QR do valor inteiro
-  return `<div class="pg-pix">
-      ${pgCartao(c)}
-      <p class="pg-ou"><span>${c.modo === 'novo' ? 'ou pague tudo por Pix' : 'ou pague por Pix'}</span></p>
-      ${pgPixDireto(c)}
-      ${c.modo === 'mais' ? '' : '<p class="pg-nota pg-centro">No Pix não há cobrança automática: você renova quando o período acabar.</p>'}</div>`;
+  // manual: o cartão vem primeiro (é o que a maioria escolhe); o Pix está na outra aba, com o QR do valor inteiro
+  return `<div class="pg-pix">${pgAbas()}${pgPainelCartao(c)}${pgPainelPix(c)}</div>`;
 }
-const pgMeio = c => `${c.modo === 'renovar' ? '' : pgConta(c)}${c.modo === 'mais' ? '' : pgPlanos(c) + pgTotal(c)}${pgAceite()}${pgPix(c)}`;
-function corpoPagar(modo, emFolha = false) {
+const pgMeioA = c => `${c.modo === 'renovar' ? '' : pgConta(c)}${c.modo === 'mais' ? '' : pgPlanos(c) + pgTotal(c)}${pgAceite()}`;
+const pgMeioB = c => pgPix(c);
+const pgTituloA = modo => (modo === 'renovar' ? 'Escolha o plano' : modo === 'mais' ? 'Liberar mais imóveis' : 'O que você vai liberar');
+/* depois de pagar: no caminho manual, o comprovante vai pelo WhatsApp e o código volta por lá; no automático, só quem já tem um código precisa disto */
+function pgDepois(c, emFolha, aberto) {
+  return `<details class="pg-sec pg-depois"${aberto ? ' open' : ''}>
+      <summary class="pg-h"><span class="pg-n">3</span><span class="so-manual">Depois de pagar</span><span class="so-auto">Já tenho um código de liberação</span></summary>
+      <div class="pg-depois-corpo">
+        <div class="pg-depois-manual">
+          <p class="pg-nota">Mande o comprovante pelo WhatsApp, com o número do seu painel. O código de liberação chega por lá.</p>
+          <div class="trava-num"><span>Número do seu painel</span><b>${fmtPid(S.pid)}</b></div>
+          <a class="btn btn-sec largo pg-comprovante" href="${whatsPix(msgComprovante(c))}" target="_blank" rel="noopener" data-a="lic-link">${ic('balao')}Já paguei: mandar o comprovante</a>
+        </div>
+        ${emFolha ? '<div class="trava-form">' : '<form class="trava-form" data-form="liberar" novalidate>'}
+          <label class="campo"><span>Recebeu o código de liberação?</span><textarea name="codigo" rows="3" class="codigo-in" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="Cole aqui o código ou a mensagem inteira"></textarea></label>
+          <p class="dica erro" id="trava-erro" role="alert" hidden></p>
+          <button class="btn largo" type="submit">${ic('cadeado')}Liberar</button>
+        ${emFolha ? '</div>' : '</form>'}
+      </div>
+    </details>`;
+}
+/* No computador, a trava tem duas colunas: à esquerda o cabeçalho e o que liberar; à direita como pagar e o que fazer depois. */
+function corpoPagar(modo, emFolha = false, cabecalho = '') {
   const c = contaPagar(modo);
   verPagamento();
   return `<div class="pg-corpo${aceitou() ? ' aceito' : ''}${pg.estado === 'auto' ? ' auto' : ''}" data-modo="${modo}">
-    <div class="pg-meio">${pgMeio(c)}</div>
-    <div class="trava-num"><span>Número do seu painel</span><b>${fmtPid(S.pid)}</b></div>
-    <a class="btn btn-sec largo pg-comprovante" href="${whatsPix(msgComprovante(c))}" target="_blank" rel="noopener" data-a="lic-link">${ic('balao')}Já paguei: mandar o comprovante</a>
-    ${emFolha ? '<div class="trava-form">' : '<form class="trava-form" data-form="liberar" novalidate>'}
-      <label class="campo"><span>Recebeu o código de liberação?</span><textarea name="codigo" rows="3" class="codigo-in" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="Cole aqui o código ou a mensagem inteira"></textarea></label>
-      <p class="dica erro" id="trava-erro" role="alert" hidden></p>
-      <button class="btn largo" type="submit">${ic('cadeado')}Liberar</button>
-    ${emFolha ? '</div>' : '</form>'}
+    <div class="pg-col pg-col-a">${cabecalho}
+      <section class="pg-sec pg-sec-a"><h3 class="pg-h"><span class="pg-n">1</span>${pgTituloA(modo)}</h3><div class="pg-meio pg-meio-a">${pgMeioA(c)}</div></section>
+    </div>
+    <div class="pg-col pg-col-b">
+      <section class="pg-sec pg-sec-b"><h3 class="pg-h"><span class="pg-n">2</span>Como pagar</h3><div class="pg-meio pg-meio-b">${pgMeioB(c)}</div></section>
+      ${pgDepois(c, emFolha, pg.estado !== 'auto')}
+    </div>
   </div>`;
 }
-/* mudou a quantidade ou o plano: troca só a conta e o Pix. O que a pessoa já colou no campo do código fica. */
-function repintarPagar(raiz, foco) {
+/* mudou a quantidade, o plano ou a forma de pagar: troca só a conta e o pagamento. O que a pessoa já colou no campo do código fica. */
+function repintarPagar(raiz, foco, { estado = false } = {}) {
   const c = contaPagar(raiz.dataset.modo), aberto = !!raiz.querySelector('.pg-manual[open]');
   raiz.classList.toggle('auto', pg.estado === 'auto');
-  raiz.querySelector('.pg-meio').innerHTML = pgMeio(c);
-  if (aberto) raiz.querySelector('.pg-manual')?.setAttribute('open', ''); // quem abriu o Pix direto continua com ele aberto ao mudar a conta
-  raiz.querySelector('.pg-comprovante').href = whatsPix(msgComprovante(c));
+  raiz.querySelector('.pg-meio-a').innerHTML = pgMeioA(c);
+  raiz.querySelector('.pg-meio-b').innerHTML = pgMeioB(c);
+  if (aberto) raiz.querySelector('.pg-manual')?.setAttribute('open', ''); // quem abriu as outras formas continua com elas abertas ao mudar a conta
+  const dep = raiz.querySelector('.pg-depois');
+  if (estado && dep) dep.open = pg.estado !== 'auto'; // o servidor respondeu: no automático isto fica recolhido, no manual aberto
+  const comp = raiz.querySelector('.pg-comprovante'); if (comp) comp.href = whatsPix(msgComprovante(c));
   if (foco) (raiz.querySelector(`[data-foco="${foco}"]:not(:disabled)`) || raiz.querySelector('.mexe button:not(:disabled)'))?.focus({ preventScroll: true });
   if (foco) raiz.querySelector('.trava-valor b')?.classList.add('pula');
 }
@@ -1999,16 +2037,17 @@ const modoTrava = () => (!liberado() ? 'novo' : vencida() ? 'renovar' : 'mais');
 function viewTrava() {
   const modo = modoTrava(), mensal = numP(PIX.planos[0].valor);
   const topo = {
-    novo: ['Libere o seu painel', precoPagar(PIX.preco, 'por imóvel', `+ R$&nbsp;${mensal} por mês`), `Os imóveis você paga uma vez. A mensalidade é uma só, pelo painel inteiro, e sai mais barata nos planos de 3 meses e de 1 ano.${S.imoveis.length > 1 ? ` Este painel já tem ${S.imoveis.length} imóveis.` : ''}`],
+    novo: ['Libere o seu painel', precoPagar(PIX.preco, 'por imóvel', `+ R$&nbsp;${mensal} por mês`), `Uma vez por imóvel, mais uma mensalidade pelo painel inteiro. Calendário, financeiro, tarefas e mensagens estão incluídos.${S.imoveis.length > 1 ? ` Este painel já tem ${S.imoveis.length} imóveis.` : ''}`],
     renovar: ['Renove o seu painel', precoPagar(mensal, 'por mês'), `Você não renovou a mensalidade deste mês: ela venceu em ${LIC.ate ? dataLonga(LIC.ate) : ''}. Os seus dados continuam guardados neste aparelho.`],
     mais: ['Libere mais imóveis', precoPagar(PIX.preco, 'por imóvel a mais'), `A liberação deste painel cobre ${plurImoveis(LIC.n)} e ele tem ${S.imoveis.length}. Você paga só a diferença.`],
   }[modo];
-  return `<div class="trava-caixa pg">
+  const cab = `<div class="pg-cab">
     <div class="pg-topo"><svg class="bv-marca" viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="7.2" class="marca-bg"/><g transform="translate(4.125 3.94) scale(.04637)"><path class="marca-casa" d="M96 232 256 96l160 136v168a26 26 0 0 1-26 26H122a26 26 0 0 1-26-26Z"/><g class="marca-fura"><circle cx="256" cy="232" r="40"/><path d="M256 272v120M256 332h40M256 384h32"/></g></g></svg><h2 class="pg-olho" id="trava-t" tabindex="-1">${topo[0]}</h2></div>
     ${topo[1]}
     <p class="pg-sub">${topo[2]}</p>
-    ${modo === 'novo' ? `<ul class="pg-lista"><li>Calendário, financeiro, tarefas e mensagens estão incluídos.</li><li>Depois do pagamento, o painel é liberado.</li></ul>` : ''}
-    ${corpoPagar(modo)}
+    </div>`;
+  return `<div class="trava-caixa pg">
+    ${corpoPagar(modo, false, cab)}
     <div class="trava-pe">${S.imoveis.length ? `<button class="btn-mini" type="button" data-a="backup">${ic('baixar')}Baixar backup</button>` : ''}<button class="btn-mini" type="button" data-a="carregar-exemplo">Voltar ao exemplo</button><button class="btn-mini" type="button" data-a="entrar-conta">${ic('usuario')}Já tenho conta</button></div>
   </div>`;
 }
@@ -3104,6 +3143,12 @@ const ACOES = {
       if (el) { el.textContent = `${e.message} Se preferir, use uma das outras formas, logo abaixo.`; el.hidden = false; raiz.querySelector('.pg-manual')?.setAttribute('open', ''); }
     }
   },
+  'pg-forma': b => {
+    ui.pgForma = b.dataset.forma === 'pix' ? 'pix' : 'cartao'; lsGravar(K_FORMA, ui.pgForma);
+    const raiz = b.closest('.pg-corpo'); if (!raiz) return;
+    repintarPagar(raiz);
+    raiz.querySelector(`#pg-aba-${ui.pgForma}`)?.focus({ preventScroll: true });
+  },
   'lic-desistir': b => { const raiz = b.closest('.pg-corpo'); largarPedido(); repintarPagar(raiz); },
   'lic-link': (b, e) => { // cartão e comprovante abrem outra página, mas só depois do aceite
     if (!aceitou()) { e.preventDefault(); pedirAceite(b); return; }
@@ -3159,6 +3204,7 @@ if (typeof window.ChaveVendas === 'function') {
   });
   ABAS.push(...CV.ABAS); Object.assign(VIEWS, CV.VIEWS); Object.assign(ACOES, CV.ACOES);
 }
+document.addEventListener('toggle', e => { const d = e.target; if (d && d.classList && d.classList.contains('pg-depois') && !d.open && pg.estado !== 'auto') d.open = true; }, true);
 const marcaDe = b => `${b.dataset.a}|${b.dataset.id || b.dataset.d || b.dataset.seg || b.dataset.tipo || b.dataset.mes || b.dataset.sub || b.dataset.etapa || b.dataset.k || b.dataset.v || ''}`;
 document.addEventListener('click', e => {
   const b = e.target.closest('[data-a]'); if (!b) return;

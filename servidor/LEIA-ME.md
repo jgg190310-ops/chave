@@ -1,78 +1,163 @@
-# Servidor do painel do imóvel
+# Servidor do painel (Cloudflare Worker `painel-servidor`)
 
-O painel funciona sozinho no aparelho. Este servidor (um Cloudflare Worker) acrescenta três coisas:
+Endereço no ar: `https://painel-servidor.jgg190310.workers.dev` (conferência rápida: `curl https://painel-servidor.jgg190310.workers.dev/ping`).
 
-- **Nuvem:** o mesmo painel no celular e no computador. Os dados vão **cifrados** com o código
-  da conta, que só existe nos seus aparelhos. O servidor guarda um embrulho que ele não consegue abrir.
-- **Calendários automáticos:** busca o calendário do Airbnb e do Booking a cada 30 minutos e
-  publica um link com os dias ocupados (sem nomes nem valores) para colar nas plataformas.
-- **Resumo com IA:** o resumo do dia e até três sugestões no Início, escritos pelo Claude
-  (modelo `claude-opus-5-5`) com os números do painel.
+**Esta pasta é a fonte do que está no ar.** Em 17/12/2026 o worker publicado saiu do mesmo `worker.js` e do mesmo
+`wrangler.toml` que estão aqui (deploy pelo GitHub Actions a partir do commit `5da6b5a`, cópia byte a byte).
+Qualquer mudança no servidor passa a ser feita aqui e publicada daqui.
 
-São 3 passos. Leva uns 10 minutos.
+O painel (`index.html` + `painel.js`) funciona sozinho no aparelho. O servidor acrescenta:
 
-## 1. Pegue as duas chaves
+1. **Conta na nuvem**: guarda os dados de cada conta **cifrados** no aparelho do dono; aqui chega só o embrulho.
+   O servidor não recebe e-mail nem senha: guarda um número derivado do e-mail e um hash de autenticação.
+2. **Calendários**: busca o `.ics` do Airbnb e do Booking (o navegador não consegue) e publica a agenda do painel
+   (datas ocupadas, sem nomes nem valores) para as plataformas fecharem as datas umas das outras.
+3. **Resumo com IA** (Claude), quando há `ANTHROPIC_API_KEY`.
+4. **Pagamento e liberação automática** pelo Mercado Pago, quando há `MP_ACCESS_TOKEN`: abre a página de pagamento,
+   confere o pagamento com o token do vendedor e **assina o código que libera o painel**.
+5. **Renovação sozinha no cartão**: uma assinatura do Mercado Pago por painel; cada cobrança aprovada soma o período e
+   gera um código novo, que o painel aplica ao abrir.
 
-**Cloudflare** (grátis, a mesma conta do `whoop-worker`):
+## Como publicar
 
-1. Entre em **https://dash.cloudflare.com** → ícone da pessoa → **My Profile** → **API Tokens** → **Create Token**.
-2. Escolha o modelo **Edit Cloudflare Workers** → **Continue to summary** → **Create Token**.
-3. Copie o token. Ele aparece uma vez só.
+### Pelo GitHub Actions (recomendado)
 
-**Anthropic** (para o resumo com IA; sem ela, a nuvem e os calendários funcionam igual):
+1. Neste repositório: **Settings → Secrets and variables → Actions → New repository secret**, com os nomes da tabela
+   abaixo (`CLOUDFLARE_API_TOKEN` é obrigatório; os outros dois ligam a IA e o pagamento).
+2. **Actions → Servidor do painel (Cloudflare) → Run workflow**. Em um ou dois minutos o worker está no ar, os secrets
+   do worker são gravados e o fim da execução mostra o `/ping` e um teste de conta real (criada e apagada).
+3. Depois disso, todo push na `main` que mexer em `servidor/**` publica sozinho.
 
-1. Entre em **https://console.anthropic.com** → **API Keys** → **Create Key** e copie a chave.
-2. Em **Billing**, coloque um pouco de crédito e, se quiser, um limite de gasto por mês.
+Enquanto os secrets não existirem aqui, o workflow só avisa e não publica nada. Hoje o deploy ainda roda pelo workflow do
+repositório `jgg190310-ops/CLAUDE.md` (pasta `painel/servidor/`, mesmo conteúdo). Quando os secrets estiverem aqui,
+desative aquele para o servidor ter uma fonte só.
 
-Não cole essas chaves no código nem mande para ninguém.
+### Pelo terminal (Node 22)
 
-## 2. Guarde as chaves no GitHub
+```
+cd servidor
+npm ci
+npx wrangler login                      # abre o navegador na conta Cloudflare que tem o worker
+npx wrangler deploy                     # publica worker.js com o wrangler.toml desta pasta
+npx wrangler secret put MP_ACCESS_TOKEN # cola o valor quando pedir (não fica no código)
+npx wrangler secret put ANTHROPIC_API_KEY
+curl https://painel-servidor.jgg190310.workers.dev/ping
+```
 
-No repositório, vá em **Settings → Secrets and variables → Actions → New repository secret** e crie:
+`npx wrangler deploy --dry-run` só monta o pacote e mostra os bindings, sem publicar. `npx wrangler tail` mostra os
+erros ao vivo (o Mercado Pago, por exemplo, é logado como `mercado pago <método> <caminho> <status> <resposta>`).
 
-| Nome | Valor |
+## Secrets (só os nomes; os valores nunca vão para o código nem para mensagens)
+
+| Nome | Onde fica | Para quê |
+|---|---|---|
+| `CLOUDFLARE_API_TOKEN` | GitHub (Actions) | Publicar o worker. Modelo "Edit Cloudflare Workers" em dash.cloudflare.com → My Profile → API Tokens. |
+| `CLOUDFLARE_ACCOUNT_ID` | GitHub (Actions), opcional | Só se o token enxergar mais de uma conta Cloudflare. |
+| `MP_ACCESS_TOKEN` | GitHub (Actions) e secret do worker | Access Token de **produção** da aplicação do Mercado Pago que recebe. Sem ele, `/ping` responde `mp: false` e o painel usa o caminho manual (Pix pela chave, comprovante no WhatsApp, código gerado à mão). |
+| `ANTHROPIC_API_KEY` | GitHub (Actions) e secret do worker | Resumo do dia com IA. Sem ele, `ia: false` e o painel usa o resumo por regras. |
+
+Para trocar um secret: atualize no GitHub e rode o workflow de novo, ou `npx wrangler secret put NOME` no terminal.
+O worker lê os secrets como variáveis de ambiente (`env.MP_ACCESS_TOKEN`, `env.ANTHROPIC_API_KEY`).
+
+## Variáveis (`wrangler.toml`, bloco `[vars]`)
+
+| Variável | Hoje | Para quê |
+|---|---|---|
+| `ORIGENS` | github.io, painelchave.com.br, www | Sites que podem chamar o servidor pelo navegador (CORS). Se o painel mudar de endereço, mude aqui. |
+| `IA_LIMITE_DIA` / `IA_LIMITE_CONTA` | 60 / 12 | Resumos com IA por dia, no total e por conta. |
+| `PAGAMENTO_ABERTO` | `"sim"` | Pagamento automático para todos os painéis. Vazio = só o painel de teste. |
+| `ASSINATURA_ABERTA` | `"sim"` | Renovação sozinha no cartão para todos. Vazio = só o painel de teste. |
+| `MES_GRATIS` | `"sim"` | Promoção de fim de ano: 1º imóvel grátis, cada imóvel a mais R$ 89,90, mensalidade só depois de `PROMO_ATE`; o código só sai com o cartão cadastrado. Vazio = sem promoção. |
+| `PROMO_ATE` | `"2026-12-31"` | Último dia da promoção. Depois dela o servidor volta sozinho ao preço normal. |
+| `PID_TESTE` | `"0DA6EFWV"` | Número de um painel de teste: paga R$ 1,00 (ou R$ 1,00 por mês na assinatura) e fica liberado por 1 dia. Vale mesmo com os interruptores fechados. |
+
+Só para teste local, passadas com `--var` no `wrangler dev` (não estão no toml): `MP_API_BASE` (endereço de um Mercado Pago
+de mentira), `ANTHROPIC_BASE_URL`, `ASSINATURA_ESPERA` (milissegundos entre consultas da assinatura; padrão 90000).
+
+Preços e planos estão no código: `PRECO` (150), `PLANOS` (m 49,90 / t 134,90 / a 499,90), `PROMO_EXTRA` (89,90) e
+`VALOR_TESTE` (1) em `worker.js`; o painel tem os mesmos valores em `PIX` dentro de `painel.js`. Mude juntos.
+
+## Bindings, rotas e crons
+
+- **Durable Object** `COFRES` → classe `Cofre` (SQLite, migração `v1`). É o único armazenamento.
+- Sem KV, sem D1, sem cron. O servidor só reage a pedidos; o painel é quem busca os calendários (ao abrir e a cada 30 min
+  enquanto está aberto) e quem pergunta pelo pagamento e pela assinatura.
+- Sem rota própria: o endereço é o `workers.dev`. O painel aponta para ele em `SERVIDOR_PADRAO` (`painel.js`).
+
+| Caminho | Para quê |
 |---|---|
-| `CLOUDFLARE_API_TOKEN` | o token da Cloudflare |
-| `ANTHROPIC_API_KEY` | a chave da Anthropic |
+| `GET /ping?p=PID` | Estado: `mp`, `pagamento`, `assinatura`, `gratis`, `teste` (para aquele painel) e `licpub`. |
+| `GET/PUT/DELETE /cofre/:id`, `PUT /cofre/:id/senha`, `PUT /cofre/:id/agendas` | Conta na nuvem (headers `x-cofre-auth`, `x-cofre-aparelho`). |
+| `GET /agenda/:token.ics?sem=airbnb\|booking`, `GET /ics?url=` | Agenda publicada e busca de calendário. |
+| `POST /ia` | Resumo com IA (só com conta). |
+| `POST /pagar` → `GET /liberacao?pedido=` | Pedido de pagamento e consulta (devolve o código quando pago). |
+| `POST /assinar` → `GET /assinatura?id=` | Assinatura no cartão e consulta (devolve código novo a cada cobrança). |
+| `POST /mp/aviso` | Aviso (webhook) do Mercado Pago: só dispara uma conferência; o que vale é a consulta com o token. |
 
-## 3. Coloque no ar
+## Onde ficam os dados
 
-Em **Actions → Servidor do painel (Cloudflare) → Run workflow**. Em um ou dois minutos ele publica
-o worker `painel-servidor` e testa. O resumo da execução mostra o endereço, que deve ser
-`https://painel-servidor.jgg190310.workers.dev`. Depois disso, toda mudança nesta pasta que chegar
-na branch principal é publicada sozinha.
+Tudo está em instâncias do Durable Object `Cofre`, uma por nome, dentro da conta Cloudflare que roda o worker:
 
-Pelo terminal, se preferir (precisa do Node 22): dentro de `painel/servidor/`, rode `npm install`,
-`npx wrangler login`, `npx wrangler deploy` e `npx wrangler secret put ANTHROPIC_API_KEY`.
+| Instância | O que guarda |
+|---|---|
+| `cofre:<id>` | Uma conta: o embrulho cifrado dos dados (`base`, `dados`), o hash de autenticação, os aparelhos conhecidos, as tentativas erradas, as agendas publicadas. `<id>` nasce do e-mail (ou do código antigo de 20 letras); o servidor não sabe o e-mail. |
+| `painel:<pid>` | A última liberação de cada painel: `codigo`, `n` (imóveis), `ate` (último dia pago). |
+| `pedido:<id>` | Cada pedido de pagamento: painel, modo, valor, situação, código emitido, `gratis`/`cartaoOk` na promoção. |
+| `assinatura:<id>` | Cada assinatura: plano, `mpPlano`, `mpAssinatura`, cobranças já contadas (`aplicados`), período e código. |
+| `licencas` | O par de chaves que assina os códigos (veja abaixo). |
+| `geral` | Contadores do dia (limites de IA, de pedidos). |
+| `agenda:<token>` | Uma agenda publicada (datas ocupadas por imóvel). |
 
-Pronto. No painel: **Ajustes → Nuvem e outros aparelhos → Ligar a nuvem**. Guarde o código que
-aparece e use ele para entrar no outro aparelho.
+Não existe endpoint que liste contas, pedidos ou códigos: isso é de propósito (nada de dados de terceiros pela API).
+Para contar o que existe, use o painel da Cloudflare (Workers & Pages → painel-servidor → Durable Objects / Metrics)
+ou escreva um script com a API da Cloudflare. Os dados das contas são cifrados: nem quem administra a Cloudflare consegue lê-los.
 
-## Bom saber
+**A troca do código de 20 letras pelo login com e-mail e senha já está no ar.** As contas antigas continuam entrando
+(`Entrar com o código`) e migram para e-mail e senha em Ajustes (`Passar para e-mail e senha`). Nenhuma conta precisa ser
+derrubada para isso.
 
-- **Quanto custa:** a Cloudflare é grátis neste tamanho. Cada resumo da IA custa até uns
-  US$ 0,04. O painel pede um por dia (e de novo quando os números mudam, no máximo a cada 3 horas, ou
-  quando você toca em Atualizar). O servidor aceita até 12 resumos por conta e 60 no total por dia;
-  dá para mudar em `wrangler.toml` (`IA_LIMITE_CONTA` e `IA_LIMITE_DIA`).
-- **Se o modelo estiver indisponível,** a Anthropic pode responder com um modelo reserva
-  (opção `fallbacks: 'default'`), para o resumo não falhar. O painel continua com o resumo por
-  regras quando a IA não responde.
-- **O que vai para a IA:** os números do mês, as entradas e saídas dos próximos dias com o primeiro
-  nome dos hóspedes, os alertas e as tarefas. Telefone, observações, Pix e o código da conta não vão.
-  Dá para desligar em Ajustes → Resumo do dia com IA.
-- **Perdeu o código?** Ele não fica no servidor. Enquanto um aparelho estiver ligado, veja em
-  Ajustes → Ver o código. Sem código e sem aparelho, os dados da nuvem não têm como ser abertos.
-- **Outro endereço:** se o worker ficar com outro nome ou conta, troque `SERVIDOR_PADRAO` em
-  `painel/painel.js` e `ORIGENS` em `wrangler.toml` (o endereço do site do painel).
+## Como os códigos de liberação são assinados (e quem consegue gerar)
+
+- O código é texto em base32 (alfabeto `0123456789ABCDEFGHJKMNPQRSTVWXYZ`) de `[n, dias, assinatura]`, onde `n` é quantos
+  imóveis libera e `dias` é o último dia pago contado a partir de `DIA0` (2026-01-01). A assinatura é **ECDSA P-256 com
+  SHA-256** sobre `chave|3|<PID>|<n>|<dias>` (ou `chave|2|<PID>|<n>` nas liberações sem validade). O código só vale para o
+  painel de número `PID`.
+- **Chave do servidor**: nasce na primeira vez em que a instância `licencas` do Durable Object é usada e fica guardada só lá
+  (JWK). Ninguém a exporta. A parte pública aparece em `/ping` como `licpub` e precisa estar em `LIC_PUBS` em `painel.js`: o
+  painel só liga o pagamento automático se reconhecer esse `licpub`. Se o worker for apagado ou mudar de conta Cloudflare,
+  nasce outra chave, `licpub` muda, e os códigos emitidos pelo servidor antigo deixam de ser reconhecidos como dele:
+  **o acesso à conta Cloudflare é crítico.**
+- **Geradores à mão** (`gerador.html`, na raiz do site): cada gerador cria o seu par de chaves no navegador e a chave privada
+  fica no `localStorage` daquele aparelho. Hoje existem dois, os dois nos celulares do João; as chaves públicas estão em
+  `LIC_PUBS` (`painel.js`) e em `LIC_GERADORES` (`worker.js`). Para aposentar um gerador, tire a chave pública das duas listas
+  e publique painel e servidor.
+- **Quem consegue gerar código hoje**: o servidor (pagamento aprovado, cobrança de assinatura aprovada ou liberação da
+  promoção depois do cartão) e os dois geradores do João. Mais ninguém. Nos testes locais entra uma chave de teste que não
+  está no código publicado.
+
+## Mercado Pago
+
+- O servidor usa o Access Token guardado em `MP_ACCESS_TOKEN`. O token em uso veio da aplicação **Painel Chave**
+  (Client ID `1249825111977308`) da conta do Henrique. Trocar de aplicação ou de conta é trocar o secret e publicar de novo.
+- A cada pedido o servidor cria uma *preference* (Checkout Pro) com `notification_url` = `<endereço do worker>/mp/aviso`
+  e `external_reference` = id do pedido. Não é preciso cadastrar webhook no painel do Mercado Pago: o aviso só adianta a
+  conferência, e o servidor confere sozinho em `/liberacao` (a cada 8 s enquanto o painel espera) e em `/assinatura`.
+- As assinaturas são um `preapproval_plan` por pedido, com `free_trial` em dias até o fim do período já pago (ou até o fim
+  da promoção). Só conta cobrança **aprovada, em BRL e com o valor do plano**.
+- **Atenção ao trocar de conta Mercado Pago**: as assinaturas já criadas ficam na conta antiga. Com outro token, o servidor
+  não consegue mais consultá-las e para de renovar esses painéis. Antes de trocar, liste as assinaturas ativas na conta
+  antiga e combine como migrar cada uma (cancelar e criar de novo pelo painel, por exemplo).
 
 ## Testar no computador
 
 ```
-npm install
-npx wrangler dev --var "ORIGENS:http://localhost:8000" --var "ANTHROPIC_API_KEY:sua-chave"
+cd servidor && npm ci
+npx wrangler dev --port 8787 --var "ORIGENS:http://127.0.0.1:8765" PAGAMENTO_ABERTO:sim ASSINATURA_ABERTA:sim \
+  MP_ACCESS_TOKEN:qualquer MP_API_BASE:http://127.0.0.1:8798 ASSINATURA_ESPERA:300
 ```
 
-Abra o painel em `http://localhost:8000/painel/` (por exemplo com `python3 -m http.server 8000` na raiz
-do repositório) e, no console do navegador, rode
-`localStorage.setItem('painel:servidor', 'http://localhost:8787')` para ele usar o servidor local.
-Para voltar ao servidor de verdade: `localStorage.removeItem('painel:servidor')`.
+Sirva o painel (`python3 -m http.server 8765` na raiz do repositório) e, no console do navegador,
+`localStorage.setItem('painel:servidor', 'http://127.0.0.1:8787')`. Com `MP_API_BASE` apontando para um Mercado Pago de
+mentira (um servidor local que responda `/checkout/preferences`, `/v1/payments/...`, `/preapproval_plan`, `/preapproval/...`
+e `/authorized_payments/search`), dá para testar pagamento e assinatura sem gastar um centavo. Para voltar ao servidor
+de verdade: `localStorage.removeItem('painel:servidor')`.

@@ -1,0 +1,114 @@
+name: Servidor do painel (Cloudflare)
+
+# Coloca no ar o servidor (contas, calendários e IA do painel do imóvel) na Cloudflare.
+# Roda sozinho quando a pasta servidor/ muda na main, ou à mão em Actions → "Servidor do painel" → Run workflow.
+# No fim, confere o servidor que ficou no ar: o /ping e o caminho inteiro de uma conta de teste, apagada em seguida.
+# As chaves ficam nos secrets do repositório (Settings → Secrets and variables → Actions):
+#   CLOUDFLARE_API_TOKEN   token da Cloudflare com o modelo "Edit Cloudflare Workers" (obrigatório)
+#   ANTHROPIC_API_KEY      chave da API da Anthropic, para o resumo com IA (sem ela, o resto funciona)
+#   MP_ACCESS_TOKEN        Access Token de produção do Mercado Pago, para o pagamento com liberação automática
+#                          (sem ele, o painel segue no caminho manual: Pix pela chave e código gerado à mão)
+#   CLOUDFLARE_ACCOUNT_ID  (opcional) só se o token tiver acesso a mais de uma conta
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - 'servidor/**'
+      - '.github/workflows/painel-servidor.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: painel-servidor
+  cancel-in-progress: false
+
+jobs:
+  publicar:
+    runs-on: ubuntu-latest
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+      ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+      MP_ACCESS_TOKEN: ${{ secrets.MP_ACCESS_TOKEN }}
+    steps:
+      - name: Confere se as chaves estão nos secrets
+        id: chaves
+        run: |
+          if [ -z "$CLOUDFLARE_API_TOKEN" ]; then
+            echo "::notice::O servidor do painel não foi publicado: falta o secret CLOUDFLARE_API_TOKEN (Settings → Secrets and variables → Actions)."
+            echo "pronto=nao" >> "$GITHUB_OUTPUT"
+          else
+            echo "pronto=sim" >> "$GITHUB_OUTPUT"
+          fi
+          if [ -z "$ANTHROPIC_API_KEY" ]; then
+            echo "::notice::Sem o secret ANTHROPIC_API_KEY: a nuvem e os calendários funcionam, o resumo com IA fica desligado."
+          fi
+          if [ -z "$MP_ACCESS_TOKEN" ]; then
+            echo "::notice::Sem o secret MP_ACCESS_TOKEN: o pagamento automático fica desligado e o painel usa o caminho manual."
+          fi
+
+      - uses: actions/checkout@v4
+        if: steps.chaves.outputs.pronto == 'sim'
+
+      - uses: actions/setup-node@v4
+        if: steps.chaves.outputs.pronto == 'sim'
+        with:
+          node-version: '22'
+
+      - name: Instala as dependências
+        if: steps.chaves.outputs.pronto == 'sim'
+        working-directory: servidor
+        run: npm ci --no-audit --no-fund
+
+      - name: Publica o worker painel-servidor
+        if: steps.chaves.outputs.pronto == 'sim'
+        working-directory: servidor
+        run: |
+          set -o pipefail
+          npx wrangler deploy 2>&1 | tee "$RUNNER_TEMP/deploy.log"
+
+      - name: Guarda a chave da IA no worker
+        if: steps.chaves.outputs.pronto == 'sim' && env.ANTHROPIC_API_KEY != ''
+        working-directory: servidor
+        run: printf '%s' "$ANTHROPIC_API_KEY" | npx wrangler secret put ANTHROPIC_API_KEY
+
+      - name: Guarda o token do Mercado Pago no worker
+        if: steps.chaves.outputs.pronto == 'sim' && env.MP_ACCESS_TOKEN != ''
+        working-directory: servidor
+        run: printf '%s' "$MP_ACCESS_TOKEN" | npx wrangler secret put MP_ACCESS_TOKEN
+
+      - name: Testa o servidor
+        if: steps.chaves.outputs.pronto == 'sim'
+        run: |
+          url=$(grep -o 'https://[a-z0-9.-]*workers\.dev' "$RUNNER_TEMP/deploy.log" | head -1 || true)
+          [ -n "$url" ] || url="https://painel-servidor.jgg190310.workers.dev"
+          sleep 5
+          resp=$(curl -sS "$url/ping" || true)
+          echo "Endereço: $url"
+          echo "Resposta: $resp"
+          echo "::notice::Servidor no ar em $url: $resp"
+          {
+            echo "### Servidor do painel"
+            echo "Endereço: $url"
+            echo "Teste: $resp"
+          } >> "$GITHUB_STEP_SUMMARY"
+          case "$url" in
+            https://painel-servidor.jgg190310.workers.dev) ;;
+            *) echo "::warning::O endereço ficou $url. O painel procura https://painel-servidor.jgg190310.workers.dev: troque SERVIDOR_PADRAO em painel/painel.js." ;;
+          esac
+
+      # cria uma conta de teste com número sorteado, erra a senha, troca a senha, confere o descanso por tentativas e apaga a conta
+      - name: Testa a conta no servidor que ficou no ar
+        if: steps.chaves.outputs.pronto == 'sim'
+        working-directory: servidor
+        run: |
+          set -o pipefail
+          url=$(grep -o 'https://[a-z0-9.-]*workers\.dev' "$RUNNER_TEMP/deploy.log" | head -1 || true)
+          [ -n "$url" ] || url="https://painel-servidor.jgg190310.workers.dev"
+          node teste-conta.mjs "$url" "https://painelchave.com.br" 2>&1 | tee "$RUNNER_TEMP/conta.log"
+          echo "::notice::$(tail -1 "$RUNNER_TEMP/conta.log")"
+          echo "Conta: $(tail -1 "$RUNNER_TEMP/conta.log")" >> "$GITHUB_STEP_SUMMARY"

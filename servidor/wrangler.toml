@@ -5,11 +5,24 @@ compatibility_flags = ["nodejs_compat"]
 
 [vars]
 # Endereços que podem chamar o servidor pelo navegador (separados por vírgula).
-ORIGENS = "https://jgg190310-ops.github.io"
+ORIGENS = "https://jgg190310-ops.github.io,https://painelchave.com.br,https://www.painelchave.com.br"
 # Quantos resumos da IA o servidor escreve por dia, somando todas as contas.
 IA_LIMITE_DIA = "60"
 # Quantos resumos da IA cada conta pode pedir por dia.
 IA_LIMITE_CONTA = "12"
+# Pagamento automático (Mercado Pago). Precisa do secret MP_ACCESS_TOKEN. Com ele guardado:
+#   PAGAMENTO_ABERTO = "sim"  abre o pagamento automático para todos os painéis;
+#   PID_TESTE = número de um painel de teste (8 letras e números, sem o tracinho). Esse painel enxerga o pagamento mesmo
+#   com ele fechado, paga R$ 1,00 e fica liberado por 1 dia. Serve para conferir tudo com dinheiro de verdade antes de abrir.
+PAGAMENTO_ABERTO = "sim"
+#   ASSINATURA_ABERTA = "sim"  abre a renovação sozinha no cartão (assinatura do Mercado Pago) para todos. O painel de teste
+#   a enxerga antes e paga R$ 1,00 por mês. Abra depois do pagamento comum: é a parte que só se prova com a primeira cobrança de verdade.
+ASSINATURA_ABERTA = "sim"
+#   MES_GRATIS = "sim"  oferece o primeiro mês grátis: a pessoa paga só a liberação (R$ 150 por imóvel) e deixa o cartão na
+#   assinatura, que cobra a mensalidade depois. Só liga com ASSINATURA_ABERTA = "sim" já provada com uma cobrança de verdade.
+MES_GRATIS = "sim"
+PROMO_ATE = "2026-12-31"
+PID_TESTE = "0DA6EFWV"
 
 [[durable_objects.bindings]]
 name = "COFRES"

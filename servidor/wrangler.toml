@@ -20,8 +20,13 @@ PAGAMENTO_ABERTO = "sim"
 ASSINATURA_ABERTA = "sim"
 #   MES_GRATIS = "sim"  oferece o primeiro mês grátis: a pessoa paga só a liberação (R$ 150 por imóvel) e deixa o cartão na
 #   assinatura, que cobra a mensalidade depois. Só liga com ASSINATURA_ABERTA = "sim" já provada com uma cobrança de verdade.
-MES_GRATIS = "sim"
+MES_GRATIS = ""
 PROMO_ATE = "2026-12-31"
+#   PLANOS = "casas"  liga a oferta por número de casas (sem taxa de liberação): 1 casa R$ 49,90, 2 a 5 R$ 79,90, 6 a 10 R$ 109,90,
+#   mais de 10 R$ 119,90 por mês, com o cartão cadastrado antes de abrir. DIAS_GRATIS = dias sem cobrança para quem chega pela
+#   primeira vez (0 desliga os dias grátis; o plano continua). Com PLANOS ligado, a promoção MES_GRATIS fica desligada.
+PLANOS = "casas"
+DIAS_GRATIS = "15"
 PID_TESTE = "0DA6EFWV"
 
 [[durable_objects.bindings]]

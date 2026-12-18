@@ -387,7 +387,19 @@ const aberto = env => String(env.PAGAMENTO_ABERTO || '').trim().toLowerCase() ==
    A pessoa deixa o cartão na assinatura do plano mensal, que só cobra a partir do dia seguinte ao fim da promoção; o código de liberação só sai com o cartão. */
 const PROMO_EXTRA = 89.9;
 const promoFim = env => (/^\d{4}-\d{2}-\d{2}$/.test(String(env.PROMO_ATE || '')) ? String(env.PROMO_ATE) : '2026-12-31');
-const mesGratis = env => String(env.MES_GRATIS || '').trim().toLowerCase() === 'sim' && hoje() <= promoFim(env);
+const mesGratis = env => String(env.MES_GRATIS || '').trim().toLowerCase() === 'sim' && hoje() <= promoFim(env) && !porCasas(env);
+/* A oferta por número de casas (PLANOS = "casas"): sem taxa de liberação, só a mensalidade do plano, que diz quantas casas o
+   painel pode ter. Quem chega pela primeira vez ganha DIAS_GRATIS (cartão cadastrado antes, cobrança só no fim); quem já teve
+   liberação neste número de painel paga na hora. Mudar de plano cria outra assinatura, que começa quando o período pago acaba,
+   e a antiga é cancelada. O painel só abre com a assinatura ativa: o código sai depois do cartão. */
+const PLANOS_CASAS = {
+  c1: { n: 1, valor: 49.9, nome: '1 casa', fala: 'plano de 1 casa' },
+  c5: { n: 5, valor: 79.9, nome: '2 a 5 casas', fala: 'plano de 2 a 5 casas' },
+  c10: { n: 10, valor: 109.9, nome: '6 a 10 casas', fala: 'plano de 6 a 10 casas' },
+  c99: { n: 255, valor: 119.9, nome: 'mais de 10 casas', fala: 'plano de mais de 10 casas' },
+};
+const porCasas = env => String(env.PLANOS || '').trim().toLowerCase() === 'casas';
+const diasGratis = env => Math.min(90, Math.max(0, Math.floor(Number(env.DIAS_GRATIS) || 0)));
 const pagamentoPara = (env, pid) => !!env.MP_ACCESS_TOKEN && (aberto(env) || ehTeste(env, pid));
 
 /* A renovação sozinha no cartão (assinatura do Mercado Pago) tem o seu próprio interruptor, ASSINATURA_ABERTA = "sim",
@@ -444,6 +456,8 @@ async function abrirPedido(req, env) {
   const c = await corpoJSON(req, 4096), pid = String(c.pid || '').toUpperCase(), modo = String(c.modo || '');
   if (!ehPid(pid)) throw new Falha(400, 'Número do painel inválido.');
   if (!pagamentoPara(env, pid)) throw new Falha(503, DESLIGADO);
+  if (c.casas === true) return pedidoPorCasas(req, env, c, pid, modo);
+  if (porCasas(env) && modo === 'novo') throw new Falha(409, 'Os planos mudaram. Abra a tela de pagamento de novo.'); // painel antigo em cache
   if (!['novo', 'mais', 'renovar'].includes(modo)) throw new Falha(400, 'Pedido em formato errado.');
   const q = modo === 'renovar' ? 0 : Math.floor(Number(c.q)), plano = modo === 'mais' ? null : PLANOS[c.plano];
   if (modo !== 'renovar' && !(q >= 1 && q <= 200)) throw new Falha(400, 'Quantidade de imóveis inválida.');
@@ -493,6 +507,30 @@ async function abrirPedido(req, env) {
 }
 
 /* um pagamento do Mercado Pago chegou (pelo aviso ou pela consulta): se está aprovado e bate com o pedido, assina a liberação */
+/* Planos por casas: nada é pago aqui. O pedido já nasce "pago" com o código da liberação guardado, mas o código só é entregue
+   (/liberacao) quando a assinatura criada a partir dele estiver ativa, isto é, com o cartão cadastrado. */
+async function pedidoPorCasas(req, env, c, pid, modo) {
+  if (!porCasas(env) || !assinaturaPara(env, pid)) throw new Falha(503, DESLIGADO);
+  if (!['novo', 'plano'].includes(modo)) throw new Falha(400, 'Pedido em formato errado.');
+  const plano = PLANOS_CASAS[c.plano];
+  if (!plano) throw new Falha(400, 'Plano inválido.');
+  const teste = ehTeste(env, pid), painel = await instancia(env, `painel:${pid}`).campos();
+  let ate, anterior = '';
+  if (modo === 'novo') {
+    const jaTeve = !!painel.codigo || (c.licenca ? !!(await licencaVale(env, pid, c.licenca)) : false); // quem já teve liberação (mesmo vencida) não ganha os dias grátis de novo
+    const dias = teste ? 1 : jaTeve ? 0 : diasGratis(env);
+    ate = somaDias(hoje(), dias);
+  } else { // troca de plano: o plano novo começa quando o período já pago acabar; até lá vale o atual
+    const atual = c.licenca ? await licencaVale(env, pid, c.licenca) : null;
+    if (!atual || !atual.ate) throw new Falha(409, 'Não achei a mensalidade atual deste painel. Chame no WhatsApp.');
+    ate = atual.ate > hoje() ? atual.ate : hoje();
+    if (ehPedido(c.anterior)) anterior = c.anterior;
+  }
+  if (!(await instancia(env, 'geral').contar(`pagar:${hoje()}`, 3000)) || !(await instancia(env, `painel:${pid}`).contar(`pagar:${hoje()}`, 40))) throw new Falha(429, 'Muitos pedidos hoje. Tente de novo mais tarde ou chame no WhatsApp.');
+  const n = teste ? 1 : plano.n, id = novoId(), codigo = await emitirLicenca(env, pid, n, ate);
+  await instancia(env, `pedido:${id}`).guardar({ pid, modo, n, valor: 0, meses: 1, status: 'pago', criado: Date.now(), pagoEm: Date.now(), codigo, ate, gratis: true, casas: true, plano: c.plano, ...(anterior ? { anterior } : {}), ...(teste ? { teste: true } : {}) });
+  return { pedido: id, valor: 0, gratis: true, semPagamento: true, casas: true, plano: c.plano, ate, dias: diasEntre(ate, hoje()) };
+}
 async function fecharPedido(env, pag) {
   const id = pag && pag.external_reference;
   if (!ehPedido(id)) return null;
@@ -522,7 +560,9 @@ async function abrirAssinatura(req, env) {
   const c = await corpoJSON(req, 4096), pid = String(c.pid || '').toUpperCase();
   if (!ehPid(pid)) throw new Falha(400, 'Número do painel inválido.');
   if (!assinaturaPara(env, pid)) throw new Falha(503, DESLIGADO);
-  const plano = PLANOS[c.plano];
+  const casas = c.casas === true;
+  if (casas && !porCasas(env)) throw new Falha(503, DESLIGADO);
+  const plano = casas ? PLANOS_CASAS[c.plano] : PLANOS[c.plano];
   if (!plano) throw new Falha(400, 'Plano inválido.');
   const volta = voltaDe(env, c.volta);
   if (!volta) throw new Falha(400, 'Endereço de volta inválido.');
@@ -531,12 +571,13 @@ async function abrirAssinatura(req, env) {
   if (ehPedido(c.pedido)) {
     const ped = await instancia(env, `pedido:${c.pedido}`).campos();
     if (ped.pid !== pid || ped.status !== 'pago' || !ped.gratis || ped.cartaoOk) throw new Falha(409, 'Não achei esse pagamento. Chame no WhatsApp.');
-    if (c.plano !== 'm') throw new Falha(400, 'O mês grátis é do plano mensal.');
+    if (ped.casas ? (!casas || c.plano !== ped.plano) : c.plano !== 'm') throw new Falha(400, ped.casas ? 'O plano da assinatura tem que ser o do pedido.' : 'O mês grátis é do plano mensal.');
     atual = { ate: ped.ate, n: ped.n }; pedidoGratis = c.pedido;
   } else atual = c.licenca ? await licencaVale(env, pid, c.licenca) : null;
   if (!atual || !atual.ate || !Number.isFinite(atual.n)) throw new Falha(409, 'Não achei a mensalidade atual deste painel. Chame no WhatsApp.');
   if (!(await instancia(env, 'geral').contar(`assinar:${hoje()}`, 1000)) || !(await instancia(env, `painel:${pid}`).contar(`assinar:${hoje()}`, 10))) throw new Falha(429, 'Muitos pedidos hoje. Tente de novo mais tarde ou chame no WhatsApp.');
-  const teste = ehTeste(env, pid), valor = teste ? VALOR_TESTE : plano.valor, meses = teste ? 1 : plano.meses;
+  const teste = ehTeste(env, pid), valor = teste ? VALOR_TESTE : plano.valor, meses = teste || casas ? 1 : plano.meses;
+  if (casas && !pedidoGratis) atual = { ...atual, n: teste ? 1 : plano.n }; // assinatura nova de um plano por casas: o limite passa a ser o do plano
   const dias = Math.min(400, Math.max(0, diasEntre(atual.ate, hoje()))); // a carência vai até o fim do período já pago
   const id = novoId();
   const mp = await mercadoPago(env, 'POST', '/preapproval_plan', {
@@ -545,7 +586,7 @@ async function abrirAssinatura(req, env) {
     back_url: volta,
   });
   if (!mp || !mp.id || !/^https?:\/\//.test(mp.init_point || '')) throw new Falha(502, 'O pagamento não abriu agora. Tente de novo em instantes.');
-  await instancia(env, `assinatura:${id}`).guardar({ pid, plano: c.plano, valor, meses, n: atual.n, ate: atual.ate, codigoAte: atual.ate, mpPlano: String(mp.id), url: mp.init_point, status: 'aberta', criado: Date.now(), ...(pedidoGratis ? { pedido: pedidoGratis } : {}), ...(teste ? { teste: true } : {}) });
+  await instancia(env, `assinatura:${id}`).guardar({ pid, plano: c.plano, valor, meses, n: atual.n, ate: atual.ate, codigoAte: atual.ate, mpPlano: String(mp.id), url: mp.init_point, status: 'aberta', criado: Date.now(), ...(pedidoGratis ? { pedido: pedidoGratis } : {}), ...(casas ? { casas: true } : {}), ...(teste ? { teste: true } : {}) });
   return { assinatura: id, url: mp.init_point, valor, meses, dias, ate: atual.ate };
 }
 
@@ -575,12 +616,22 @@ async function conferirAssinatura(env, id, a) {
   }
   let atual = await caixa.campos();
   if (atual.ate && atual.ate !== atual.codigoAte) { // há período novo sem código: assina agora (se falhar, a próxima conferência tenta de novo)
-    const painel = await instancia(env, `painel:${a.pid}`).campos(), n = Math.max(a.n, Number(painel.n) || 0);
+    const painel = await instancia(env, `painel:${a.pid}`).campos(), n = a.casas ? a.n : Math.max(a.n, Number(painel.n) || 0);
     const codigo = await emitirLicenca(env, a.pid, n, atual.ate);
     await caixa.guardar({ codigo, codigoAte: atual.ate });
     await instancia(env, `painel:${a.pid}`).guardar({ codigo, n, ate: atual.ate, em: Date.now() });
   }
-  if (a.pedido && status === 'ativa') await instancia(env, `pedido:${a.pedido}`).guardar({ cartaoOk: true }); // o cartão ficou na assinatura: agora o código pode sair
+  if (a.pedido && status === 'ativa') { // o cartão ficou na assinatura: agora o código pode sair
+    const pedCaixa = instancia(env, `pedido:${a.pedido}`), ped = await pedCaixa.campos();
+    if (!ped.cartaoOk) await pedCaixa.guardar({ cartaoOk: true, assinatura: id });
+    if (ped.anterior && !ped.anteriorCancelada && ped.anterior !== id) { // troca de plano: a assinatura antiga sai de cena
+      const ant = instancia(env, `assinatura:${ped.anterior}`), ac = await ant.campos();
+      if (ac.pid === a.pid && ac.mpAssinatura && ac.status !== 'cancelada') {
+        try { await mercadoPago(env, 'PUT', `/preapproval/${encodeURIComponent(ac.mpAssinatura)}`, { status: 'cancelled' }); await ant.guardar({ status: 'cancelada', trocadaPor: id }); await pedCaixa.guardar({ anteriorCancelada: true }); }
+        catch (e) { /* o Mercado Pago não respondeu: tenta na próxima conferência */ }
+      } else await pedCaixa.guardar({ anteriorCancelada: true });
+    }
+  }
   await caixa.guardar({ status, proxima });
   return caixa.campos();
 }
@@ -594,7 +645,7 @@ async function rota(req, env) {
     // licpub: a parte pública da chave que assina as liberações. O painel só liga o pagamento automático se conhecer essa chave.
     // pagamento: vale para o painel que pergunta (?p=número). mp diz só se o token do Mercado Pago já está guardado.
     const pid = String(url.searchParams.get('p') || '').toUpperCase(), meu = ehPid(pid) ? pid : '';
-    return json(req, env, { ok: true, servidor: 'painel', versao: VERSAO, ia: !!env.ANTHROPIC_API_KEY, mp: !!env.MP_ACCESS_TOKEN, pagamento: pagamentoPara(env, meu), assinatura: assinaturaPara(env, meu), gratis: !!env.MP_ACCESS_TOKEN && mesGratis(env) && pagamentoPara(env, meu) && assinaturaPara(env, meu) && !ehTeste(env, meu), ...(env.MP_ACCESS_TOKEN && ehTeste(env, meu) ? { teste: true } : {}), licpub: await pubServidor(env) });
+    return json(req, env, { ok: true, servidor: 'painel', versao: VERSAO, ia: !!env.ANTHROPIC_API_KEY, mp: !!env.MP_ACCESS_TOKEN, pagamento: pagamentoPara(env, meu), assinatura: assinaturaPara(env, meu), gratis: !!env.MP_ACCESS_TOKEN && mesGratis(env) && pagamentoPara(env, meu) && assinaturaPara(env, meu) && !ehTeste(env, meu), casas: !!env.MP_ACCESS_TOKEN && porCasas(env) && assinaturaPara(env, meu), diasGratis: diasGratis(env), ...(env.MP_ACCESS_TOKEN && ehTeste(env, meu) ? { teste: true } : {}), licpub: await pubServidor(env) });
   }
 
   if (p === '/pagar' && m === 'POST') {
@@ -650,7 +701,7 @@ async function rota(req, env) {
         if (ped.status !== 'pago') ped = await caixa.campos();
       } catch (e) { /* tenta de novo na próxima consulta */ }
     }
-    if (ped.status === 'pago' && ped.gratis && !ped.cartaoOk) return json(req, env, { situacao: 'pago', cartao: true, ate: ped.ate }); // pago, mas o código só sai com o cartão cadastrado
+    if (ped.status === 'pago' && ped.gratis && !ped.cartaoOk) return json(req, env, { situacao: 'pago', cartao: true, ate: ped.ate, ...(ped.casas ? { casas: true, plano: ped.plano, modo: ped.modo, n: ped.n } : {}) }); // pago, mas o código só sai com o cartão cadastrado
     return json(req, env, ped.status === 'pago' ? { situacao: 'pago', codigo: ped.codigo } : { situacao: ped.recusado ? 'recusado' : 'aberto', url: ped.url, valor: ped.valor });
   }
 

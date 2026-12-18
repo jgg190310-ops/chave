@@ -67,15 +67,31 @@ O worker lê os secrets como variáveis de ambiente (`env.MP_ACCESS_TOKEN`, `env
 | `IA_LIMITE_DIA` / `IA_LIMITE_CONTA` | 60 / 12 | Resumos com IA por dia, no total e por conta. |
 | `PAGAMENTO_ABERTO` | `"sim"` | Pagamento automático para todos os painéis. Vazio = só o painel de teste. |
 | `ASSINATURA_ABERTA` | `"sim"` | Renovação sozinha no cartão para todos. Vazio = só o painel de teste. |
-| `MES_GRATIS` | `"sim"` | Promoção de fim de ano: 1º imóvel grátis, cada imóvel a mais R$ 89,90, mensalidade só depois de `PROMO_ATE`; o código só sai com o cartão cadastrado. Vazio = sem promoção. |
+| `MES_GRATIS` | `""` | Promoção de fim de ano: 1º imóvel grátis, cada imóvel a mais R$ 89,90, mensalidade só depois de `PROMO_ATE`; o código só sai com o cartão cadastrado. Vazio = sem promoção. |
 | `PROMO_ATE` | `"2026-12-31"` | Último dia da promoção. Depois dela o servidor volta sozinho ao preço normal. |
+| `PLANOS` | `"casas"` | Liga a oferta por número de casas: sem taxa de liberação, mensalidade de R$ 49,90 (1 casa), R$ 79,90 (2 a 5), R$ 109,90 (6 a 10) ou R$ 119,90 (mais de 10), com o cartão cadastrado antes de abrir. Vazio = modelo antigo (R$ 150 por imóvel + mensalidade). |
+| `DIAS_GRATIS` | `"15"` | Dias sem cobrança para quem abre o painel pela primeira vez (só com `PLANOS`). `0` desliga os dias grátis e cobra na hora. |
 | `PID_TESTE` | `"0DA6EFWV"` | Número de um painel de teste: paga R$ 1,00 (ou R$ 1,00 por mês na assinatura) e fica liberado por 1 dia. Vale mesmo com os interruptores fechados. |
 
 Só para teste local, passadas com `--var` no `wrangler dev` (não estão no toml): `MP_API_BASE` (endereço de um Mercado Pago
 de mentira), `ANTHROPIC_BASE_URL`, `ASSINATURA_ESPERA` (milissegundos entre consultas da assinatura; padrão 90000).
 
-Preços e planos estão no código: `PRECO` (150), `PLANOS` (m 49,90 / t 134,90 / a 499,90), `PROMO_EXTRA` (89,90) e
-`VALOR_TESTE` (1) em `worker.js`; o painel tem os mesmos valores em `PIX` dentro de `painel.js`. Mude juntos.
+Preços e planos estão no código: `PLANOS_CASAS` (c1 49,90 / c5 79,90 / c10 109,90 / c99 119,90, com o limite `n` de casas de cada um),
+`PRECO` (150), `PLANOS` (m 49,90 / t 134,90 / a 499,90), `PROMO_EXTRA` (89,90) e `VALOR_TESTE` (1) em `worker.js`; o painel tem os mesmos
+valores em `PIX` dentro de `painel.js` (`PIX.casas`, `PIX.preco`, `PIX.planos`). Mude juntos e publique os dois.
+
+### Como funcionam os planos por casas
+
+1. O painel pergunta `/ping?p=PID`; com `casas: true` ele mostra os quatro planos e `diasGratis`.
+2. `POST /pagar` com `{ casas: true, modo: 'novo', plano: 'c5' }` não cobra nada: cria um pedido já "pago" com o código da liberação
+   (`n` = casas do plano, `ate` = hoje + dias grátis; 0 dias para quem já teve liberação neste painel) e devolve `semPagamento: true`.
+3. `GET /liberacao?pedido=` responde `cartao: true` enquanto a assinatura não estiver ativa: o painel mostra "Último passo: o cartão".
+4. `POST /assinar` com `{ casas: true, plano, pedido }` cria o plano no Mercado Pago (`free_trial` até `ate`) e a pessoa cadastra o cartão lá.
+5. Ao voltar, o painel pergunta `/assinatura?id=`; o servidor vê `authorized`, marca o pedido com `cartaoOk` e aí `/liberacao` entrega o código.
+6. Cada cobrança aprovada soma 1 mês e assina um código novo, que o painel aplica ao abrir.
+7. Mudar de plano é `POST /pagar` com `modo: 'plano'` (e `anterior` = assinatura atual): nasce uma assinatura nova com carência até o fim
+   do período pago, o limite de casas muda assim que o cartão é cadastrado, e a assinatura antiga é cancelada no Mercado Pago pelo servidor.
+8. O painel não aceita mais casas do que o plano cobre (`LIC.n`): a casa a mais abre "Mude de plano".
 
 ## Bindings, rotas e crons
 

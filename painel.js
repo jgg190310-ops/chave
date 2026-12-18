@@ -504,7 +504,7 @@ async function conferirServidor() {
   // pagamento: só vale se o servidor assina com uma chave que este painel conhece (senão o código dele não abriria nada)
   // O servidor responde para o painel que pergunta: o pagamento pode estar aberto para todos ou só para o painel de teste.
   const pid = S.pid || '';
-  try { const r = await api('/ping' + (pid ? `?p=${pid}` : '')); infoServidor = { ok: !!r.ok, ia: !!r.ia, pagamento: !!r.pagamento && LIC_PUBS.includes(r.licpub), assinatura: !!r.assinatura && LIC_PUBS.includes(r.licpub), teste: !!r.teste, gratis: !!r.gratis && LIC_PUBS.includes(r.licpub), pid }; }
+  try { const r = await api('/ping' + (pid ? `?p=${pid}` : '')); infoServidor = { ok: !!r.ok, ia: !!r.ia, pagamento: !!r.pagamento && LIC_PUBS.includes(r.licpub), assinatura: !!r.assinatura && LIC_PUBS.includes(r.licpub), teste: !!r.teste, gratis: !!r.gratis && LIC_PUBS.includes(r.licpub), casas: !!r.casas && LIC_PUBS.includes(r.licpub), diasGratis: Math.max(0, Number(r.diasGratis) || 0), pid }; }
   catch (e) { infoServidor = { ok: false, ia: false, pagamento: false, assinatura: false, erro: e.message, pid }; }
   return infoServidor;
 }
@@ -1525,7 +1525,7 @@ function viewAjustes() {
     + `<div class="duas">${bloco('Checklists', chk)}${bloco('Taxas das plataformas', taxas, linkAcao('Mudar', 'taxas'))}</div>`
     + blocoNuvem()
     + blocoCalendarios()
-    + (!S.exemplo && liberado() ? bloco('Sua liberação', `<p class="calmo">${Number.isFinite(LIC.n) ? `Liberado para <b>${plurImoveis(LIC.n)}</b>. Você usa ${S.imoveis.length}.` : 'Liberado, sem limite de imóveis.'}${LIC.ate ? ` Mensalidade paga até <b>${dataLonga(LIC.ate)}</b>.` : ''}</p>${Number.isFinite(LIC.n) || LIC.ate ? `<div class="botoes">${LIC.ate ? `<button class="btn btn-sec" type="button" data-a="renovar">${ic('atualizar')}Renovar a mensalidade</button>` : ''}${Number.isFinite(LIC.n) ? `<button class="btn btn-sec" type="button" data-a="mais-imoveis">${ic('mais')}Liberar mais imóveis</button>` : ''}</div>` : ''}${blocoAssinatura()}<p class="dica">${linkTermos('Termos e condições')}${aceitou() ? `, aceitos em ${dataBR(S.termos.em)}.` : ''}</p>`) : '')
+    + (!S.exemplo && liberado() ? bloco('Sua liberação', `${blocoLiberacao()}${blocoAssinatura()}<p class="dica">${linkTermos('Termos e condições')}${aceitou() ? `, aceitos em ${dataBR(S.termos.em)}.` : ''}</p>`) : '')
     + bloco('Você', `<ul class="lista"><li><button class="item" type="button" data-a="perfil"><span class="item-ic">${ic('usuario')}</span><span class="item-txt"><span class="item-t">${esc(S.perfil.nome || 'Sem nome')}</span><span class="item-s">${S.perfil.pix ? `Pix: ${esc(S.perfil.pix)}` : 'Sem chave Pix'} · tema ${temas[S.perfil.tema] || temas.sistema}</span></span>${ic('dir', 'seta')}</button></li></ul>`)
     + bloco('Seus dados', `<p class="calmo">${nuvem ? 'Fica guardado neste aparelho e, cifrado, na sua conta. Um backup de vez em quando não faz mal: é um arquivo que fica com você.' : 'Tudo fica guardado neste aparelho. Baixe um backup de vez em quando: se trocar de celular ou limpar o navegador, é ele que traz tudo de volta.'}</p>
       <div class="botoes"><button class="btn btn-sec" type="button" data-a="backup">${ic('baixar')}Baixar backup</button><label class="btn btn-sec">${ic('subir')}Restaurar backup<input type="file" id="arq-backup" accept=".json,application/json" hidden></label></div>
@@ -1552,6 +1552,15 @@ const PIX = {
   // No Pix, o primeiro pagamento junta os dois. Cada valor tem o seu QR em qr/p<centavos>.svg (gerados juntos: mude juntos).
   // No cartão, cada plano é uma assinatura do Mercado Pago (o campo "cartao" é a página dela, com o mesmo valor e a mesma frequência).
   preco: 150,
+  // Planos por casas (o servidor liga com PLANOS = "casas"): sem taxa de liberação; a mensalidade diz quantas casas o painel pode ter.
+  // Os dias grátis valem só na primeira vez, com o cartão cadastrado antes. `modelo` e `diasGratis` são o que o painel mostra enquanto o servidor não responde.
+  modelo: 'casas', diasGratis: 15,
+  casas: [
+    { id: 'c1', n: 1, valor: 49.9, nome: '1 casa', fala: 'plano de 1 casa', ate: 'até 1 casa' },
+    { id: 'c5', n: 5, valor: 79.9, nome: '2 a 5 casas', fala: 'plano de 2 a 5 casas', ate: 'até 5 casas' },
+    { id: 'c10', n: 10, valor: 109.9, nome: '6 a 10 casas', fala: 'plano de 6 a 10 casas', ate: 'até 10 casas' },
+    { id: 'c99', n: 255, valor: 119.9, nome: 'Mais de 10 casas', fala: 'plano de mais de 10 casas', ate: 'quantas casas quiser' },
+  ],
   // Promoção de fim de ano (o servidor liga com MES_GRATIS): o 1º imóvel é grátis, cada um a mais custa `extra`, e a mensalidade só começa depois de `fim`.
   promo: { extra: 89.9, fim: '2026-12-31' },
   planos: [
@@ -1568,6 +1577,12 @@ const PIX = {
 const centavos = v => Math.round(v * 100);
 const dinP = v => (centavos(v) % 100 ? din(v) : din0(v)); // preço: "R$ 150" quando é redondo, "R$ 49,90" quando tem centavos
 const numP = v => dinP(v).replace(/^R\$\s*/, '');        // o mesmo, sem o R$
+const porCasas = () => (infoServidor && infoServidor.ok ? !!infoServidor.casas : PIX.modelo === 'casas'); // o servidor manda; sem resposta dele, o painel mostra o modelo que conhece
+const diasGratis = () => (infoServidor && infoServidor.ok ? infoServidor.diasGratis || 0 : PIX.diasGratis);
+const planoCasas = id => PIX.casas.find(x => x.id === id) || null;
+const casasMinimo = () => PIX.casas.find(x => x.n >= Math.max(1, S.imoveis.length)) || PIX.casas[PIX.casas.length - 1];
+const plurCasas = n => (n >= 255 ? 'quantas casas quiser' : `${n} ${n === 1 ? 'casa' : 'casas'}`);
+const pixValor = c => (c.casas ? c.mensal : c.valor); // no Pix à mão, quem está nos planos por casas paga 1 mês
 /* Pix copia e cola (BR Code estático do Banco Central) para qualquer valor: campos "id + tamanho + conteúdo" e CRC16 no fim */
 const campoPix = (id, v) => id + String(v.length).padStart(2, '0') + v;
 function crcPix(txt) {
@@ -1581,7 +1596,7 @@ function pixCopiaECola(valor) {
   return p + crcPix(p);
 }
 // valores que têm QR pronto, em centavos: imóveis a mais (1 a 10), cada plano, e imóveis (1 a 10) + cada plano
-const QR_PIX = new Set([...Array(10)].flatMap((_, i) => [PIX.preco * (i + 1), ...PIX.planos.map(pl => PIX.preco * (i + 1) + pl.valor)]).concat(PIX.planos.map(pl => pl.valor)).map(centavos));
+const QR_PIX = new Set([...Array(10)].flatMap((_, i) => [PIX.preco * (i + 1), ...PIX.planos.map(pl => PIX.preco * (i + 1) + pl.valor)]).concat(PIX.planos.map(pl => pl.valor), PIX.casas.map(x => x.valor)).map(centavos));
 const linkLiberacao = q => (typeof PIX.liberacaoCartao === 'string' ? PIX.liberacaoCartao : PIX.liberacaoCartao[q] || '');
 // chaves públicas aceitas. A secreta de cada uma fica só no aparelho de quem libera
 // (gerador.html). Para trocar de aparelho sem chave, junte a nova e mantenha as antigas.
@@ -1619,10 +1634,10 @@ const vencida = () => pronto && !S.boasVindas && !S.exemplo && liberado() && !!L
 const travado = () => pronto && !S.boasVindas && !S.exemplo && (!liberado() || vencida() || excedeu());
 const dataBR = d => (d ? d.split('-').reverse().join('/') : '');
 const dataLonga = d => { const x = parse(d); return `${x.getDate()} de ${MESES[x.getMonth()]} de ${x.getFullYear()}`; };
-const plurImoveis = n => `${n} ${n === 1 ? 'imóvel' : 'imóveis'}`;
+const plurImoveis = n => (n >= 255 ? 'quantos imóveis quiser' : `${n} ${n === 1 ? 'imóvel' : 'imóveis'}`);
 /* Termos e condições (termos.html). A data é a da versão do texto: mudou lá, mude aqui, e o painel pede o aceite de novo.
    O aceite fica guardado com os dados do painel (vai junto no backup e na nuvem) e é repetido na mensagem do pagamento. */
-const TERMOS_V = '2026-12-16b'; // b: a promoção de fim de ano com cartão (cláusula 5.4). 2026-12-15d: a conta com e-mail e senha (o que o servidor guarda e por que a senha não tem como ser recuperada)
+const TERMOS_V = '2026-12-18a'; // a: planos por casas com dias grátis (cláusulas 5 a 7). 2026-12-16b: a promoção de fim de ano com cartão. 2026-12-15d: a conta com e-mail e senha (o que o servidor guarda e por que a senha não tem como ser recuperada)
 const aceitou = () => S.termos?.v === TERMOS_V;
 const aceitar = () => { S.termos = { v: TERMOS_V, em: hoje(), ts: Date.now() }; salvar(); };
 const linkTermos = (txt = 'termos e condições') => `<a class="link" href="termos.html" target="_blank" rel="noopener">${txt}</a>`;
@@ -1670,7 +1685,7 @@ function extrairCodigo(txt) {
   const m = /liberar=([0-9A-Za-z]+)/.exec(t) || /[0-9A-Za-z]{90,}/.exec(t);
   return m ? (m[1] || m[0]).toUpperCase() : '';
 }
-async function liberarCom(txt, doLink = false) {
+async function liberarCom(txt, doLink = false, troca = false) {
   const cod = extrairCodigo(txt), proprio = !S.boasVindas && !S.exemplo;
   const erro = msg => {
     const p = $('#trava-erro');
@@ -1685,6 +1700,9 @@ async function liberarCom(txt, doLink = false) {
   const novo = proprio ? await codigoVale(S.pid, cod) : null;
   if (proprio && novo) {
     if (!aceitou()) { folhaAceite(cod); return false; } // o código vale: antes de entrar, o aceite dos termos
+    if (liberado() && troca && Number.isFinite(novo.n) && novo.n >= S.imoveis.length && (novo.ate || '9999') >= (LIC.ate || '9999')) { // troca de plano: o número de casas muda, a data pode ficar
+      S.licenca = cod; return ok(`Plano trocado: ${plurCasas(novo.n)}${novo.ate ? `, até ${dataBR(novo.ate)}` : ''}.`);
+    }
     if (liberado()) { // já tem liberação: o código novo só entra se trouxer mais imóveis ou mais tempo, sem tirar nada
       const fimA = LIC.ate || '9999', fimN = novo.ate || '9999';
       if (novo.n <= LIC.n && fimN <= fimA && !vencida()) { toast(`Este painel já está liberado para ${Number.isFinite(LIC.n) ? plurImoveis(LIC.n) : 'quantos imóveis quiser'}${LIC.ate ? `, até ${dataBR(LIC.ate)}` : ''}.`); return true; }
@@ -1693,7 +1711,7 @@ async function liberarCom(txt, doLink = false) {
       if (fimN === fimA && novo.n === LIC.n) return erro(`Esse código é o da mensalidade que venceu em ${dataBR(LIC.ate)}. Depois de renovar, você recebe um código novo pelo WhatsApp.`);
     }
     if (novo.ate && hoje() > novo.ate) { S.licenca = cod; return ok(`Código aceito, mas a mensalidade dele venceu em ${dataBR(novo.ate)}. Renove para voltar a usar.`); }
-    S.licenca = cod; return ok(`Painel liberado${Number.isFinite(novo.n) ? ` para ${plurImoveis(novo.n)}` : ''}${novo.ate ? `, até ${dataBR(novo.ate)}` : ''}. Bom trabalho!`);
+    S.licenca = cod; return ok(`Painel liberado${Number.isFinite(novo.n) ? ` para ${plurImoveis(novo.n)}` : ''}${novo.ate ? `, até ${dataBR(novo.ate)}` : ''}. Bom trabalho!`); // a mesma frase nos dois modelos: ao voltar do pagamento o servidor ainda não respondeu
   }
   const a = licAparelho();
   if (a && a.pid !== S.pid && await codigoVale(a.pid, cod)) {
@@ -1726,6 +1744,13 @@ function mesDepois(s) {
   return d.toISOString().slice(0, 10);
 }
 function contaPagar(modo) {
+  if (porCasas()) { // planos por casas: só a mensalidade do plano, sem taxa por imóvel
+    const precisa = modo === 'mais' ? Math.max(S.imoveis.length + 1, (LIC.n || 0) + 1) : Math.max(1, S.imoveis.length); // na troca de plano, um a mais do que cabe hoje
+    const minimo = PIX.casas.find(x => x.n >= precisa) || PIX.casas[PIX.casas.length - 1], escolhido = planoCasas(ui.casas), casas = escolhido && escolhido.n >= minimo.n ? escolhido : minimo;
+    const dias = modo === 'novo' ? diasGratis() : 0, agora = modo === 'renovar' || (modo === 'novo' && dias === 0);
+    const inicio = modo === 'novo' ? addDias(hoje(), dias) : modo === 'mais' && LIC.ate && LIC.ate > hoje() ? LIC.ate : hoje();
+    return { modo, casas: true, plano: casas, minimo, precisa, q: 0, base: LIC.n || 0, total: casas.n, imoveis: 0, gratis: !agora, dias, inicio, mensal: casas.valor, valor: agora ? casas.valor : 0 };
+  }
   const base = modo === 'mais' ? LIC.n : 0, minimo = Math.max(1, S.imoveis.length - base);
   const muitos = modo !== 'renovar' && minimo > 10; // os QR prontos vão até 10 imóveis: acima disso, fica o copia e cola e a chave
   const q = modo === 'renovar' ? 0 : muitos ? minimo : Math.min(10, Math.max(minimo, ui.qtd || 1));
@@ -1737,6 +1762,7 @@ function contaPagar(modo) {
 const whatsPix = txt => `https://wa.me/${PIX.whats}?text=${encodeURIComponent(txt)}`;
 /* o pedido, do jeito que vai escrito nas mensagens do WhatsApp (o gerador lê daqui o valor, a quantidade e o plano) */
 function pedidoTxt(c) {
+  if (c.casas) return `${dinP(c.mensal)} de 1 mês do ${c.plano.fala} (${c.plano.ate}).`;
   if (c.modo === 'renovar') return `${dinP(c.valor)} para renovar por ${c.plano.vale}. Meu painel está liberado para ${plurImoveis(LIC.n)}, com a mensalidade paga até ${dataBR(LIC.ate)}.`;
   if (c.modo === 'mais') return `${dinP(c.valor)} para passar de ${plurImoveis(c.base)} para ${plurImoveis(c.total)}.${LIC.ate ? ` A mensalidade está paga até ${dataBR(LIC.ate)}.` : ''}`;
   return `${dinP(c.valor)} (${dinP(c.imoveis)} por ${plurImoveis(c.q)} + ${dinP(c.plano.valor)} do ${c.plano.fala}).`;
@@ -1774,8 +1800,29 @@ function pgPlanos(c) {
         <span class="pg-plano-n">${x.nome}<small>${x.det}</small></span><b>${dinP(x.valor)}</b></button>`).join('')}</div>
     </div>`;
 }
+/* os planos por casas: cada um diz até quantas casas o painel pode ter; os menores que o painel de hoje ficam apagados */
+function pgCasas(c) {
+  const usa = c.precisa;
+  return `<div class="pg-conta">
+      <p class="pg-conta-r" id="pg-p">${c.modo === 'mais' ? 'Plano novo' : 'Quantas casas você vai colocar no painel?'}</p>
+      <div class="pg-planos" role="radiogroup" aria-labelledby="pg-p">${PIX.casas.map(x => `<button type="button" class="pg-plano" role="radio" aria-checked="${x.id === c.plano.id}" data-a="lic-casas" data-foco="${x.id}" data-plano="${x.id}"${x.n < usa ? ' disabled' : ''}>
+        <span class="pg-plano-n">${x.nome}<small>${x.n < usa ? (x.n === LIC.n && c.modo === 'mais' ? 'o plano de hoje' : `menor que o painel (${S.imoveis.length})`) : x.ate}</small></span><b>${dinP(x.valor)}<small>/mês</small></b></button>`).join('')}</div>
+    </div>`;
+}
 /* o total, com a conta aberta */
 function pgTotal(c) {
+  if (c.casas) {
+    const pl = c.plano, ini = dataBR(c.inicio), agora = c.valor > 0;
+    const linhas = c.modo === 'mais'
+      ? `<div><dt>Plano novo: ${pl.nome}<small>${pl.ate}, por mês, a partir de ${ini}</small></dt><dd>${dinP(pl.valor)}</dd></div>
+      <div><dt>Até lá<small>continua o plano atual, já pago</small></dt><dd>R$&nbsp;0</dd></div>`
+      : agora ? `<div><dt>Mensalidade, ${pl.fala}<small>${pl.ate}, 1 mês, cobrado hoje no cartão</small></dt><dd>${dinP(pl.valor)}</dd></div>`
+      : `<div><dt>${c.dias} dias grátis<small>até ${ini}, o painel inteiro</small></dt><dd>R$&nbsp;0</dd></div>
+      <div><dt>Depois, ${pl.fala}<small>${pl.ate}, no cartão todo mês a partir de ${ini}</small></dt><dd>${dinP(pl.valor)}</dd></div>`;
+    const nota = agora ? 'Depois, o Mercado Pago cobra todo mês no cartão e o painel renova sozinho. Cancele quando quiser, pelo app do Mercado Pago.'
+      : `Nada é cobrado hoje. A primeira cobrança no cartão é em ${ini}; cancele antes, pelo app do Mercado Pago, e nada é cobrado.`;
+    return `<div class="pg-total"><dl class="pg-recibo">${linhas}</dl>${valorPg(agora ? 'Total a pagar' : 'Total hoje', c.valor)}<p class="pg-nota">${nota}</p></div>`;
+  }
   const linhas = c.modo === 'renovar'
     ? `<div><dt>Mensalidade, ${c.plano.fala}<small>renova por ${c.plano.vale}${LIC.ate && hoje() <= LIC.ate ? `, a partir de ${dataBR(addDias(LIC.ate, 1))}` : ''}</small></dt><dd>${dinP(c.plano.valor)}</dd></div>`
     : c.gratis ? `<div><dt>1º imóvel<small>promoção até ${dataBR(PIX.promo.fim)}</small></dt><dd>Grátis</dd></div>
@@ -1816,7 +1863,11 @@ function verPagamento() {
   const pid = S.pid || '-';
   if (pg.pediu === pid) return; // uma pergunta por painel (quem sai da conta e começa outro painel pergunta de novo)
   pg.pediu = pid;
-  const decidir = () => { const novo = infoServidor?.pagamento ? 'auto' : 'manual'; if (novo !== pg.estado) { pg.estado = novo; repintarPagamentos(); } if (novo === 'auto') olharPedido(); };
+  const decidir = () => { // o servidor respondeu: além de automático ou manual, ele diz o modelo (planos por casas, promoção, antigo)
+    const novo = infoServidor?.pagamento ? 'auto' : 'manual', marca = `${novo}|${porCasas()}|${diasGratis()}|${!!infoServidor?.gratis}`;
+    if (novo !== pg.estado || marca !== pg.marca) { pg.estado = novo; pg.marca = marca; repintarPagamentos(); }
+    if (novo === 'auto') olharPedido();
+  };
   if (infoServidor && infoServidor.pid === (S.pid || '')) return decidir();
   setTimeout(() => { if (pg.estado === 'esperando') { pg.estado = 'manual'; repintarPagamentos(); } }, 4000); // o servidor demorou: não deixa ninguém sem ter como pagar
   conferirServidor().then(decidir);
@@ -1824,7 +1875,7 @@ function verPagamento() {
 function pedidoPendente() {
   try { const o = JSON.parse(lsLer(K_PEDIDO)); return o && o.id && o.pid === S.pid && Date.now() - o.criado < 3 * 864e5 ? o : null; } catch (e) { return null; }
 }
-function largarPedido() { lsGravar(K_PEDIDO, null); clearTimeout(pg.timer); pg.timer = 0; pg.vezes = 0; pg.recusado = false; }
+function largarPedido() { lsGravar(K_PEDIDO, null); clearTimeout(pg.timer); pg.timer = 0; pg.vezes = 0; pg.recusado = false; pg.cartao = null; }
 /* enquanto há um pedido aberto, pergunta ao servidor se o pagamento caiu; quando cai, o código chega e o painel libera */
 async function olharPedido() {
   clearTimeout(pg.timer); pg.timer = 0;
@@ -1835,8 +1886,8 @@ async function olharPedido() {
     const r = await api(`/liberacao?pedido=${encodeURIComponent(ped.id)}`, { aceitar: [404] });
     if (r.status === 404) { largarPedido(); repintarPagamentos(); return; }
     if (r.situacao === 'pago' && r.cartao) { // mês grátis pago: o código só sai com o cartão cadastrado
-      if (!pg.cartao || pg.cartao.pedido !== ped.id) { pg.cartao = { pedido: ped.id, ate: r.ate || '' }; render(); }
-    } else if (r.situacao === 'pago' && r.codigo) { largarPedido(); pg.cartao = null; await liberarCom(r.codigo, true); repintarPagamentos(); return; }
+      if (!pg.cartao || pg.cartao.pedido !== ped.id) { pg.cartao = { pedido: ped.id, ate: r.ate || '', plano: r.plano || ped.plano || '', modo: r.modo || ped.modo || 'novo', casas: !!(r.casas || ped.casas) }; render(); }
+    } else if (r.situacao === 'pago' && r.codigo) { largarPedido(); await liberarCom(r.codigo, true, !!ped.casas); repintarPagamentos(); return; }
     if ((r.situacao === 'recusado') !== pg.recusado) { pg.recusado = r.situacao === 'recusado'; repintarPagamentos(); }
   } catch (e) { /* sem internet agora: tenta de novo */ }
   finally { pg.olhando = false; }
@@ -1885,7 +1936,7 @@ async function olharAssinatura({ forcar = false } = {}) {
     if (a.pedido && r.situacao === 'ativa') { pg.vezes = 0; olharPedido(); } // cartão cadastrado: o código do mês grátis pode sair
     if (r.codigo) { // código novo, de uma cobrança aprovada: só entra se der mais tempo e não tirar imóvel
       const novo = await codigoVale(S.pid, r.codigo);
-      if (novo && novo.ate && (!LIC.ate || novo.ate > LIC.ate) && novo.n >= LIC.n) await liberarCom(r.codigo, true);
+      if (novo && novo.ate && (!LIC.ate || novo.ate > LIC.ate || (a.casas && novo.ate >= LIC.ate && novo.n !== LIC.n))) await liberarCom(r.codigo, true, !!a.casas);
     }
     repintarAssinatura();
   } catch (e) { /* sem internet agora: tenta de novo na próxima abertura */ }
@@ -1898,19 +1949,21 @@ async function abrirAssinatura(planoId, f, pedido = '') {
   const btn = f.matches('button') ? f : $('button[type="submit"]', f), rot = btn.textContent;
   btn.disabled = true; btn.textContent = 'Abrindo o Mercado Pago…';
   try {
-    const r = await api('/assinar', { metodo: 'POST', corpo: { pid: S.pid, plano: planoId, ...(pedido ? { pedido } : { licenca: S.licenca }), volta: location.origin + location.pathname } });
+    const r = await api('/assinar', { metodo: 'POST', corpo: { pid: S.pid, plano: planoId, ...(planoCasas(planoId) ? { casas: true } : {}), ...(pedido ? { pedido } : { licenca: S.licenca }), volta: location.origin + location.pathname } });
     if (!r.assinatura || !/^https?:\/\//.test(r.url || '')) throw new Error('O Mercado Pago não abriu agora.');
-    guardarAssinatura({ id: r.assinatura, pid: S.pid, url: r.url, plano: planoId, valor: r.valor, meses: r.meses, estado: 'aberta', criado: Date.now(), visto: 0, ...(pedido ? { pedido } : {}) });
+    guardarAssinatura({ id: r.assinatura, pid: S.pid, url: r.url, plano: planoId, valor: r.valor, meses: r.meses, estado: 'aberta', criado: Date.now(), visto: 0, ...(pedido ? { pedido } : {}), ...(planoCasas(planoId) ? { casas: true } : {}) });
     asg.vezes = 0;
     location.href = r.url;
   } catch (e) { btn.disabled = false; btn.textContent = rot; erro(e.message); }
 }
 function folhaAssinar() {
   if (!liberado() || !LIC.ate || !infoServidor?.assinatura) return;
-  const sel = (PIX.planos.find(x => x.id === assinaturaAuto()?.plano) || PIX.planos.find(x => x.id === ui.plano) || PIX.planos[0]).id;
+  const casas = porCasas(), lista = casas ? PIX.casas.filter(x => x.n >= Math.max(1, S.imoveis.length)) : PIX.planos;
+  const sel = (lista.find(x => x.id === assinaturaAuto()?.plano) || (casas ? lista.find(x => x.n >= (LIC.n || 1)) : lista.find(x => x.id === ui.plano)) || lista[0]).id;
   const venceu = LIC.ate < hoje();
   folha('Renovar sozinho no cartão', `<p class="calmo">${venceu ? 'A mensalidade deste painel venceu. A primeira cobrança é agora.' : `A mensalidade deste painel está paga até <b>${dataLonga(LIC.ate)}</b>. A primeira cobrança é nesse dia, quando o período acaba: você não paga nada agora.`} Depois, o Mercado Pago cobra no cartão a cada período e o painel renova sozinho.</p>
-    <fieldset class="campo"><legend>Plano</legend><div class="opcs-col">${radios('plano', PIX.planos.map(pl => [pl.id, `<b>${pl.nome}</b> ${dinP(pl.valor)}, ${pl.cobra}`]), sel, 'opc-linha')}</div></fieldset>
+    <fieldset class="campo"><legend>Plano</legend><div class="opcs-col">${radios('plano', lista.map(pl => [pl.id, casas ? `<b>${pl.nome}</b> ${dinP(pl.valor)} por mês, ${pl.ate}` : `<b>${pl.nome}</b> ${dinP(pl.valor)}, ${pl.cobra}`]), sel, 'opc-linha')}</div></fieldset>
+    ${casas ? '<p class="dica">Para ter mais casas no painel, use Mudar de plano em Ajustes: a troca vale assim que o cartão for cadastrado.</p>' : ''}
     ${infoServidor.teste ? '<p class="dica">Painel de teste: a assinatura cobra R$&nbsp;1,00 por mês, seja qual for o plano.</p>' : ''}
     <p class="dica">Você termina a assinatura na página do Mercado Pago e volta para cá. Cancela quando quiser, pelo app do Mercado Pago.</p>`,
   { botao: 'Continuar no Mercado Pago', attrs: 'data-form="assinar"', enviar: (fd, f) => { abrirAssinatura(String(fd.get('plano') || sel), f); return false; } });
@@ -1925,12 +1978,20 @@ function lerAssinou() {
   if (assinaturaAuto()) { asg.vezes = 0; olharAssinatura({ forcar: true }); toast('Conferindo a assinatura…'); }
   return true;
 }
+/* o que está liberado e o que dá para fazer (mudar de plano, mais imóveis, renovar) */
+function blocoLiberacao() {
+  if (!infoServidor && liberado() && !asg.perguntou) { asg.perguntou = true; conferirServidor().then(() => { if (ui.aba === 'ajustes' && !dlg.open) render(); }); }
+  const a = assinaturaAuto(), pl = a ? planoCasas(a.plano) : null;
+  if (porCasas()) return `<p class="calmo">${pl ? `Plano <b>${pl.nome}</b> (${pl.ate}, ${dinP(pl.valor)} por mês).` : Number.isFinite(LIC.n) ? `Liberado para <b>${plurCasas(LIC.n)}</b>.` : 'Liberado, sem limite de casas.'} Você usa ${S.imoveis.length}.${LIC.ate ? ` ${a && a.estado === 'ativa' ? 'Pago' : 'Mensalidade paga'} até <b>${dataLonga(LIC.ate)}</b>.` : ''}</p>
+    <div class="botoes"><button class="btn btn-sec" type="button" data-a="mais-imoveis">${ic('mais')}Mudar de plano</button></div>`;
+  return `<p class="calmo">${Number.isFinite(LIC.n) ? `Liberado para <b>${plurImoveis(LIC.n)}</b>. Você usa ${S.imoveis.length}.` : 'Liberado, sem limite de imóveis.'}${LIC.ate ? ` Mensalidade paga até <b>${dataLonga(LIC.ate)}</b>.` : ''}</p>${Number.isFinite(LIC.n) || LIC.ate ? `<div class="botoes">${LIC.ate ? `<button class="btn btn-sec" type="button" data-a="renovar">${ic('atualizar')}Renovar a mensalidade</button>` : ''}${Number.isFinite(LIC.n) ? `<button class="btn btn-sec" type="button" data-a="mais-imoveis">${ic('mais')}Liberar mais imóveis</button>` : ''}</div>` : ''}`;
+}
 /* o pedaço de "Sua liberação" que fala da renovação sozinha */
 function blocoAssinatura() {
   const a = assinaturaAuto(), oferece = !!infoServidor?.assinatura && !!LIC.ate;
   if (!infoServidor && liberado() && LIC.ate && !asg.perguntou) { asg.perguntou = true; conferirServidor().then(() => { if (ui.aba === 'ajustes' && !dlg.open) render(); }); }
   if (!a) return oferece ? `<p class="calmo assina-oferta">Prefere não ter que lembrar de renovar? Assine no cartão: o Mercado Pago cobra sozinho e o painel renova sem você fazer nada.</p><div class="botoes"><button class="btn btn-sec" type="button" data-a="assinar-abrir">${ic('cartao')}Renovar sozinho no cartão</button></div>` : '';
-  const pl = PIX.planos.find(x => x.id === a.plano);
+  const pl = PIX.planos.find(x => x.id === a.plano) || planoCasas(a.plano);
   if (a.estado === 'aberta') return `<p class="calmo assina-estado">Esperando você terminar a assinatura no Mercado Pago. Se já terminou, o painel confirma sozinho em instantes.</p><div class="botoes"><a class="btn btn-sec" href="${esc(a.url || '#')}" rel="noopener">Abrir a assinatura de novo</a><button class="btn-mini" type="button" data-a="assinar-largar">Mudar</button></div>`;
   if (a.estado === 'ativa') return `<p class="calmo assina-estado">${ic('atualizar')}<span>Renovação automática no cartão <b>ligada</b>${pl ? ` (${pl.fala})` : ''}.${a.proxima ? ` Próxima cobrança em <b>${dataBR(a.proxima)}</b>.` : ''}</span></p><p class="dica">Para cancelar, abra Assinaturas no app do Mercado Pago. O painel continua liberado até o fim do período já pago.</p>`;
   return `<p class="calmo assina-estado">A renovação automática parou: ${a.estado === 'pausada' ? 'o Mercado Pago pausou a assinatura (a cobrança no cartão não passou)' : 'a assinatura foi cancelada'}. Renove pelo botão acima, ou assine de novo.</p>${oferece ? `<div class="botoes"><button class="btn btn-sec" type="button" data-a="assinar-abrir">${ic('cartao')}Assinar de novo</button></div>` : ''}`;
@@ -1939,9 +2000,9 @@ function blocoAssinatura() {
 /* o Pix direto, sem passar pela página de pagamento: QR (quando tem pronto), copia e cola e a chave */
 function pgPixDireto(c) {
   const chave = `<span>${esc(PIX.chave)}</span><br><button class="btn-mini" type="button" data-a="lic-chave">${ic('copiar')}Copiar a chave</button>`;
-  return `${QR_PIX.has(centavos(c.valor)) ? `<p class="pg-qr"><img class="trava-qr" src="qr/p${centavos(c.valor)}.svg" width="220" height="220" alt="QR Code do Pix de ${dinP(c.valor)}"></p>` : ''}
-      <button class="btn btn-ouro largo" type="button" data-a="lic-pix" data-valor="${c.valor}">${ic('copiar')}Copiar o Pix copia e cola</button>
-      <p class="trava-chave">Ou faça o Pix de ${dinP(c.valor)} com a chave aleatória<br>${chave}</p>`;
+  return `${QR_PIX.has(centavos(pixValor(c))) ? `<p class="pg-qr"><img class="trava-qr" src="qr/p${centavos(pixValor(c))}.svg" width="220" height="220" alt="QR Code do Pix de ${dinP(pixValor(c))}"></p>` : ''}
+      <button class="btn btn-ouro largo" type="button" data-a="lic-pix" data-valor="${pixValor(c)}">${ic('copiar')}Copiar o Pix copia e cola</button>
+      <p class="trava-chave">Ou faça o Pix de ${dinP(pixValor(c))} com a chave aleatória<br>${chave}</p>`;
 }
 /* O cartão, sem o servidor de pagamento: cada parte tem a sua página no Mercado Pago.
    A liberação (R$ 150 por imóvel) é um pagamento só; a mensalidade é uma assinatura, que o Mercado Pago cobra sozinho a cada período.
@@ -1976,20 +2037,25 @@ const pgPainelCartao = c => `<div class="pg-painel" role="tabpanel" id="pg-paine
 const pgPainelPix = c => `<div class="pg-painel" role="tabpanel" id="pg-painel-pix" aria-labelledby="pg-aba-pix"${formaPg() === 'pix' ? '' : ' hidden'}>${pgPixDireto(c)}${c.modo === 'mais' ? '' : '<p class="pg-nota pg-centro">No Pix não há cobrança automática: você renova quando o período acabar.</p>'}</div>`;
 function pgAuto(c) {
   const ped = pedidoPendente();
+  if (ped && ped.casas) return `<div class="pg-pix pg-pendente">
+      <p class="pg-conta-r" role="status">Falta cadastrar o cartão</p>
+      <p class="pg-nota">Você escolheu o ${(planoCasas(ped.plano) || c.plano).fala}. Toque abaixo para continuar na página de assinatura do Mercado Pago.</p>
+      <button class="btn btn-ouro largo" type="button" data-a="cartao-continuar">${ic('cartao')}Continuar</button>
+      <button class="btn btn-sec largo" type="button" data-a="lic-desistir">Escolher outro plano</button></div>`;
   if (ped) return `<div class="pg-pix pg-pendente">
       <p class="pg-conta-r" role="status">${pg.recusado ? 'O pagamento não foi aprovado' : `Esperando o pagamento de ${dinP(ped.valor)}`}</p>
       <p class="pg-nota">${pg.recusado ? 'Abra o pagamento de novo para tentar com outro cartão ou por Pix.' : 'Assim que o Mercado Pago confirmar, o painel libera sozinho. No cartão costuma levar menos de um minuto.'}</p>
       <a class="btn btn-ouro largo" href="${esc(ped.url)}" data-a="lic-link">Abrir o pagamento de novo</a>
       <button class="btn btn-sec largo" type="button" data-a="lic-desistir">Mudar o pedido</button></div>`;
   return `<div class="pg-pix">
-      <button class="btn btn-ouro largo pg-pagar" type="button" data-a="lic-pagar">${ic('cartao')}${c.gratis && c.valor === 0 ? 'Cadastrar o cartão e liberar' : 'Pagar com cartão ou Pix'}</button>
-      <p class="pg-nota pg-centro">${infoServidor?.teste ? 'Painel de teste: a página de pagamento cobra R$&nbsp;1,00 e libera por 1 dia.' : 'Abre a página de pagamento do Mercado Pago. Pagou, o painel libera sozinho.'}</p>
+      <button class="btn btn-ouro largo pg-pagar" type="button" data-a="lic-pagar">${ic('cartao')}${c.casas ? (c.modo === 'mais' ? 'Mudar de plano' : c.valor === 0 ? 'Cadastrar o cartão e começar' : 'Cadastrar o cartão e pagar') : c.gratis && c.valor === 0 ? 'Cadastrar o cartão e liberar' : 'Pagar com cartão ou Pix'}</button>
+      <p class="pg-nota pg-centro">${infoServidor?.teste ? `Painel de teste: ${c.casas ? 'a assinatura cobra R$&nbsp;1,00 por mês e libera por 1 dia' : 'a página de pagamento cobra R$&nbsp;1,00 e libera por 1 dia'}.` : c.casas ? 'Abre a página de assinatura do Mercado Pago. Cadastrou o cartão, o painel libera sozinho.' : 'Abre a página de pagamento do Mercado Pago. Pagou, o painel libera sozinho.'}</p>
       ${c.modo === 'renovar' && infoServidor?.assinatura ? `<button class="btn btn-sec largo pg-assinar" type="button" data-a="assinar-abrir">${ic('cartao')}Ou assine no cartão e renove sozinho</button>` : ''}
       <p class="dica erro" id="pg-erro" role="alert" hidden></p>
       <details class="pg-manual"><summary>Outras formas de pagar</summary>
         <div class="pg-pix">
-          <p class="pg-nota">Nestas formas, a liberação chega pelo WhatsApp, depois que o pagamento é conferido.</p>
-          ${pgAbas()}${pgPainelCartao(c)}${pgPainelPix(c)}
+          <p class="pg-nota">${c.casas ? 'Sem cartão? Pague 1 mês por Pix e mande o comprovante: a liberação chega pelo WhatsApp.' : 'Nestas formas, a liberação chega pelo WhatsApp, depois que o pagamento é conferido.'}</p>
+          ${c.casas ? pgPixDireto(c) : pgAbas() + pgPainelCartao(c) + pgPainelPix(c)}
           <a class="btn btn-sec largo" href="${whatsPix(msgComprovante(c))}" target="_blank" rel="noopener" data-a="lic-link">${ic('balao')}Já paguei: mandar o comprovante</a>
         </div>
       </details></div>`;
@@ -1999,11 +2065,12 @@ function pgPix(c) {
   if (pg.estado === 'esperando') return '<div class="pg-pix"><p class="pg-nota pg-centro pg-espera" role="status">Carregando as formas de pagamento…</p></div>';
   if (pg.estado === 'auto') return pgAuto(c);
   // manual: o cartão vem primeiro (é o que a maioria escolhe); o Pix está na outra aba, com o QR do valor inteiro
+  if (c.casas) return `<div class="pg-pix"><p class="pg-nota">O servidor não respondeu. Pague 1 mês por Pix (${dinP(c.mensal)}) e mande o comprovante: a liberação chega pelo WhatsApp. Ou tente de novo em instantes.</p>${pgPixDireto(c)}</div>`;
   return `<div class="pg-pix">${pgAbas()}${pgPainelCartao(c)}${pgPainelPix(c)}</div>`;
 }
-const pgMeioA = c => `${c.modo === 'renovar' ? '' : pgConta(c)}${c.modo === 'mais' ? '' : (c.gratis ? '' : pgPlanos(c)) + pgTotal(c)}${pgAceite()}`;
+const pgMeioA = c => c.casas ? `${pgCasas(c)}${pgTotal(c)}${pgAceite()}` : `${c.modo === 'renovar' ? '' : pgConta(c)}${c.modo === 'mais' ? '' : (c.gratis ? '' : pgPlanos(c)) + pgTotal(c)}${pgAceite()}`;
 const pgMeioB = c => pgPix(c);
-const pgTituloA = modo => (modo === 'renovar' ? 'Escolha o plano' : modo === 'mais' ? 'Liberar mais imóveis' : 'O que você vai liberar');
+const pgTituloA = modo => (porCasas() ? (modo === 'mais' ? 'Escolha o plano novo' : 'Escolha o plano') : modo === 'renovar' ? 'Escolha o plano' : modo === 'mais' ? 'Liberar mais imóveis' : 'O que você vai liberar');
 /* depois de pagar: no caminho manual, o comprovante vai pelo WhatsApp e o código volta por lá; no automático, só quem já tem um código precisa disto */
 function pgDepois(c, emFolha, aberto) {
   return `<details class="pg-sec pg-depois"${aberto ? ' open' : ''}>
@@ -2043,9 +2110,9 @@ function repintarPagar(raiz, foco, { estado = false } = {}) {
   raiz.querySelector('.pg-meio-a').innerHTML = pgMeioA(c);
   raiz.querySelector('.pg-meio-b').innerHTML = pgMeioB(c);
   if (aberto) raiz.querySelector('.pg-manual')?.setAttribute('open', ''); // quem abriu as outras formas continua com elas abertas ao mudar a conta
-  if (estado && raiz.dataset.modo === 'novo') { // o servidor respondeu: o topo também muda (mês grátis)
-    const [, preco, sub] = topoTrava('novo'), cab = raiz.querySelector('.pg-cab');
-    if (cab) { cab.querySelector('.pg-preco')?.insertAdjacentHTML('afterend', preco); cab.querySelector('.pg-preco')?.remove(); const se = cab.querySelector('.pg-sub'); if (se) se.innerHTML = sub; }
+  if (estado) { // o servidor respondeu: o topo também muda (planos por casas, promoção, modelo antigo)
+    const [titulo, preco, sub] = topoTrava(raiz.dataset.modo), cab = raiz.querySelector('.pg-cab');
+    if (cab) { const h = cab.querySelector('#trava-t'); if (h) h.textContent = titulo; cab.querySelector('.pg-preco')?.insertAdjacentHTML('afterend', preco); cab.querySelector('.pg-preco')?.remove(); const se = cab.querySelector('.pg-sub'); if (se) se.innerHTML = sub; }
   }
   const dep = raiz.querySelector('.pg-depois');
   if (estado && dep) dep.open = pg.estado !== 'auto'; // o servidor respondeu: no automático isto fica recolhido, no manual aberto
@@ -2056,6 +2123,15 @@ function repintarPagar(raiz, foco, { estado = false } = {}) {
 const precoPagar = (valor, rot, mais = '') => `<p class="pg-preco"><b>R$&nbsp;${valor}</b> <span>${rot}</span>${mais ? `<i>${mais}</i>` : ''}</p>`;
 const modoTrava = () => (!liberado() ? 'novo' : vencida() ? 'renovar' : 'mais');
 const topoTrava = modo => {
+  if (porCasas()) {
+    const c = contaPagar(modo), pl = c.plano, dias = diasGratis();
+    return {
+      novo: ['Comece a usar o Chave', dias > 0 ? precoPagar('0', 'hoje', `${dias} dias grátis, depois a mensalidade do plano`) : precoPagar(numP(pl.valor), 'por mês', 'cobrado no cartão'),
+        `${dias > 0 ? `Escolha o plano pelo número de casas e cadastre o cartão: você usa o painel inteiro por ${dias} dias sem pagar nada, e a primeira cobrança é só em ${dataBR(addDias(hoje(), dias))}. Cancele antes e nada é cobrado.` : 'Escolha o plano pelo número de casas e cadastre o cartão. A cobrança é feita agora e o painel abre em seguida.'} Calendário, financeiro, tarefas e mensagens estão incluídos.`],
+      renovar: ['Renove o seu painel', precoPagar(numP(pl.valor), 'por mês'), `A mensalidade venceu${LIC.ate ? ` em ${dataLonga(LIC.ate)}` : ''}. Escolha o plano e cadastre o cartão: a cobrança é agora e o painel abre em seguida. Os seus dados continuam guardados neste aparelho.`],
+      mais: ['Mude de plano', precoPagar(numP(pl.valor), 'por mês', 'no plano novo'), `O seu plano cobre ${plurCasas(LIC.n)} e o painel tem ${S.imoveis.length}. Escolha um plano maior: a mensalidade nova vale a partir de ${dataBR(c.inicio)}.`],
+    }[modo];
+  }
   const mensal = numP(PIX.planos[0].valor);
   return {
     novo: ['Libere o seu painel', infoServidor?.gratis ? precoPagar('0', 'no 1º imóvel', `+ R$&nbsp;${numP(PIX.promo.extra)} por imóvel a mais`) : precoPagar(PIX.preco, 'por imóvel', `+ R$&nbsp;${mensal} por mês`), `${infoServidor?.gratis ? `Promoção até ${dataBR(PIX.promo.fim)}: o primeiro imóvel é grátis e cada imóvel a mais custa R$&nbsp;${numP(PIX.promo.extra)}. Você cadastra o cartão agora, e a mensalidade de R$&nbsp;${mensal} só é cobrada a partir de ${dataBR(addDias(PIX.promo.fim, 1))}.` : 'Uma vez por imóvel, mais uma mensalidade pelo painel inteiro.'} Calendário, financeiro, tarefas e mensagens estão incluídos.${S.imoveis.length > 1 ? ` Este painel já tem ${S.imoveis.length} imóveis.` : ''}`],
@@ -2063,19 +2139,25 @@ const topoTrava = modo => {
     mais: ['Libere mais imóveis', precoPagar(PIX.preco, 'por imóvel a mais'), `A liberação deste painel cobre ${plurImoveis(LIC.n)} e ele tem ${S.imoveis.length}. Você paga só a diferença.`],
   }[modo];
 };
-/* mês grátis pago: o painel só abre depois do cartão. Pode sair daqui só falando com a gente. */
+/* o código já existe no servidor, mas só sai com o cartão cadastrado: esta tela é o último passo (mês grátis, planos por casas, troca de plano) */
 function viewCartaoGratis() {
-  const ate = pg.cartao.ate, mensal = PIX.planos[0];
+  const { ate, plano, modo, casas } = pg.cartao, pl = casas ? planoCasas(plano) || casasMinimo() : PIX.planos[0], agora = !ate || ate <= hoje();
+  const titulo = modo === 'plano' ? 'Último passo: o cartão do plano novo' : 'Último passo: o cartão';
+  const sub = !casas ? 'Falta só o cartão para abrir o painel com a promoção. Ele fica guardado no Mercado Pago, que cobra a mensalidade quando a promoção acabar.'
+    : modo === 'plano' ? `Para o painel passar para o ${pl.fala}, cadastre o cartão da mensalidade nova. ${agora ? 'A cobrança é agora.' : `Até ${dataBR(ate)} vale o plano atual, já pago, e a assinatura antiga é cancelada sozinha.`}`
+    : `Falta só o cartão para abrir o painel. ${agora ? 'A primeira cobrança é agora.' : `Nada é cobrado agora: a primeira cobrança é em ${dataBR(ate)}.`}`;
+  const linhas = agora ? `<div><dt>Hoje<small>${pl.fala}, 1 mês</small></dt><dd>${dinP(pl.valor)}</dd></div><div><dt>Depois<small>todo mês, no mesmo valor</small></dt><dd>${dinP(pl.valor)}</dd></div>`
+    : `<div><dt>Hoje<small>nada é cobrado agora</small></dt><dd>R$&nbsp;0</dd></div><div><dt>Primeira cobrança<small>no dia ${dataBR(ate)}, depois todo mês</small></dt><dd>${dinP(pl.valor)}</dd></div>`;
   return `<div class="trava-caixa pg">
-    <div class="pg-cab"><div class="pg-topo"><svg class="bv-marca" viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="7.2" class="marca-bg"/><g transform="translate(4.125 3.94) scale(.04637)"><path class="marca-casa" d="M96 232 256 96l160 136v168a26 26 0 0 1-26 26H122a26 26 0 0 1-26-26Z"/><g class="marca-fura"><circle cx="256" cy="232" r="40"/><path d="M256 272v120M256 332h40M256 384h32"/></g></g></svg><h2 id="trava-t">Último passo: o cartão</h2></div>
-      <p class="pg-sub">Falta só o cartão para abrir o painel com a promoção. Ele fica guardado no Mercado Pago, que cobra a mensalidade quando a promoção acabar.</p></div>
+    <div class="pg-cab"><div class="pg-topo"><svg class="bv-marca" viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="7.2" class="marca-bg"/><g transform="translate(4.125 3.94) scale(.04637)"><path class="marca-casa" d="M96 232 256 96l160 136v168a26 26 0 0 1-26 26H122a26 26 0 0 1-26-26Z"/><g class="marca-fura"><circle cx="256" cy="232" r="40"/><path d="M256 272v120M256 332h40M256 384h32"/></g></g></svg><h2 id="trava-t">${titulo}</h2></div>
+      <p class="pg-sub">${sub}</p></div>
     <section class="pg-sec"><h3 class="pg-h"><span class="pg-n">✓</span>Como funciona</h3>
-      <dl class="pg-recibo"><div><dt>Hoje<small>nada é cobrado agora</small></dt><dd>R$&nbsp;0</dd></div>
-        ${ate ? `<div><dt>Primeira cobrança<small>no dia ${dataBR(ate)}, depois todo mês</small></dt><dd>${dinP(mensal.valor)}</dd></div>` : `<div><dt>Mensalidade<small>depois do mês grátis, todo mês</small></dt><dd>${dinP(mensal.valor)}</dd></div>`}</dl>
-      <p class="pg-nota">Você cancela quando quiser, pelo app do Mercado Pago. Cancelando antes da primeira cobrança, nada é cobrado. Você termina o cadastro na página do Mercado Pago e volta para cá, e o painel abre sozinho.</p>
+      <dl class="pg-recibo">${linhas}</dl>
+      <p class="pg-nota">${agora ? 'Você cancela quando quiser, pelo app do Mercado Pago, e o painel segue até o fim do mês pago.' : 'Você cancela quando quiser, pelo app do Mercado Pago. Cancelando antes da primeira cobrança, nada é cobrado.'} Você termina o cadastro na página do Mercado Pago e volta para cá, e o painel abre sozinho.</p>
       <button class="btn btn-ouro largo pg-pagar" type="button" data-a="cartao-gratis">${ic('cartao')}Cadastrar o cartão</button>
       <p class="pg-nota" id="pg-erro" role="alert" hidden></p></section>
-    <p class="pg-nota">Algum problema? <a class="link" href="${whatsPix('Olá! Paguei a liberação do Chave com o mês grátis e preciso de ajuda com o cartão. O número do meu painel é ' + fmtPid(S.pid) + '.')}" target="_blank" rel="noopener">Chame no WhatsApp</a>.</p>
+    <p class="pg-nota pg-centro"><button class="btn-mini" type="button" data-a="lic-desistir">${ic('esq')}Escolher outro plano</button></p>
+    <p class="pg-nota">Algum problema? <a class="link" href="${whatsPix('Olá! Estou cadastrando o cartão do Chave e preciso de ajuda. O número do meu painel é ' + fmtPid(S.pid) + '.')}" target="_blank" rel="noopener">Chame no WhatsApp</a>.</p>
   </div>`;
 }
 function viewTrava() {
@@ -2094,6 +2176,14 @@ function viewTrava() {
 /* chamada quando alguém tenta passar do limite: mostra o preço do que falta */
 const abrirMais = () => { ui.qtd = 1; folhaMais(); };
 function folhaMais() {
+  if (porCasas()) {
+    const c = contaPagar('mais');
+    return folha('Mude de plano', `<div class="pg pg-cartao">
+      ${precoPagar(numP(c.plano.valor), 'por mês', 'no plano novo')}
+      <p class="pg-sub">O seu plano cobre ${plurCasas(LIC.n)} e o painel ${S.imoveis.length > LIC.n ? 'já tem' : 'tem'} ${S.imoveis.length}. Escolha o plano novo e cadastre o cartão: a mensalidade nova vale a partir de ${dataBR(c.inicio)}, e a assinatura antiga é cancelada sozinha.</p>
+      ${corpoPagar('mais', true)}
+    </div>`, { attrs: 'data-form="liberar"', refazer: folhaMais, rodape: `<footer class="folha-pe"><button class="btn btn-sec largo" type="button" data-a="fechar">Agora não</button></footer>` });
+  }
   folha('Libere mais imóveis', `<div class="pg pg-cartao">
       ${precoPagar(PIX.preco, 'por imóvel a mais')}
       <p class="pg-sub">O seu painel está liberado para ${plurImoveis(LIC.n)}, e você já usa ${S.imoveis.length}. Você paga só a diferença. A mensalidade não muda.</p>
@@ -3172,11 +3262,16 @@ const ACOES = {
     const raiz = b.closest('.pg-corpo'), c = contaPagar(raiz.dataset.modo);
     b.disabled = true; b.textContent = 'Abrindo o pagamento…';
     try {
-      const r = await api('/pagar', { metodo: 'POST', corpo: { pid: S.pid, modo: c.modo, q: c.q, plano: c.plano ? c.plano.id : '', ...(c.gratis ? { gratis: true } : {}), licenca: liberado() ? S.licenca : '', volta: location.origin + location.pathname } });
+      const r = await api('/pagar', { metodo: 'POST', corpo: c.casas ? { pid: S.pid, modo: c.modo === 'mais' ? 'plano' : 'novo', casas: true, plano: c.plano.id, licenca: S.licenca || '', anterior: assinaturaAuto()?.id || '', volta: location.origin + location.pathname }
+        : { pid: S.pid, modo: c.modo, q: c.q, plano: c.plano ? c.plano.id : '', ...(c.gratis ? { gratis: true } : {}), licenca: liberado() ? S.licenca : '', volta: location.origin + location.pathname } });
       if (!r.pedido || (!r.semPagamento && !/^https?:\/\//.test(r.url || ''))) throw new Error('O pagamento não abriu agora.');
-      lsGravar(K_PEDIDO, JSON.stringify({ id: r.pedido, url: r.url, valor: r.valor, pid: S.pid, criado: Date.now(), ...(r.gratis ? { gratis: true } : {}) }));
+      lsGravar(K_PEDIDO, JSON.stringify({ id: r.pedido, url: r.url || '', valor: r.valor, pid: S.pid, criado: Date.now(), ...(r.gratis ? { gratis: true } : {}), ...(c.casas ? { casas: true, plano: c.plano.id, modo: c.modo === 'mais' ? 'plano' : 'novo' } : {}) }));
       pg.vezes = 0; pg.recusado = false;
-      if (r.semPagamento) { b.disabled = false; olharPedido(); return; } // 1 imóvel na promoção: nada a pagar, segue direto para o cartão
+      if (r.semPagamento) { // nada a pagar agora: o que falta é o cartão
+        b.disabled = false;
+        if (raiz.closest('#folha')) { fechar(); await abrirAssinatura(c.plano.id, b, r.pedido); return; } // mudar de plano pelos Ajustes: vai direto para a assinatura
+        olharPedido(); return;
+      }
       location.href = r.url;
     } catch (e) {
       repintarPagar(raiz);
@@ -3190,7 +3285,7 @@ const ACOES = {
     repintarPagar(raiz);
     raiz.querySelector(`#pg-aba-${ui.pgForma}`)?.focus({ preventScroll: true });
   },
-  'lic-desistir': b => { const raiz = b.closest('.pg-corpo'); largarPedido(); repintarPagar(raiz); },
+  'lic-desistir': b => { const raiz = b.closest('.pg-corpo'); largarPedido(); if (raiz) repintarPagar(raiz); else render(); },
   'lic-link': (b, e) => { // cartão e comprovante abrem outra página, mas só depois do aceite
     if (!aceitou()) { e.preventDefault(); pedirAceite(b); return; }
     if (b.dataset.passo === 'ass') { S.assinatura = { plano: contaPagar(b.closest('.pg-corpo').dataset.modo).plano.id, em: hoje() }; salvar(); } // para não oferecer outra assinatura na renovação
@@ -3205,8 +3300,10 @@ const ACOES = {
   'ver-termos': () => folhaAceite(),
   'lic-qtd': b => { const raiz = b.closest('.pg-corpo'); if (!raiz) return; ui.qtd = Number(b.dataset.q) || 1; repintarPagar(raiz, b.dataset.foco || '+'); },
   'lic-plano': b => { const raiz = b.closest('.pg-corpo'); if (!raiz) return; ui.plano = b.dataset.plano; repintarPagar(raiz, b.dataset.foco); },
+  'lic-casas': b => { const raiz = b.closest('.pg-corpo'); if (!raiz) return; ui.casas = b.dataset.plano; repintarPagar(raiz, b.dataset.foco); },
+  'cartao-continuar': b => { const ped = pedidoPendente(); if (ped) abrirAssinatura(ped.plano || 'm', b, ped.id).catch(() => {}); },
   renovar: () => { if (liberado() && LIC.ate) folhaRenovar(); },
-  'cartao-gratis': b => { if (!pg.cartao) return; abrirAssinatura('m', b, pg.cartao.pedido).catch(() => {}); },
+  'cartao-gratis': b => { if (!pg.cartao) return; abrirAssinatura(pg.cartao.plano || 'm', b, pg.cartao.pedido).catch(() => {}); },
   'assinar-abrir': () => { if (!aceitou()) return folhaAceite(); folhaAssinar(); },
   'assinar-largar': () => { guardarAssinatura(null); asg.vezes = 0; repintarAssinatura(); if (!dlg.open) render(); },
   'lic-chave': b => { if (!aceitou()) return pedirAceite(b); copiar(PIX.chave, 'Chave Pix copiada'); },

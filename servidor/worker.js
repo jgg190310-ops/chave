@@ -472,6 +472,58 @@ async function mercadoPago(env, metodo, caminho, corpo) {
   return d;
 }
 
+/* ---------- checkout da página de vendas (chavetemporada.com.br/comecar) ----------
+   A pessoa cria a conta e põe o cartão na própria página: o formulário do Mercado Pago (Card Payment Brick) devolve só um
+   token do cartão, e aqui nasce a assinatura direto (POST /preapproval), com a 1ª cobrança no fim dos dias grátis.
+   O e-mail vai para o Mercado Pago (ele exige) e não fica guardado aqui. Volta o código que libera o painel no plano. */
+const RECUSAS = [
+  [/insufficient_amount/, 'O cartão está sem limite. Tente outro cartão.'],
+  [/bad_filled_security_code|security_code/, 'O código de segurança não confere. Confira os 3 números atrás do cartão.'],
+  [/bad_filled_date|expiration/, 'A validade não confere. Confira o mês e o ano.'],
+  [/bad_filled|card_number|invalid card/, 'Algum dado do cartão não confere. Confira e tente de novo.'],
+  [/call_for_authorize/, 'O banco pediu para você autorizar esta compra. Ligue para o banco ou tente outro cartão.'],
+  [/high_risk|blacklist|fraud/, 'O Mercado Pago não aceitou este cartão. Tente outro cartão.'],
+  [/duplicated/, 'Este cartão acabou de ser usado. Espere um minuto e tente de novo.'],
+  [/payer_email|email/, 'O Mercado Pago não aceitou este e-mail. Confira o e-mail e tente de novo.'],
+];
+async function checkoutLP(req, env) {
+  const c = await corpoJSON(req, 4096), pid = String(c.pid || '').toUpperCase(), email = String(c.email || '').trim().toLowerCase(), token = String(c.card_token_id || '');
+  if (!ehPid(pid)) throw new Falha(400, 'Número do painel inválido.');
+  if (!porCasas(env) || !assinaturaPara(env, pid)) throw new Falha(503, DESLIGADO);
+  const plano = PLANOS_CASAS[c.plano];
+  if (!plano) throw new Falha(400, 'Escolha quantas casas você aluga.');
+  if (!/^[^\s@]{1,64}@[^\s@]{1,100}\.[^\s@]{2,}$/.test(email)) throw new Falha(400, 'Confira o e-mail.');
+  if (!/^[A-Za-z0-9-]{10,100}$/.test(token)) throw new Falha(400, 'Os dados do cartão não chegaram. Tente de novo.');
+  if (!(await instancia(env, 'geral').contar(`checkout:${hoje()}`, 1000)) || !(await instancia(env, `painel:${pid}`).contar(`assinar:${hoje()}`, 10))) throw new Falha(429, 'Muitas tentativas hoje. Chame no WhatsApp.');
+  const painel = await instancia(env, `painel:${pid}`).campos();
+  const teste = ehTeste(env, pid), dias = teste ? 1 : painel.codigo ? 0 : diasGratis(env); // quem já teve liberação não ganha os dias grátis de novo
+  const ate = somaDias(hoje(), dias), valor = teste ? VALOR_TESTE : plano.valor, n = teste ? 1 : plano.n, id = novoId();
+  const inicio = dias > 0 ? `${ate}T12:00:00.000-03:00` : new Date(Date.now() + 5 * 60 * 1000).toISOString();
+  const base = String(env.MP_API_BASE || 'https://api.mercadopago.com').replace(/\/+$/, '');
+  let res, mp = {};
+  try {
+    res = await fetch(base + '/preapproval', {
+      method: 'POST',
+      headers: { authorization: `Bearer ${env.MP_ACCESS_TOKEN}`, 'content-type': 'application/json', 'x-idempotency-key': id },
+      body: JSON.stringify({
+        reason: teste ? 'Chave: mensalidade (teste)' : `Chave: mensalidade, ${plano.fala}`, external_reference: id, payer_email: email, card_token_id: token,
+        auto_recurring: { frequency: 1, frequency_type: 'months', start_date: inicio, transaction_amount: valor, currency_id: 'BRL' },
+        back_url: 'https://painelchave.com.br/', status: 'authorized',
+      }),
+    });
+    mp = await res.json().catch(() => ({}));
+  } catch (e) { throw new Falha(502, 'O Mercado Pago não respondeu. Nada foi cobrado. Tente de novo em instantes.'); }
+  if (!res.ok || !['authorized', 'pending'].includes(mp.status)) {
+    const det = [mp.message, ...(mp.cause || []).map(x => `${x.code} ${x.description}`)].join(' ').toLowerCase();
+    console.error('checkout recusado', res.status, det.slice(0, 300));
+    throw new Falha(402, (RECUSAS.find(([r]) => r.test(det)) || [0, 'O cartão não passou. Confira os dados ou tente outro cartão.'])[1]);
+  }
+  const codigo = await emitirLicenca(env, pid, n, ate);
+  await instancia(env, `assinatura:${id}`).guardar({ pid, plano: c.plano, valor, meses: 1, n, ate, codigoAte: ate, codigo, mpAssinatura: String(mp.id), status: mp.status === 'authorized' ? 'ativa' : 'aberta', criado: Date.now(), casas: true, origem: 'lp', ...(teste ? { teste: true } : {}) });
+  await instancia(env, `painel:${pid}`).guardar({ codigo, n, ate, em: Date.now() });
+  return { assinatura: id, codigo, ate, dias, plano: c.plano, valor };
+}
+
 /* o pedido: quanto custa e o que ele libera. A validade só é fechada na hora em que o pagamento é aprovado. */
 async function abrirPedido(req, env) {
   const c = await corpoJSON(req, 4096), pid = String(c.pid || '').toUpperCase(), modo = String(c.modo || '');
@@ -666,12 +718,17 @@ async function rota(req, env) {
     // licpub: a parte pública da chave que assina as liberações. O painel só liga o pagamento automático se conhecer essa chave.
     // pagamento: vale para o painel que pergunta (?p=número). mp diz só se o token do Mercado Pago já está guardado.
     const pid = String(url.searchParams.get('p') || '').toUpperCase(), meu = ehPid(pid) ? pid : '';
-    return json(req, env, { ok: true, servidor: 'painel', versao: VERSAO, ia: !!env.ANTHROPIC_API_KEY, mp: !!env.MP_ACCESS_TOKEN, pagamento: pagamentoPara(env, meu), assinatura: assinaturaPara(env, meu), gratis: !!env.MP_ACCESS_TOKEN && mesGratis(env) && pagamentoPara(env, meu) && assinaturaPara(env, meu) && !ehTeste(env, meu), casas: !!env.MP_ACCESS_TOKEN && porCasas(env) && assinaturaPara(env, meu), diasGratis: diasGratis(env), ...(env.MP_ACCESS_TOKEN && ehTeste(env, meu) ? { teste: true } : {}), licpub: await pubServidor(env) });
+    return json(req, env, { ok: true, servidor: 'painel', versao: VERSAO, ia: !!env.ANTHROPIC_API_KEY, mp: !!env.MP_ACCESS_TOKEN, pagamento: pagamentoPara(env, meu), assinatura: assinaturaPara(env, meu), gratis: !!env.MP_ACCESS_TOKEN && mesGratis(env) && pagamentoPara(env, meu) && assinaturaPara(env, meu) && !ehTeste(env, meu), casas: !!env.MP_ACCESS_TOKEN && porCasas(env) && assinaturaPara(env, meu), diasGratis: diasGratis(env), ...(env.MP_ACCESS_TOKEN && ehTeste(env, meu) ? { teste: true } : {}), licpub: await pubServidor(env) , mpPublica: String(env.MP_PUBLIC_KEY || ''), checkout: porCasas(env) && assinaturaPara(env, meu) });
   }
 
   if (p === '/pagar' && m === 'POST') {
     if (!env.MP_ACCESS_TOKEN) throw new Falha(503, DESLIGADO);
     return json(req, env, await abrirPedido(req, env));
+  }
+
+  if (p === '/checkout' && m === 'POST') {
+    if (!env.MP_ACCESS_TOKEN) throw new Falha(503, DESLIGADO);
+    return json(req, env, await checkoutLP(req, env));
   }
 
   if (p === '/assinar' && m === 'POST') {

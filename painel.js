@@ -1970,10 +1970,21 @@ function lerPago() {
    vencimento, e aplica sozinho. Cancelar é no app do Mercado Pago. */
 const K_ASSINA = 'painel:assinatura-auto';
 const asg = { timer: 0, olhando: false, vezes: 0, perguntou: false };
+/* A assinatura fica no aparelho e também nos dados do painel (S.assinaAuto), que vão para a conta: assim outro aparelho,
+   ou a conta criada no checkout da página de vendas, continua conferindo as cobranças e renovando a liberação sozinho. */
 function assinaturaAuto() {
-  try { const o = JSON.parse(lsLer(K_ASSINA)); return o && o.id && o.pid === S.pid ? o : null; } catch (e) { return null; }
+  let o = null;
+  try { o = JSON.parse(lsLer(K_ASSINA)); } catch (e) { /* sem cópia no aparelho */ }
+  if (!(o && o.id && o.pid === S.pid) && S.assinaAuto && S.assinaAuto.id && S.assinaAuto.pid === S.pid) o = { ...S.assinaAuto };
+  return o && o.id && o.pid === S.pid ? o : null;
 }
-const guardarAssinatura = o => lsGravar(K_ASSINA, o ? JSON.stringify(o) : null);
+function guardarAssinatura(o) {
+  lsGravar(K_ASSINA, o ? JSON.stringify(o) : null);
+  const leve = o ? { id: o.id, pid: o.pid, plano: o.plano, ...(o.estado ? { estado: o.estado } : {}) } : null; // na conta vai só o necessário para conferir
+  if (S.exemplo || mesmo(S.assinaAuto || null, leve)) return;
+  if (leve) S.assinaAuto = leve; else delete S.assinaAuto;
+  salvar();
+}
 const repintarAssinatura = () => { if (S.boasVindas || S.exemplo || dlg.open) return; if (ui.aba === 'ajustes' || travado()) render(); };
 async function olharAssinatura({ forcar = false } = {}) {
   clearTimeout(asg.timer); asg.timer = 0;
@@ -2954,11 +2965,12 @@ function verContaCriada() {
     <p class="calmo">Para abrir em outro celular ou no computador, entre em <b>${esc(enderecoPainel())}</b>, toque em <b>Já tenho conta</b> e use esse e-mail e a senha.</p>`,
   { rodape: '<footer class="folha-pe"><button class="btn largo" type="button" data-a="fechar">Entendi</button></footer>' });
 }
-function formEntrarConta() {
-  const perguntar = S.imoveis.length > 0 && !S.exemplo && !S.boasVindas;
+function formEntrarConta(pre = '') {
+  const perguntar = S.imoveis.length > 0 && !S.exemplo && !S.boasVindas, email = limparEmail(pre);
   folhaConta('Entrar na sua conta', `
-    ${campoEmail('autofocus')}
-    ${campoSenha('Senha', 'senha', 'current-password')}
+    ${email ? '<p class="calmo">Tudo pronto. Entre com a senha que você acabou de criar.</p>' : ''}
+    ${campoEmail(email ? `value="${esc(email)}"` : 'autofocus')}
+    ${campoSenha('Senha', 'senha', 'current-password').replace('<input ', email ? '<input autofocus ' : '<input ')}
     ${MOSTRAR_SENHA}
     ${perguntar ? JUNTAR_OU_TROCAR : ''}
     <p class="conta-outro"><button type="button" class="link" data-a="esqueci-senha">Esqueci a senha</button>${S.boasVindas ? ' · <button type="button" class="link" data-a="criar-conta-inicio">Ainda não tenho conta</button>' : ''}</p>`,
@@ -3524,12 +3536,12 @@ if (document.fonts?.ready) document.fonts.ready.then(() => { if (ui.aba === 'cal
   pronto = true;
   if (!S.boasVindas) await salvar(); // regrava nas duas cópias (e testa se o navegador deixa)
   await conferirLicenca();
-  const q = new URLSearchParams(location.search), planoQ = q.get('plano'), abrirCriar = q.has('criar'), abrirEntrar = q.has('entrar');
+  const q = new URLSearchParams(location.search), planoQ = q.get('plano'), abrirCriar = q.has('criar'), abrirEntrar = q.has('entrar'), emailQ = q.get('email') || '';
   if (planoCasas(planoQ)) ui.casas = planoQ;
   render();
-  if (['criar', 'entrar', 'plano'].some(k => q.has(k))) { for (const k of ['criar', 'entrar', 'plano']) q.delete(k); history.replaceState(null, '', location.pathname + (q.toString() ? '?' + q : '') + location.hash); }
+  if (['criar', 'entrar', 'plano', 'email'].some(k => q.has(k))) { for (const k of ['criar', 'entrar', 'plano', 'email']) q.delete(k); history.replaceState(null, '', location.pathname + (q.toString() ? '?' + q : '') + location.hash); }
   if (abrirCriar && S.boasVindas) formCriarConta({ inicio: true });
-  else if (abrirEntrar && S.boasVindas) formEntrarConta();
+  else if (abrirEntrar && S.boasVindas) formEntrarConta(emailQ);
   lerConvite();
   lerLiberacao();
   lerPago();

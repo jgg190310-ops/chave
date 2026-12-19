@@ -5,7 +5,7 @@ compatibility_flags = ["nodejs_compat"]
 
 [vars]
 # Endereços que podem chamar o servidor pelo navegador (separados por vírgula).
-ORIGENS = "https://jgg190310-ops.github.io,https://painelchave.com.br,https://www.painelchave.com.br"
+ORIGENS = "https://jgg190310-ops.github.io,https://painelchave.com.br,https://www.painelchave.com.br,https://chavetemporada.com.br,https://www.chavetemporada.com.br"
 # Quantos resumos da IA o servidor escreve por dia, somando todas as contas.
 IA_LIMITE_DIA = "60"
 # Quantos resumos da IA cada conta pode pedir por dia.
@@ -26,6 +26,9 @@ PROMO_ATE = "2026-12-31"
 #   mais de 10 R$ 119,90 por mês, com o cartão cadastrado antes de abrir. DIAS_GRATIS = dias sem cobrança para quem chega pela
 #   primeira vez (0 desliga os dias grátis; o plano continua). Com PLANOS ligado, a promoção MES_GRATIS fica desligada.
 PLANOS = "casas"
+# Public Key do Mercado Pago (é pública; a mesma conta do MP_ACCESS_TOKEN). O checkout da landing (chavetemporada.com.br/comecar)
+# usa para abrir o formulário do cartão. Vazia, o checkout da landing manda a pessoa para o painel.
+MP_PUBLIC_KEY = ""
 DIAS_GRATIS = "15"
 PID_TESTE = "0DA6EFWV"
 

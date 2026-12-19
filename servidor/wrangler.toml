@@ -28,7 +28,7 @@ PROMO_ATE = "2026-12-31"
 PLANOS = "casas"
 # Public Key do Mercado Pago (é pública; a mesma conta do MP_ACCESS_TOKEN). O checkout da landing (chavetemporada.com.br/comecar)
 # usa para abrir o formulário do cartão. Vazia, o checkout da landing manda a pessoa para o painel.
-MP_PUBLIC_KEY = ""
+MP_PUBLIC_KEY = "APP_USR-bfaaf923-4580-482c-838b-eb9503ae7ec3"
 DIAS_GRATIS = "15"
 PID_TESTE = "0DA6EFWV"
 

@@ -453,6 +453,15 @@ async function chavesDeEmail(email, mestre) {
   return { id, auth, chave };
 }
 const marcaConta = n => (n.email ? `e:${n.email}:${n.mestre}` : n.codigo);
+/* Chave de recuperação: 20 letras e números sorteados (100 bits), que a pessoa guarda ao criar a conta. No servidor ficam
+   dois textos cifrados que ele não abre: a senha-mestre fechada com a chave (rec, para quem esqueceu a senha) e a chave
+   fechada com a senha (recK, para os aparelhos da conta mostrarem a chave e refazerem o rec quando a senha muda). */
+const novaChaveRec = () => [...crypto.getRandomValues(new Uint8Array(20))].map(x => B32[x & 31]).join('');
+async function chaveDoRec(email, rk) {
+  const d = new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(`painel:rec:${email}:${rk}`)));
+  return crypto.subtle.importKey('raw', d, 'AES-GCM', false, ['encrypt', 'decrypt']);
+}
+const pacoteRec = async (email, mestre, rk, chaveConta) => ({ rec: await cifrar(mestre, await chaveDoRec(email, rk)), recK: await cifrar(rk, chaveConta) });
 async function chaves() {
   const marca = marcaConta(nuvem);
   if (!chavesCache || chavesCache.marca !== marca) chavesCache = { marca, ...(nuvem.email ? await chavesDeEmail(nuvem.email, nuvem.mestre) : await chavesDe(nuvem.codigo)) };
@@ -576,7 +585,7 @@ async function carregarNuvem() {
   if (!n) { try { n = lerJSON(await comPrazo(idbLer(K_NUVEM), 2000)); } catch (e) { /* sem IndexedDB */ } }
   const codigo = limparCodigo(n?.codigo), email = limparEmail(n?.email);
   if (!n || (!codigo && !(email && typeof n.mestre === 'string' && n.mestre.length > 20))) return;
-  nuvem = { ...(codigo ? { codigo } : { email, mestre: n.mestre }), versao: Number(n.versao) || 0, ultimo: Number(n.ultimo) || 0, erro: String(n.erro || ''), ...(n.pausa ? { pausa: true } : {}) };
+  nuvem = { ...(codigo ? { codigo } : { email, mestre: n.mestre }), versao: Number(n.versao) || 0, ultimo: Number(n.ultimo) || 0, erro: String(n.erro || ''), ...(n.pausa ? { pausa: true } : {}), ...(typeof n.rec === 'boolean' ? { rec: n.rec } : {}) };
   try { baseNuvem = lerJSON(await comPrazo(idbLer(K_BASE), 2000)); } catch (e) { baseNuvem = null; }
 }
 
@@ -616,6 +625,7 @@ async function passoSinc() {
   for (let tentativa = 0; tentativa < 4; tentativa++) {
     const r = await api(`/cofre/${k.id}?desde=${nuvem.versao || 0}`, { auth: k.auth, aceitar: [404] });
     if (!nuvem) return; // desligaram a nuvem no meio do caminho
+    if (nuvem.email && r.status === 200 && 'recK' in r && nuvem.rec !== !!r.recK) { nuvem.rec = !!r.recK; guardarNuvem(); }
     if (r.status === 404 && nuvem.versao > 0) throw Object.assign(new Error('Esta conta foi apagada da nuvem. Desligue este aparelho em Ajustes.'), { apagada: true });
     const versaoR = r.status === 404 ? 0 : r.versao;
     const remoto = r.dados ? JSON.parse(await decifrar(r.dados, k.chave)) : null;
@@ -647,9 +657,12 @@ async function criarContaEmail(email, senha, mestre = '') {
   const r = await api(`/cofre/${k.id}`, { metodo: 'PUT', auth: k.auth, corpo: { base: 0, dados: await cifrar(JSON.stringify(dados), k.chave) }, aceitar: [403, 409, 429] });
   if (r.status === 403 || r.status === 409) throw new Error(JA_EXISTE);
   if (r.status === 429) throw new Error(MUITAS_SENHAS);
-  nuvem = { email, mestre, versao: r.versao, ultimo: Date.now(), erro: '' };
+  nuvem = { email, mestre, versao: r.versao, ultimo: Date.now(), erro: '', rec: false };
   chavesCache = { marca: marcaConta(nuvem), ...k }; baseNuvem = dados;
   guardarNuvem(); guardarBase(); lsGravar(K_AG, null);
+  // a chave de recuperação nasce junto; se o servidor falhar agora, o painel pede para criar depois (Ajustes e Início)
+  try { const rk = novaChaveRec(); await api(`/cofre/${k.id}/rec`, { metodo: 'PUT', auth: k.auth, corpo: await pacoteRec(email, mestre, rk, k.chave) }); nuvem.rec = true; guardarNuvem(); return rk; }
+  catch (e) { return ''; }
 }
 async function entrarComEmail(email, senha, modo) {
   const mestre = await mestreDe(email, senha), k = await chavesDeEmail(email, mestre);
@@ -658,7 +671,7 @@ async function entrarComEmail(email, senha, modo) {
   if (r.status === 403) throw new Error('A senha não confere com a desta conta.');
   if (r.status === 429) throw new Error(MUITAS_SENHAS);
   const remoto = JSON.parse(await decifrar(r.dados, k.chave));
-  nuvem = { email, mestre, versao: r.versao, ultimo: Date.now(), erro: '' };
+  nuvem = { email, mestre, versao: r.versao, ultimo: Date.now(), erro: '', rec: !!r.recK };
   chavesCache = { marca: marcaConta(nuvem), ...k };
   lsGravar(K_AG, null);
   baseNuvem = remoto;
@@ -671,9 +684,12 @@ async function trocarSenha(senha) {
   await sincronizar();
   if (!nuvem || nuvem.erro) throw new Error(nuvem?.erro || 'Este aparelho não está em uma conta.');
   const k = await chaves(), mestre = await mestreDe(nuvem.email, senha), kn = await chavesDeEmail(nuvem.email, mestre), dados = paraNuvem(S);
-  const r = await api(`/cofre/${k.id}/senha`, { metodo: 'PUT', auth: k.auth, corpo: { nova: kn.auth, base: nuvem.versao, dados: await cifrar(JSON.stringify(dados), kn.chave) }, aceitar: [409] });
+  // a chave de recuperação continua a mesma: só o que ela abre muda para a senha nova
+  const atual = await api(`/cofre/${k.id}?desde=${nuvem.versao || 0}`, { auth: k.auth });
+  const rk = atual.recK ? await decifrar(atual.recK, k.chave) : '';
+  const r = await api(`/cofre/${k.id}/senha`, { metodo: 'PUT', auth: k.auth, corpo: { nova: kn.auth, base: nuvem.versao, dados: await cifrar(JSON.stringify(dados), kn.chave), ...(rk ? await pacoteRec(nuvem.email, mestre, rk, kn.chave) : {}) }, aceitar: [409] });
   if (r.status === 409) throw new Error(FORA_DE_DIA);
-  nuvem.mestre = mestre; nuvem.versao = r.versao;
+  nuvem.mestre = mestre; nuvem.versao = r.versao; nuvem.rec = !!rk;
   chavesCache = { marca: marcaConta(nuvem), ...kn }; baseNuvem = dados;
   guardarNuvem(); guardarBase();
 }
@@ -735,22 +751,43 @@ async function migrarParaEmail(email, senha) {
   if (livre.status !== 404) throw new Error(JA_EXISTE);
   await api(`/cofre/${k.id}`, { metodo: 'DELETE', auth: k.auth });
   desligarNuvem();
-  try { await criarContaEmail(email, senha, mestre); }
+  try { return await criarContaEmail(email, senha, mestre); }
   catch (e) { throw Object.assign(new Error(`A conta do código saiu do ar, mas a nova não foi criada: ${e.message} O painel continua guardado neste aparelho. Toque em Criar conta para tentar de novo.`), { semConta: true }); }
 }
-async function entrarConta(codigo, modo) {
-  const k = await chavesDe(codigo);
-  const r = await api(`/cofre/${k.id}`, { auth: k.auth, aceitar: [404] });
-  if (r.status === 404) throw new Error('Não achei nenhuma conta com esse código. Confira as letras.');
-  const remoto = JSON.parse(await decifrar(r.dados, k.chave));
-  nuvem = { codigo, versao: r.versao, ultimo: Date.now(), erro: '' };
-  chavesCache = { marca: codigo, ...k };
+/* Esqueci a senha: a chave de recuperação abre a senha-mestre guardada (rec); com ela o painel lê a conta, cifra tudo de novo
+   com a senha nova e refaz o rec, numa ida só ao servidor. A chave continua a mesma. */
+async function recuperarConta(email, rk, senha, modo) {
+  const id = (await chavesDeEmail(email, '-')).id; // o número da conta sai só do e-mail
+  const r = await api(`/cofre/${id}/rec`, { aceitar: [404, 429] });
+  if (r.status === 404) throw new Error('Não achei chave de recuperação para esse e-mail. Confira o e-mail ou chame no WhatsApp.');
+  if (r.status === 429) throw new Error('Muitas tentativas hoje com esta conta. Tente de novo amanhã ou chame no WhatsApp.');
+  let velho;
+  try { velho = await decifrar(r.rec, await chaveDoRec(email, rk)); } catch (e) { throw new Error('A chave de recuperação não confere com este e-mail. Confira as letras.'); }
+  const k = await chavesDeEmail(email, velho);
+  const atual = await api(`/cofre/${k.id}`, { auth: k.auth, aceitar: [403, 404, 429] });
+  if (atual.status !== 200) throw new Error(atual.status === 429 ? MUITAS_SENHAS : 'Não consegui abrir a conta com essa chave. Chame no WhatsApp.');
+  const remoto = JSON.parse(await decifrar(atual.dados, k.chave));
+  const mestre = await mestreDe(email, senha), kn = await chavesDeEmail(email, mestre);
+  const t = await api(`/cofre/${k.id}/senha`, { metodo: 'PUT', auth: k.auth, corpo: { nova: kn.auth, base: atual.versao, dados: await cifrar(JSON.stringify(remoto), kn.chave), ...(await pacoteRec(email, mestre, rk, kn.chave)) }, aceitar: [409] });
+  if (t.status === 409) throw new Error('A conta mudou agora mesmo em outro aparelho. Tente de novo.');
+  nuvem = { email, mestre, versao: t.versao, ultimo: Date.now(), erro: '', rec: true };
+  chavesCache = { marca: marcaConta(nuvem), ...kn };
   lsGravar(K_AG, null);
   baseNuvem = remoto;
   guardarNuvem(); guardarBase();
-  // juntar: sem base em comum, nada some e o que está nos dois lados fica uma vez só
   aplicarNoAparelho(modo === 'juntar' ? paraNuvem(migrar(arrumarMescla(mesclar(undefined, paraNuvem(S), remoto)))) : remoto);
   agendarSinc(300);
+}
+async function lerChaveRec() {
+  const k = await chaves(), r = await api(`/cofre/${k.id}?desde=${nuvem.versao || 0}`, { auth: k.auth });
+  nuvem.rec = !!r.recK; guardarNuvem();
+  return r.recK ? decifrar(r.recK, k.chave) : '';
+}
+async function gerarChaveRec() {
+  const k = await chaves(), rk = novaChaveRec();
+  await api(`/cofre/${k.id}/rec`, { metodo: 'PUT', auth: k.auth, corpo: await pacoteRec(nuvem.email, nuvem.mestre, rk, k.chave) });
+  nuvem.rec = true; guardarNuvem();
+  return rk;
 }
 function desligarNuvem() {
   clearTimeout(sinc.timer);
@@ -1187,6 +1224,25 @@ function itemTarefa(x, comData = true) {
   </li>`;
 }
 
+/* ---------- conta obrigatória ----------
+   O painel só abre com e-mail e senha. Quem já usava sem conta (ou com o código antigo de 20 letras) cria a conta aqui,
+   e o que está no aparelho vai junto. O exemplo continua aberto para quem só quer olhar. */
+const precisaConta = () => pronto && !S.boasVindas && !S.exemplo && !nuvem?.email;
+function viewPrecisaConta() {
+  const tem = S.imoveis.length > 0 || S.reservas.length > 0;
+  return `<section class="bv intro bv-t bv-conta">
+    <div class="intro-topo">
+      <p class="intro-marca" aria-hidden="true">${MARCA_SVG}Chave</p>
+      <h1 tabindex="-1">Crie a sua conta para continuar</h1>
+      <p class="bv-sub">Agora o painel abre com e-mail e senha. Assim ele fica guardado e você entra em qualquer celular ou computador.${tem ? ' <b>O que já está neste aparelho vai junto para a conta.</b>' : ''}</p>
+      <div class="bv-botoes">
+        <button class="btn largo" type="button" data-a="criar-conta">${ic('usuario')}Criar minha conta</button>
+        <button class="btn btn-sec largo" type="button" data-a="entrar-conta">${ic('chave')}Já tenho conta</button>
+      </div>
+    </div>
+  </section>`;
+}
+
 /* ---------- boas-vindas ---------- */
 const MARCA_SVG = '<svg viewBox="0 0 32 32"><rect width="32" height="32" rx="7.2" class="marca-bg"/><g transform="translate(4.125 3.94) scale(.04637)"><path class="marca-casa" d="M96 232 256 96l160 136v168a26 26 0 0 1-26 26H122a26 26 0 0 1-26-26Z"/><g class="marca-fura"><circle cx="256" cy="232" r="40"/><path d="M256 272v120M256 332h40M256 384h32"/></g></g></svg>';
 function viewBoasVindas() {
@@ -1199,11 +1255,10 @@ function viewBoasVindas() {
       <h1 tabindex="-1">O painel do seu imóvel</h1>
       <p class="bv-sub">Airbnb, Booking e reservas diretas num calendário só. Você vê quem chega, quanto falta receber, a limpeza da semana e o lucro do mês, sem planilha e sem caderno.</p>
       <form id="bv-form" class="bv-form" novalidate>
-        <label class="campo campo-nome"><span>Como podemos te chamar? <small>Opcional</small></span><input name="nome" autocomplete="given-name" maxlength="40" placeholder="Seu nome"></label>
         <div class="bv-botoes">
-          <button class="btn largo" type="submit" name="modo" value="exemplo">Ver o exemplo</button>
+          <button class="btn largo" type="button" data-a="criar-conta-inicio">${ic('usuario')}Criar minha conta</button>
+          <button class="btn btn-sec largo" type="submit" name="modo" value="exemplo">Ver o exemplo</button>
           <p class="bvt-dica">Duas casas inventadas, com meses de reservas, para você mexer à vontade. Não pede cadastro e não cobra nada.</p>
-          <button class="btn btn-sec largo" type="submit" name="modo" value="zero">Começar com o meu imóvel</button>
         </div>
       </form>
       <p class="bvt-entrar-linha"><button class="bvt-entrar" type="button" data-a="entrar-conta">${ic('usuario')}Já tenho conta</button></p>
@@ -1237,16 +1292,16 @@ function viewBoasVindas() {
       <h2>Como começar</h2>
       <ol class="intro-passos">
         <li><span><b>Veja o exemplo.</b> Duas casas inventadas, com meses de reservas, para você mexer à vontade.</span></li>
-        <li><span><b>Comece com o seu imóvel.</b> Cadastre a casa e traga as reservas do Airbnb e do Booking.</span></li>
+        <li><span><b>Crie a sua conta.</b> Com e-mail e senha, depois cadastre a casa e traga as reservas do Airbnb e do Booking.</span></li>
         <li><span><b>Libere o painel.</b> ${esc(preco)}.</span></li>
       </ol>
       <div class="bv-botoes">
-        <button class="btn largo" type="submit" form="bv-form" name="modo" value="exemplo">Ver o exemplo</button>
-        <button class="btn btn-sec largo" type="submit" form="bv-form" name="modo" value="zero">Começar com o meu imóvel</button>
+        <button class="btn largo" type="button" data-a="criar-conta-inicio">Criar minha conta</button>
+        <button class="btn btn-sec largo" type="submit" form="bv-form" name="modo" value="exemplo">Ver o exemplo</button>
       </div>
     </div>
 
-    <p class="bv-nota">${ic('cadeado')}Tudo fica guardado no seu aparelho. Para usar em mais de um, você cria a sua conta com e-mail e senha, e os dados vão cifrados.</p>
+    <p class="bv-nota">${ic('cadeado')}Você entra com e-mail e senha em qualquer celular ou computador, e os dados vão cifrados: nem quem cuida do servidor consegue ler.</p>
     <p class="bv-termos">${linkTermos('Termos e condições')}</p>
   </section>`;
 }
@@ -2226,11 +2281,12 @@ function render() {
   $$('.marca[data-a="ir"]').forEach(a => { a.dataset.aba = v ? 'v-inicio' : 'inicio'; a.setAttribute('href', v ? '#v-inicio' : '#inicio'); });
   const inicial = S.perfil.nome.trim().charAt(0).toUpperCase();
   $('#avatar').innerHTML = inicial ? `<span>${esc(inicial)}</span>` : ic('ajustes');
-  document.body.classList.toggle('modo-bv', !!S.boasVindas);
+  document.body.classList.toggle('modo-bv', !!S.boasVindas || precisaConta());
   if (!pronto) return;
   aplicarTema();
   const fab = $('#fab');
   if (S.boasVindas) { mostrarTrava(false); $('#v').innerHTML = avisoArmazenamento() + viewBoasVindas(); fab.hidden = true; return; }
+  if (precisaConta()) { mostrarTrava(false); $('#v').innerHTML = avisoArmazenamento() + viewPrecisaConta(); fab.hidden = true; return; }
   if (!S.exemplo && LIC.k !== chaveLic()) { conferirLicenca().then(() => render()); return; } // confere em milissegundos e volta
   $('#v').innerHTML = avisoArmazenamento() + (S.exemplo ? bannerExemplo() : '') + VIEWS[ui.aba]();
   const f = ui.aba.startsWith('v-') ? CV.fabDe(ui.aba) : FAB[ui.aba];
@@ -2732,7 +2788,8 @@ function blocoNuvem() {
     return bloco('Sua conta', `${estado}
       <p class="calmo">Você entrou como <b class="conta-email">${esc(nuvem.email)}</b>.${nuvem.pausa ? '' : ' Para abrir o painel em outro celular ou no computador, entre com esse e-mail e a senha.'}</p>
       <div class="botoes">${nuvem.pausa ? `<button class="btn" type="button" data-a="reentrar">${ic('chave')}Entrar de novo</button>`
-        : `<button class="btn btn-sec" type="button" data-a="sincronizar">${ic('atualizar')}Sincronizar agora</button><button class="btn btn-sec" type="button" data-a="trocar-senha">${ic('cadeado')}Trocar a senha</button>`}</div>
+        : `<button class="btn btn-sec" type="button" data-a="sincronizar">${ic('atualizar')}Sincronizar agora</button><button class="btn btn-sec" type="button" data-a="trocar-senha">${ic('cadeado')}Trocar a senha</button><button class="btn btn-sec" type="button" data-a="${nuvem.rec === false ? 'criar-chave-rec' : 'ver-chave-rec'}">${ic('chave')}${nuvem.rec === false ? 'Criar a chave de recuperação' : 'Chave de recuperação'}</button>`}</div>
+      ${nuvem.rec === false && !nuvem.pausa ? '<p class="dica erro">Sua conta ainda não tem chave de recuperação. Sem ela, quem esquece a senha perde o acesso.</p>' : ''}
       ${linhaIA}
       <div class="botoes"><button class="btn-mini" type="button" data-a="sair-conta">${ic('sai')}Sair deste aparelho</button>${nuvem.pausa ? '' : '<button class="btn-mini perigo" type="button" data-a="apagar-nuvem">Apagar a conta</button>'}</div>`);
   }
@@ -2744,10 +2801,10 @@ function blocoNuvem() {
 }
 /* o convite no Início, para quem liberou o painel e ainda não tem conta */
 function conviteConta() {
-  if (S.exemplo || nuvem || !S.imoveis.length || S.perfil.semConta || !liberado()) return '';
-  return `<section class="passo passo-cal passo-conta"><span class="passo-ic">${ic('usuario')}</span><h2>Crie a sua conta</h2>
-    <p>Hoje o painel fica só neste aparelho. Com e-mail e senha, ele fica guardado e você entra em qualquer celular ou computador.</p>
-    <div class="botoes"><button class="btn" type="button" data-a="criar-conta">${ic('usuario')}Criar conta</button><button class="btn btn-sec" type="button" data-a="sem-conta">Agora não</button></div></section>`;
+  if (S.exemplo || !nuvem?.email || nuvem.pausa || nuvem.rec !== false) return '';
+  return `<section class="passo passo-cal passo-conta"><span class="passo-ic">${ic('cadeado')}</span><h2>Crie a sua chave de recuperação</h2>
+    <p>Se um dia você esquecer a senha, é com ela que você entra de novo sem perder nada. Leva um minuto.</p>
+    <div class="botoes"><button class="btn" type="button" data-a="criar-chave-rec">${ic('chave')}Criar a chave</button></div></section>`;
 }
 /* como está a ligação de um imóvel com as plataformas */
 function estadoCal(im) {
@@ -2796,22 +2853,6 @@ function verCodigo(novo = false) {
     ${novo ? '' : `<p class="rot rot-solto">Este aparelho</p><div class="botoes"><button class="btn-mini" type="button" data-a="desligar-nuvem">Desligar este aparelho</button><button class="btn-mini perigo" type="button" data-a="apagar-nuvem">Apagar a conta da nuvem</button></div>`}`,
   { rodape: `<footer class="folha-pe"><button class="btn largo" type="button" data-a="fechar">${novo ? 'Já guardei o código' : 'Pronto'}</button></footer>` });
 }
-/* contas antigas: entrar com o código de 20 letras */
-function formEntrarCodigo(pre = '') {
-  const perguntar = S.imoveis.length > 0 && !S.exemplo && !S.boasVindas;
-  folha('Entrar com o código', `<p class="calmo">Para as contas criadas com o código de 20 letras. No aparelho que já usa o painel, abra Ajustes › Nuvem › Ver o código. Os tracinhos não fazem diferença.</p>
-    ${campo('Código da conta', `<input name="codigo" class="codigo-in" autocapitalize="characters" autocomplete="off" autocorrect="off" spellcheck="false" maxlength="40" placeholder="XXXX-XXXX-XXXX-XXXX-XXXX" value="${esc(pre)}" ${pre ? '' : 'autofocus'}>`)}
-    ${perguntar ? JUNTAR_OU_TROCAR : ''}`,
-  { botao: 'Entrar', attrs: 'data-form="entrar"', enviar: (fd, f) => {
-    const codigo = limparCodigo(fd.get('codigo'));
-    if (!codigo) { erro('O código tem 20 letras e números. Confira se copiou inteiro.'); return false; }
-    if (nuvem?.codigo === codigo) { fechar(); toast('Este aparelho já está nessa conta.'); return false; }
-    const btn = $('button[type="submit"]', f);
-    btn.disabled = true; btn.textContent = 'Entrando…';
-    entrarConta(codigo, perguntar ? fd.get('modo') : 'substituir').then(depoisDeEntrar, e => { btn.disabled = false; btn.textContent = 'Entrar'; erro(e.message); });
-    return false;
-  } });
-}
 const JUNTAR_OU_TROCAR = `<fieldset class="campo"><legend>E o que já está neste aparelho?</legend><div class="opcs-col">${radios('modo', [['juntar', '<b>Juntar</b> com o que está na conta'], ['substituir', '<b>Trocar</b> pelo que está na conta (o deste aparelho some)']], 'juntar', 'opc-linha')}</div></fieldset>`;
 function depoisDeEntrar() {
   fechar(); irPara('inicio');
@@ -2828,7 +2869,7 @@ const campoEmail = (extra = '') => campo('E-mail', `<input name="email" type="em
 const emailFixo = () => `<input name="email" type="email" autocomplete="username" value="${esc(nuvem.email)}" readonly hidden>`; // para o navegador guardar a senha no e-mail certo
 const campoSenha = (rot, nome, auto, dica = '') => campo(rot, `<input name="${nome}" type="password" autocomplete="${auto}" autocapitalize="none" autocorrect="off" spellcheck="false" maxlength="100">`, dica);
 const MOSTRAR_SENHA = '<label class="marcar"><input type="checkbox" data-a="ver-senha"><span>Mostrar a senha</span></label>';
-const notaSenha = () => `<p class="nota-ic nota-senha">${ic('cadeado')}<span><b>Guarde bem a senha.</b> É ela que cifra os seus dados, então ninguém mais consegue ler, e ela não tem como ser recuperada por e-mail. Se esquecer, só dá para trocar em um aparelho que ainda esteja na conta.</span></p>`;
+const notaSenha = () => `<p class="nota-ic nota-senha">${ic('cadeado')}<span><b>Guarde bem a senha.</b> É ela que cifra os seus dados, então ninguém mais consegue ler. Se esquecer, você entra de novo com a chave de recuperação, que aparece logo depois de criar a conta.</span></p>`;
 const enderecoPainel = () => (location.host + location.pathname).replace(/\/(index\.html)?$/, '');
 /* confere e-mail e senha nova de uma folha; devolve os dois ou mostra o que falta */
 function lerSenhaNova(fd, email) {
@@ -2849,13 +2890,15 @@ function enviarConta(f, rotEspera, promessa, deuCerto) {
   return false;
 }
 /* motivo "agenda": a conta está sendo criada porque o link do painel precisa dela. migrar: a conta do código vira esta. */
-function formCriarConta({ depois = null, motivo = '', migrar = false } = {}) {
-  if (S.exemplo) { toast('Comece o seu painel antes de criar a conta: o exemplo não vai para a conta.'); return; }
-  const abre = migrar ? 'Você passa a entrar com e-mail e senha, e o código de 20 letras deixa de valer. Nos outros aparelhos, vai ser preciso entrar de novo, já com eles.'
+function formCriarConta({ depois = null, motivo = '', migrar = false, inicio = false } = {}) {
+  if (S.exemplo && !inicio) { toast('Comece o seu painel antes de criar a conta: o exemplo não vai para a conta.'); return; }
+  const abre = inicio ? 'Com a conta, o painel fica guardado e você entra com e-mail e senha em qualquer celular ou computador.'
+    : migrar ? 'Você passa a entrar com e-mail e senha, e o código de 20 letras deixa de valer. Nos outros aparelhos, vai ser preciso entrar de novo, já com eles.'
     : motivo === 'agenda' ? 'O link do painel precisa da sua conta para ficar no ar. Crie agora: com ela, o painel também fica guardado e abre em qualquer celular ou computador.'
     : 'Com a conta, o painel fica guardado e você entra com e-mail e senha em qualquer celular ou computador.';
   folhaConta(migrar ? 'Passar para e-mail e senha' : 'Criar a sua conta', `<p class="calmo">${abre}</p>
-    ${campoEmail('autofocus')}
+    ${inicio ? '<label class="campo campo-nome"><span>Como podemos te chamar? <small>Opcional</small></span><input name="nome" autocomplete="given-name" maxlength="40" placeholder="Seu nome"></label>' : ''}
+    ${campoEmail(inicio ? '' : 'autofocus')}
     ${campoSenha('Crie uma senha', 'senha', 'new-password', 'Com 8 letras ou números, ou mais.')}
     ${campoSenha('Repita a senha', 'senha2', 'new-password')}
     ${MOSTRAR_SENHA}
@@ -2864,11 +2907,45 @@ function formCriarConta({ depois = null, motivo = '', migrar = false } = {}) {
     const email = limparEmail(fd.get('email'));
     if (!email) { erro('Confira o e-mail. Ele tem este formato: nome@exemplo.com'); return false; }
     const senha = lerSenhaNova(fd, email); if (!senha) return false;
-    return enviarConta(f, 'Criando a conta…', migrar ? migrarParaEmail(email, senha) : criarContaEmail(email, senha), () => {
-      fechar(); render();
-      if (depois) depois(); else verContaCriada();
+    // da tela inicial: o painel novo nasce junto com a conta (e volta para a tela inicial se a conta não sair)
+    const antes = S;
+    if (inicio) { const s = novoPainel(); s.boasVindas = false; s.perfil.nome = String(fd.get('nome') || '').trim().slice(0, 40); s.perfil.tema = antes.perfil.tema; S = s; }
+    const pedido = (migrar ? migrarParaEmail(email, senha) : criarContaEmail(email, senha)).catch(e => { if (inicio && !nuvem) S = antes; throw e; });
+    return enviarConta(f, 'Criando a conta…', pedido, rk => {
+      fechar();
+      if (inicio) { irPara(areaV() ? 'v-inicio' : 'inicio'); salvar().then(() => conferirLicenca()).then(() => render()); } else render();
+      if (depois) depois();
+      if (rk) verChaveRec(rk, true); else if (!depois) verContaCriada();
       conferirServidor().then(() => { if (!dlg.open) render(); pedirResumoIA(); });
     });
+  } });
+}
+function verChaveRec(rk, nova = false) {
+  const c = fmtCodigo(rk), txt = `Chave de recuperação do Chave (${nuvem?.email || ''}): ${c}\nUse em "Esqueci a senha" para entrar de novo.`;
+  folha(nova ? 'Guarde a sua chave de recuperação' : 'Chave de recuperação', `
+    ${nova ? '<p class="calmo">Conta criada. Agora guarde a chave abaixo: se um dia você esquecer a senha, é com ela que você entra de novo, sem perder nada.</p>' : '<p class="calmo">Se esquecer a senha, toque em Esqueci a senha na tela de entrar e use esta chave.</p>'}
+    <p class="codigo-grande" id="chave-rec">${c}</p>
+    <p class="calmo">Guarde num lugar seu: mande para o seu WhatsApp, tire um print ou anote. Quem tiver a chave e o seu e-mail consegue entrar na conta, então não mande para outras pessoas.</p>
+    <div class="botoes"><button class="btn btn-sec" type="button" data-a="copiar-chave-rec" data-k="${c}">${ic('copiar')}Copiar a chave</button><a class="btn btn-sec" href="${esc(linkWhats('', txt))}" target="_blank" rel="noopener">${ic('balao')}Mandar para o meu WhatsApp</a></div>
+    ${nova ? '' : '<p class="dica">Perdeu esta chave? <button type="button" class="link" data-a="criar-chave-rec">Gerar outra</button> (a antiga para de valer).</p>'}`,
+  { rodape: `<footer class="folha-pe"><button class="btn largo" type="button" data-a="fechar">${nova ? 'Já guardei a chave' : 'Pronto'}</button></footer>` });
+}
+function formRecuperar() {
+  const perguntar = S.imoveis.length > 0 && !S.exemplo && !S.boasVindas;
+  folhaConta('Esqueci a senha', `<p class="calmo">Use a chave de recuperação que apareceu quando você criou a conta e escolha uma senha nova. Os seus dados continuam todos lá.</p>
+    ${campoEmail('autofocus')}
+    ${campo('Chave de recuperação', '<input name="chave" class="codigo-in" autocapitalize="characters" autocomplete="off" autocorrect="off" spellcheck="false" maxlength="40" placeholder="XXXX-XXXX-XXXX-XXXX-XXXX">')}
+    ${campoSenha('Senha nova', 'senha', 'new-password', 'Com 8 letras ou números, ou mais.')}
+    ${campoSenha('Repita a senha nova', 'senha2', 'new-password')}
+    ${MOSTRAR_SENHA}
+    ${perguntar ? JUNTAR_OU_TROCAR : ''}
+    <details class="como" data-k="sem-chave"><summary>Não tenho a chave</summary><p class="calmo">Se o painel ainda está aberto em outro aparelho, abra por lá Ajustes, Sua conta, Trocar a senha. Se não, <a class="link" href="${esc(whatsPix('Olá! Esqueci a senha do Chave e não tenho a chave de recuperação.'))}" target="_blank" rel="noopener">chame no WhatsApp</a>.</p></details>`,
+  { botao: 'Salvar a senha nova e entrar', attrs: 'data-form="recuperar"', enviar: (fd, f) => {
+    const email = limparEmail(fd.get('email')), rk = limparCodigo(fd.get('chave'));
+    if (!email) { erro('Confira o e-mail. Ele tem este formato: nome@exemplo.com'); return false; }
+    if (!rk) { erro('A chave tem 20 letras e números. Confira se copiou inteira.'); return false; }
+    const senha = lerSenhaNova(fd, email); if (!senha) return false;
+    return enviarConta(f, 'Entrando…', recuperarConta(email, rk, senha, perguntar ? fd.get('modo') : 'substituir'), () => { depoisDeEntrar(); toast('Senha nova salva. Você entrou na sua conta.'); });
   } });
 }
 function verContaCriada() {
@@ -2885,9 +2962,7 @@ function formEntrarConta() {
     ${campoSenha('Senha', 'senha', 'current-password')}
     ${MOSTRAR_SENHA}
     ${perguntar ? JUNTAR_OU_TROCAR : ''}
-    <details class="como" data-k="esqueci"><summary>Esqueci a senha</summary><p class="calmo">A senha não fica guardada com a gente: é ela que cifra os seus dados. Por isso não dá para mandar outra por e-mail. Se o painel ainda está aberto em outro aparelho, abra por lá Ajustes, Sua conta, Trocar a senha.</p></details>
-    <details class="como como-junto" data-k="sem-conta"><summary>Ainda não criei a conta</summary><p class="calmo">A conta é criada no aparelho onde o painel já está liberado: Ajustes, Sua conta, Criar conta. Depois é só entrar aqui com o mesmo e-mail e a mesma senha.</p></details>
-    <p class="conta-outro"><button type="button" class="link" data-a="entrar-codigo">Tenho um código de 20 letras</button></p>`,
+    <p class="conta-outro"><button type="button" class="link" data-a="esqueci-senha">Esqueci a senha</button>${S.boasVindas ? ' · <button type="button" class="link" data-a="criar-conta-inicio">Ainda não tenho conta</button>' : ''}</p>`,
   { botao: 'Entrar', attrs: 'data-form="entrar-conta"', enviar: (fd, f) => {
     const email = limparEmail(fd.get('email')), senha = String(fd.get('senha') || '');
     if (!email) { erro('Confira o e-mail. Ele tem este formato: nome@exemplo.com'); return false; }
@@ -2991,7 +3066,7 @@ function lerConvite() {
   const m = /^#entrar=([A-Za-z0-9-]+)/.exec(location.hash);
   if (!m) return false;
   history.replaceState(null, '', location.pathname + location.search + (S.boasVindas ? '' : '#' + ui.aba));
-  formEntrarCodigo(m[1]);
+  formEntrarConta(); // o link antigo, do código de 20 letras: agora a entrada é com e-mail e senha
   return true;
 }
 function iniciarNuvem() {
@@ -3219,11 +3294,25 @@ const ACOES = {
   'sem-plataformas': () => mudar(() => { S.perfil.semCal = true; }, 'Combinado. Para ligar depois, vá em Ajustes.'),
   'copiar-link': b => copiar(b.dataset.link, 'Link copiado'),
 
-  'criar-conta': () => formCriarConta(),
+  'criar-conta': () => formCriarConta(nuvem?.codigo ? { migrar: true } : {}),
+  'criar-conta-inicio': () => formCriarConta({ inicio: true }),
+  'esqueci-senha': () => formRecuperar(),
+  'copiar-chave-rec': b => copiar(b.dataset.k, 'Chave copiada'),
+  'ver-chave-rec': async b => {
+    if (!nuvem?.email || b.disabled) return;
+    b.disabled = true;
+    try { const rk = await lerChaveRec(); if (rk) verChaveRec(rk); else { render(); toast('Sua conta ainda não tem chave. Toque em Criar a chave de recuperação.'); } }
+    catch (e) { toast(e.message); } finally { b.disabled = false; }
+  },
+  'criar-chave-rec': async b => {
+    if (!nuvem?.email || nuvem.pausa || b.disabled) return;
+    b.disabled = true;
+    try { const rk = await gerarChaveRec(); render(); verChaveRec(rk, true); }
+    catch (e) { toast(e.message); } finally { b.disabled = false; }
+  },
   'migrar-conta': async b => { if (!nuvem?.codigo || b.disabled) return; b.disabled = true; await sincronizar(); b.disabled = false; if (nuvem?.codigo) formCriarConta({ migrar: true }); },
   'sem-conta': () => mudar(() => { S.perfil.semConta = true; }, 'Combinado. Para criar depois, vá em Ajustes.'),
   'entrar-conta': () => formEntrarConta(),
-  'entrar-codigo': () => formEntrarCodigo(),
   'trocar-senha': async b => { if (!nuvem?.email || b.disabled) return; b.disabled = true; await sincronizar(); b.disabled = false; formTrocarSenha(); },
   reentrar: formReentrar,
   'ver-senha': b => { for (const el of $$('input[name^="senha"]', b.closest('form'))) el.type = b.checked ? 'text' : 'password'; },
@@ -3413,7 +3502,7 @@ window.addEventListener('hashchange', () => { if (lerConvite() || lerLiberacao()
 // voltou para o painel (da página de pagamento, por exemplo): confere na hora se o pagamento caiu
 document.addEventListener('visibilitychange', () => { if (!document.hidden && pronto && pedidoPendente()) { pg.vezes = 0; olharPedido(); } });
 document.addEventListener('keydown', e => {
-  if (S.boasVindas || dlg.open || travado() || e.target.closest('input, textarea, select') || e.metaKey || e.ctrlKey || e.altKey) return;
+  if (S.boasVindas || precisaConta() || dlg.open || travado() || e.target.closest('input, textarea, select') || e.metaKey || e.ctrlKey || e.altKey) return;
   const v = areaV();
   if (e.key === 'n' && v) { e.preventDefault(); ACOES['v-nova-casa'](); }
   else if (e.key === 'n' && S.imoveis.length) { e.preventDefault(); formReserva(''); }

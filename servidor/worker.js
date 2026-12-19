@@ -98,12 +98,12 @@ export class Cofre extends DurableObject {
   async ler(auth, desde, ap) {
     const s = await this._situacao(auth, ap);
     if (s !== 'ok') return recusa(s);
-    const versao = (await this.ctx.storage.get('versao')) || 0;
-    if (desde && Number(desde) === versao) return { status: 200, versao, igual: true };
-    return { status: 200, versao, dados: await this._lerDados(), atualizado: (await this.ctx.storage.get('atualizado')) || 0 };
+    const versao = (await this.ctx.storage.get('versao')) || 0, recK = (await this.ctx.storage.get('recK')) || '';
+    if (desde && Number(desde) === versao) return { status: 200, versao, igual: true, recK };
+    return { status: 200, versao, dados: await this._lerDados(), atualizado: (await this.ctx.storage.get('atualizado')) || 0, recK };
   }
   /* novaAuth: troca de senha. Os dados chegam cifrados já com a senha nova, e a conta passa a conferir por ela, tudo de uma vez. */
-  async gravar(auth, base, dados, ap, novaAuth) {
+  async gravar(auth, base, dados, ap, novaAuth, rec) {
     const s = await this._situacao(auth, ap);
     if (s !== 'ok' && (s !== 'nova' || novaAuth)) return recusa(s);
     const versao = (await this.ctx.storage.get('versao')) || 0;
@@ -115,9 +115,29 @@ export class Cofre extends DurableObject {
     pedacos.forEach((p, i) => { novo[`dados:${i}`] = p; });
     if (s === 'nova') { novo.auth = await sha(auth); novo.criado = Date.now(); novo.aparelhos = ehToken(ap) ? [ap] : []; }
     if (novaAuth) { novo.auth = await sha(novaAuth); novo.aparelhos = ehToken(ap) ? [ap] : []; } // os outros aparelhos entram de novo, com a senha nova
+    if (rec) { novo.rec = rec.rec; novo.recK = rec.recK; }
     await this.ctx.storage.put(novo);
+    if (novaAuth && !rec) await this.ctx.storage.delete(['rec', 'recK']); // a chave de recuperação antiga abriria a senha velha, que não vale mais
     if (antes > pedacos.length) await this.ctx.storage.delete([...Array(antes - pedacos.length)].map((_, i) => `dados:${pedacos.length + i}`));
     return { status: 200, versao: versao + 1 };
+  }
+  /* Chave de recuperação. rec: a senha-mestre cifrada com a chave de recuperação (só quem tem a chave abre); recK: a chave de
+     recuperação cifrada com a senha (para os aparelhos da conta mostrarem a chave e refazerem o rec quando a senha muda).
+     O servidor não abre nenhum dos dois. O rec sai sem senha, porque é para quem esqueceu a senha; a chave tem 100 bits
+     sorteados, então tentar adivinhar não leva a nada, e mesmo assim cada conta responde no máximo 30 vezes por dia. */
+  async lerRec() {
+    const m = await this.ctx.storage.get(['auth', 'rec']);
+    if (!m.get('auth') || !m.get('rec')) return { status: 404 };
+    const chave = `recLido:${hoje()}`, n = ((await this.ctx.storage.get(chave)) || 0) + 1;
+    if (n > 30) return { status: 429 };
+    await this.ctx.storage.put(chave, n);
+    return { status: 200, rec: m.get('rec') };
+  }
+  async gravarRec(auth, ap, rec, recK) {
+    const s = await this._situacao(auth, ap);
+    if (s !== 'ok') return recusa(s);
+    await this.ctx.storage.put({ rec, recK });
+    return { status: 200 };
   }
   async apagar(auth, ap) {
     const s = await this._situacao(auth, ap);
@@ -206,6 +226,7 @@ export class Cofre extends DurableObject {
   }
 }
 
+const recOk = x => typeof x === 'string' && /^[gp]1\.[A-Za-z0-9+/=]{8,40}\.[A-Za-z0-9+/=]{16,2000}$/.test(x); // um texto cifrado do painel, pequeno
 const instancia = (env, nome) => env.COFRES.get(env.COFRES.idFromName(nome));
 const MUITAS = 'Muitas tentativas com a senha errada. Espere 15 minutos e tente de novo.';
 const DESLIGADO = 'O pagamento automático ainda não foi ligado neste servidor.';
@@ -735,17 +756,35 @@ async function rota(req, env) {
     return json(req, env, await pedirIA(env, fatos));
   }
 
-  const cf = /^\/cofre\/([a-f0-9]{32})(\/agendas|\/senha)?$/.exec(p);
+  const cf = /^\/cofre\/([a-f0-9]{32})(\/agendas|\/senha|\/rec)?$/.exec(p);
   if (cf) {
     const id = cf[1], auth = req.headers.get('x-cofre-auth') || '', ap = req.headers.get('x-cofre-aparelho') || '';
-    if (auth.length < 20) throw new Falha(401, 'Falta o código da conta.');
     const cofre = instancia(env, `cofre:${id}`);
+    if (cf[2] === '/rec' && m === 'GET') { // esqueci a senha: devolve o rec, que só abre com a chave de recuperação
+      const r = await cofre.lerRec();
+      if (r.status === 404) throw new Falha(404, 'Essa conta não tem chave de recuperação.');
+      if (r.status === 429) throw new Falha(429, 'Muitas tentativas hoje com esta conta. Tente de novo amanhã ou chame no WhatsApp.');
+      return json(req, env, { rec: r.rec });
+    }
+    if (auth.length < 20) throw new Falha(401, 'Falta o código da conta.');
+
+    if (cf[2] === '/rec') { // criar ou trocar a chave de recuperação, de um aparelho que está na conta
+      if (m !== 'PUT') throw new Falha(405, 'Método não aceito.');
+      const { rec, recK } = await corpoJSON(req, 8192);
+      if (!recOk(rec) || !recOk(recK)) throw new Falha(400, 'Dados em formato errado.');
+      const r = await cofre.gravarRec(auth, ap, rec, recK);
+      if (r.status === 404) throw new Falha(404, 'Conta não encontrada.');
+      if (r.status === 403) throw new Falha(403, NAO_CONFERE);
+      if (r.status === 429) throw new Falha(429, MUITAS);
+      return json(req, env, { ok: true });
+    }
 
     if (cf[2] === '/senha') { // troca de senha, a partir de um aparelho que ainda está na conta
       if (m !== 'PUT') throw new Falha(405, 'Método não aceito.');
-      const { nova, base, dados } = await corpoJSON(req, MAX_DADOS + 1024);
+      const { nova, base, dados, rec, recK } = await corpoJSON(req, MAX_DADOS + 8192);
       if (typeof nova !== 'string' || nova.length < 20 || nova.length > 200 || typeof dados !== 'string' || !dados || dados.length > MAX_DADOS) throw new Falha(400, 'Dados em formato errado.');
-      const r = await cofre.gravar(auth, Number(base) || 0, dados, ap, nova);
+      if ((rec || recK) && !(recOk(rec) && recOk(recK))) throw new Falha(400, 'Dados em formato errado.');
+      const r = await cofre.gravar(auth, Number(base) || 0, dados, ap, nova, rec ? { rec, recK } : null);
       if (r.status === 404) throw new Falha(404, 'Conta não encontrada.');
       if (r.status === 403) throw new Falha(403, NAO_CONFERE);
       if (r.status === 429) throw new Falha(429, MUITAS);
@@ -773,7 +812,7 @@ async function rota(req, env) {
       if (r.status === 404) return json(req, env, { versao: 0, existe: false }, 404);
       if (r.status === 403) throw new Falha(403, NAO_CONFERE);
       if (r.status === 429) throw new Falha(429, MUITAS);
-      return json(req, env, r.igual ? { versao: r.versao, igual: true } : { versao: r.versao, dados: r.dados, atualizado: r.atualizado });
+      return json(req, env, r.igual ? { versao: r.versao, igual: true, recK: r.recK } : { versao: r.versao, dados: r.dados, atualizado: r.atualizado, recK: r.recK });
     }
     if (m === 'PUT') {
       const { base, dados } = await corpoJSON(req, MAX_DADOS + 1024);

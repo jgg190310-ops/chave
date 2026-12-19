@@ -102,6 +102,7 @@ function datasFortes(de, n = 6) {
 
 /* ---------- ícones (traço, 24×24) ---------- */
 const IC = {
+  cubo: '<path d="M12 3 4 7.5v9L12 21l8-4.5v-9z"/><path d="m4 7.5 8 4.5 8-4.5M12 12v9"/>',
   casa: '<path d="M4 10.5 12 4l8 6.5V20h-5.5v-5.5h-5V20H4z"/>',
   calendario: '<rect x="3.5" y="5" width="17" height="15.5" rx="3"/><path d="M3.5 10h17M8 3v4M16 3v4"/>',
   cama: '<path d="M3.5 18.5v-12M3.5 14.5h17v4M20.5 14.5v-2a3 3 0 0 0-3-3H10v5"/><circle cx="6.8" cy="11" r="1.6"/>',
@@ -195,6 +196,7 @@ function vazio() {
     checklist: { entrada: [...CHK_ENTRADA], saida: [...CHK_SAIDA] },
     hospedes: {},
     casas: [], leiloes: [], cv: null, // compra, reforma e venda: quem cuida é o casas.js
+    modelos3d: {}, // pedido do modelo 3D de cada casa: id do imóvel -> o que a pessoa contou e quando pediu
   };
 }
 function rng(seed) { return () => { seed |= 0; seed = seed + 0x6D2B79F5 | 0; let t = Math.imul(seed ^ seed >>> 15, 1 | seed); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
@@ -288,6 +290,7 @@ function migrar(s) {
   if (!Array.isArray(out.mensagens)) out.mensagens = base.mensagens;
   out.checklist = { entrada: Array.isArray(s.checklist?.entrada) ? s.checklist.entrada : base.checklist.entrada, saida: Array.isArray(s.checklist?.saida) ? s.checklist.saida : base.checklist.saida };
   if (!out.hospedes || typeof out.hospedes !== 'object') out.hospedes = {};
+  if (!out.modelos3d || typeof out.modelos3d !== 'object' || Array.isArray(out.modelos3d)) out.modelos3d = {};
   for (const r of out.reservas) { r.chkE ||= {}; r.chkS ||= {}; r.msgs ||= []; r.status ||= 'confirmada'; }
   for (const c of out.contas) c.pagos ||= {};
   for (const im of out.imoveis) if (!Array.isArray(im.calendarios)) im.calendarios = [];
@@ -1184,7 +1187,7 @@ function preencher(texto, r) {
 
 /* ---------- peças da interface ---------- */
 const ui = { aba: 'inicio', mes: mesDe(hoje()), finMes: mesDe(hoje()), resSeg: 'proximas', tarTipo: '', busca: '', calScroll: null, vCasa: null, vSub: 'resumo', vFiltro: '', vLote: null, vLeilao: 'lista', vCalc: null };
-const ABAS = ['inicio', 'calendario', 'reservas', 'tarefas', 'financeiro', 'ajustes'];
+const ABAS = ['inicio', 'calendario', 'reservas', 'tarefas', 'financeiro', 'modelo3d', 'ajustes'];
 /* Duas áreas no mesmo painel: temporada (as abas de sempre) e compra e venda (abas que começam com "v-"). */
 const K_AREA = 'painel:area', K_VENDAS = 'painel:vendas';
 /* A área de compra e venda fica escondida de quem usa o painel de temporada. Ela só
@@ -1610,7 +1613,73 @@ function viewAjustes() {
 }
 
 /* ---------- render ---------- */
-const VIEWS = { inicio: viewInicio, calendario: viewCalendario, reservas: viewReservas, tarefas: viewTarefas, financeiro: viewFinanceiro, ajustes: viewAjustes };
+/* ---------- modelo 3D: presente de quem assina ----------
+   Cada plano dá um modelo 3D por casa do plano (1, 5, 10 ou todas). A pessoa já pode contar como é cada casa durante os dias
+   grátis; o pedido só vai para a equipe (pelo WhatsApp) depois da 1ª mensalidade paga. Entrega em até 2 dias úteis. */
+const M3D_EXTERNAS = [['piscina', 'Piscina'], ['area-gourmet', 'Área gourmet ou churrasqueira'], ['varanda', 'Varanda ou deck'], ['jardim', 'Jardim ou quintal'], ['garagem', 'Garagem'], ['vista', 'Vista para mar, lago ou montanha']];
+const M3D_VALOR = 479.9;
+function pago3d() { // a 1ª mensalidade já entrou?
+  if (S.exemplo || !liberado()) return false;
+  const a = assinaturaAuto();
+  if (a) return (a.pagas || 0) >= 1;
+  return !LIC.ate || LIC.ate > addDias(hoje(), 20); // sem assinatura no cartão: liberação paga por Pix ou antiga
+}
+const cotaM3d = () => (S.exemplo ? 0 : Number.isFinite(LIC.n) ? LIC.n : 255);
+const diasUteis = (d, n) => { let x = parse(d); while (n > 0) { x.setDate(x.getDate() + 1); if (x.getDay() !== 0 && x.getDay() !== 6) n--; } return iso(x); };
+const m3dDe = id => S.modelos3d[id] || {};
+const m3dPronto = m => !!(m.quartos && m.banheiros && m.andares);
+function viewModelo3d() {
+  const pago = pago3d(), cota = cotaM3d(), casas = S.imoveis, ate = LIC.ate || '', a = assinaturaAuto();
+  if (!pago && a && Date.now() - (a.visto || 0) > 20000) setTimeout(() => olharAssinatura({ forcar: true }), 0); // pagou agora? a aba confere na hora
+  const dias = ate && ate >= hoje() ? Math.round((parse(ate) - parse(hoje())) / 864e5) : 0; // a 1ª cobrança cai no último dia grátis (LIC.ate), como mostra o checkout
+  const topo = `<section class="bloco m3d-topo"><div class="m3d-selo">${ic('cubo')}</div>
+    <h2>O modelo 3D da sua casa, de presente</h2>
+    <p class="calmo">Uma maquete 3D fiel à planta, para mostrar a casa no seu anúncio, no WhatsApp e no Instagram. Vale R$ ${din(M3D_VALOR).replace('R$', '').trim()} e vem com o seu plano: ${cota >= 255 ? 'um para cada casa' : cota === 1 ? '1 modelo' : `${cota} modelos, um por casa`}.</p>
+    ${S.exemplo ? '<p class="dica">No exemplo dá para ver como funciona. O modelo é das suas casas, quando o seu painel estiver liberado.</p>'
+      : pago ? '<p class="m3d-ok">' + ic('check') + 'Liberado. Conte como é cada casa e toque em Pedir o modelo. Entregamos em até 2 dias úteis.</p>'
+      : `<p class="m3d-espera">${ic('cadeado')}Libera com a 1ª mensalidade${dias ? `, em ${dias === 1 ? '1 dia' : `${dias} dias`} (${dataBR(ate)})` : ''}. Já dá para ir contando como é cada casa.</p>`}
+  </section>`;
+  if (!casas.length) return cabeca('Modelo 3D', 'Um por casa do seu plano.') + topo + bloco('Suas casas', `<p class="calmo">Cadastre a sua casa primeiro. Depois é só contar como ela é.</p><div class="botoes"><button class="btn" type="button" data-a="novo-imovel">${ic('mais')}Cadastrar imóvel</button></div>`);
+  const itens = casas.map((im, k) => {
+    const m = m3dDe(im.id), dentro = k < cota;
+    const est = !dentro ? ['fora', 'Fora do seu plano'] : m.entregueEm ? ['ok', `Entregue em ${dataBR(m.entregueEm)}`] : m.pedidoEm ? ['pedido', `Pedido em ${dataBR(m.pedidoEm)} · entrega até ${dataBR(diasUteis(m.pedidoEm, 2))}`] : m3dPronto(m) ? ['pronto', pago ? 'Pronto para pedir' : 'Informações prontas'] : ['falta', 'Falta contar como é a casa'];
+    const botoes = !dentro ? `<button class="btn-mini" type="button" data-a="mais-imoveis">Mudar de plano</button>`
+      : m.entregueEm ? `<button class="btn-mini" type="button" data-a="m3d-pedir" data-id="${im.id}">${ic('balao')}Falar sobre este modelo</button>`
+      : `<button class="btn-mini" type="button" data-a="m3d-form" data-id="${im.id}">${ic('lapis')}${m3dPronto(m) ? 'Editar' : 'Contar como é'}</button>`
+        + (m.pedidoEm ? `<button class="btn-mini" type="button" data-a="m3d-recebi" data-id="${im.id}">${ic('check')}Já recebi</button>`
+          : `<button class="btn-mini ${pago && m3dPronto(m) ? 'btn-forte' : ''}" type="button" data-a="m3d-pedir" data-id="${im.id}" ${pago && m3dPronto(m) ? '' : 'disabled'}>${ic('balao')}Pedir o modelo</button>`);
+    return `<li class="m3d-casa m3d-${est[0]}"><div class="m3d-linha"><span class="item-ic">${ic('casa')}</span><span class="item-txt"><span class="item-t">${esc(im.nome)}</span><span class="item-s">${est[1]}</span></span></div><div class="botoes">${botoes}</div></li>`;
+  }).join('');
+  return cabeca('Modelo 3D', 'Um por casa do seu plano.') + topo
+    + bloco('Suas casas', `<ul class="lista m3d-lista">${itens}</ul>`)
+    + bloco('O que vamos pedir no WhatsApp', `<p class="calmo">Para o modelo ficar fiel, tenha à mão: a planta da casa ou um desenho com as medidas, fotos de cada cômodo, da fachada e da área externa, e se puder um vídeo curto andando pela casa. Quem não tem planta manda as fotos e as medidas aproximadas, e a gente ajuda.</p>`);
+}
+function formModelo3d(id) {
+  const im = S.imoveis.find(x => x.id === id); if (!im) return;
+  const m = m3dDe(id), num = (n, rot, max) => campo(rot, `<input name="${n}" type="number" inputmode="numeric" min="0" max="${max}" value="${esc(m[n] ?? '')}">`);
+  folha(`Modelo 3D: ${esc(im.nome)}`, `
+    <p class="calmo">Conte como é a casa. A gente usa isso junto com a planta e as fotos que você manda no WhatsApp.</p>
+    <div class="duas-campos">${num('quartos', 'Quartos', 40)}${num('banheiros', 'Banheiros', 40)}</div>
+    <div class="duas-campos">${num('andares', 'Andares', 6)}${num('area', 'Área construída (m², aproximada)', 5000)}</div>
+    <fieldset class="campo"><legend>Área externa</legend><div class="chips">${M3D_EXTERNAS.map(([v, r]) => `<label class="opc chip"><input type="checkbox" name="externas" value="${v}" ${(m.externas || []).includes(v) ? 'checked' : ''}><span>${r}</span></label>`).join('')}</div></fieldset>
+    <fieldset class="campo"><legend>Você tem a planta da casa?</legend><div class="chips">${radios('planta', [['sim', 'Tenho a planta'], ['desenho', 'Tenho um desenho com medidas'], ['nao', 'Não tenho']], m.planta || '', 'chip')}</div></fieldset>
+    ${campo('Algo mais que a gente deve saber?', `<textarea name="obs" rows="3" maxlength="600" placeholder="Ex.: mezanino, suíte com hidromassagem, a casa tem dois blocos">${esc(m.obs || '')}</textarea>`)}`,
+  { botao: 'Guardar', enviar: fd => {
+    const n = k => Math.max(0, Math.min(5000, Math.round(Number(fd.get(k)) || 0)));
+    if (!n('quartos') || !n('banheiros') || !n('andares')) { erro('Preencha quartos, banheiros e andares.'); return false; }
+    mudar(() => { S.modelos3d[id] = { ...m, quartos: n('quartos'), banheiros: n('banheiros'), andares: n('andares'), area: n('area') || '', externas: fd.getAll('externas').map(String).slice(0, 10), planta: String(fd.get('planta') || ''), obs: String(fd.get('obs') || '').trim().slice(0, 600) }; }, 'Guardado', false);
+  } });
+}
+function pedirModelo3d(id) {
+  const im = S.imoveis.find(x => x.id === id), m = m3dDe(id); if (!im) return;
+  const plano = PIX.casas.find(x => x.n >= (LIC.n || 1));
+  const ext = (m.externas || []).map(v => (M3D_EXTERNAS.find(x => x[0] === v) || [, v])[1]).join(', ') || 'nenhuma';
+  const txt = m.entregueEm ? `Olá! Quero falar sobre o modelo 3D da casa "${im.nome}" (conta ${nuvem?.email || ''}).`
+    : `Olá! Quero o meu modelo 3D da casa "${im.nome}".\nConta: ${nuvem?.email || ''}${plano ? ` · plano ${plano.nome}` : ''}\nQuartos: ${m.quartos} · Banheiros: ${m.banheiros} · Andares: ${m.andares}${m.area ? ` · Área: ${m.area} m²` : ''}\nÁrea externa: ${ext}\nPlanta: ${{ sim: 'tenho a planta', desenho: 'tenho um desenho com medidas', nao: 'não tenho' }[m.planta] || 'não informado'}${m.obs ? `\nObs.: ${m.obs}` : ''}\nVou mandar a planta e as fotos aqui.`;
+  window.open(whatsPix(txt), '_blank', 'noopener');
+  if (!m.pedidoEm && !m.entregueEm) mudar(() => { S.modelos3d[id] = { ...m, pedidoEm: hoje() }; }, 'Pedido aberto no WhatsApp. Mande a planta e as fotos por lá.', false);
+}
+const VIEWS = { inicio: viewInicio, calendario: viewCalendario, reservas: viewReservas, tarefas: viewTarefas, financeiro: viewFinanceiro, modelo3d: viewModelo3d, ajustes: viewAjustes };
 const FAB = { inicio: ['Nova reserva', 'nova-reserva'], calendario: ['Nova reserva', 'nova-reserva'], reservas: ['Nova reserva', 'nova-reserva'], tarefas: ['Nova tarefa', 'nova-tarefa'], financeiro: ['Anotar despesa', 'nova-despesa'] };
 function aplicarTema(t = S.perfil.tema) {
   const r = document.documentElement;
@@ -1713,7 +1782,7 @@ const dataLonga = d => { const x = parse(d); return `${x.getDate()} de ${MESES[x
 const plurImoveis = n => (n >= 255 ? 'quantos imóveis quiser' : `${n} ${n === 1 ? 'imóvel' : 'imóveis'}`);
 /* Termos e condições (termos.html). A data é a da versão do texto: mudou lá, mude aqui, e o painel pede o aceite de novo.
    O aceite fica guardado com os dados do painel (vai junto no backup e na nuvem) e é repetido na mensagem do pagamento. */
-const TERMOS_V = '2026-12-19b'; // 2026-12-19a: conta obrigatória e chave de recuperação (cláusulas 3, 10, 11 e 13). 2026-12-18a: planos por casas com dias grátis (cláusulas 5 a 7). 2026-12-16b: a promoção de fim de ano com cartão. 2026-12-15d: a conta com e-mail e senha (o que o servidor guarda e por que a senha não tem como ser recuperada)
+const TERMOS_V = '2026-12-19c'; // 2026-12-19a: conta obrigatória e chave de recuperação (cláusulas 3, 10, 11 e 13). 2026-12-18a: planos por casas com dias grátis (cláusulas 5 a 7). 2026-12-16b: a promoção de fim de ano com cartão. 2026-12-15d: a conta com e-mail e senha (o que o servidor guarda e por que a senha não tem como ser recuperada)
 const aceitou = () => S.termos?.v === TERMOS_V;
 const aceitar = () => { S.termos = { v: TERMOS_V, em: hoje(), ts: Date.now() }; salvar(); };
 const linkTermos = (txt = 'termos e condições') => `<a class="link" href="termos.html" target="_blank" rel="noopener">${txt}</a>`;
@@ -2002,12 +2071,12 @@ function assinaturaAuto() {
 }
 function guardarAssinatura(o) {
   lsGravar(K_ASSINA, o ? JSON.stringify(o) : null);
-  const leve = o ? { id: o.id, pid: o.pid, plano: o.plano, ...(o.estado ? { estado: o.estado } : {}) } : null; // na conta vai só o necessário para conferir
+  const leve = o ? { id: o.id, pid: o.pid, plano: o.plano, ...(o.estado ? { estado: o.estado } : {}), ...(o.pagas ? { pagas: o.pagas } : {}) } : null; // na conta vai só o necessário para conferir
   if (S.exemplo || mesmo(S.assinaAuto || null, leve)) return;
   if (leve) S.assinaAuto = leve; else delete S.assinaAuto;
   salvar();
 }
-const repintarAssinatura = () => { if (S.boasVindas || S.exemplo || dlg.open) return; if (ui.aba === 'ajustes' || travado()) render(); };
+const repintarAssinatura = () => { if (S.boasVindas || S.exemplo || dlg.open) return; if (ui.aba === 'ajustes' || ui.aba === 'modelo3d' || travado()) render(); };
 async function olharAssinatura({ forcar = false } = {}) {
   clearTimeout(asg.timer); asg.timer = 0;
   const a = assinaturaAuto();
@@ -2019,7 +2088,7 @@ async function olharAssinatura({ forcar = false } = {}) {
   try {
     const r = await api(`/assinatura?id=${encodeURIComponent(a.id)}`, { aceitar: [404] });
     if (r.status === 404) { guardarAssinatura(null); repintarAssinatura(); return; }
-    guardarAssinatura({ ...a, estado: r.situacao || a.estado, proxima: r.proxima || '', visto: Date.now() });
+    guardarAssinatura({ ...a, estado: r.situacao || a.estado, proxima: r.proxima || '', pagas: Number.isFinite(r.pagas) ? r.pagas : a.pagas || 0, visto: Date.now() });
     if (a.pedido && r.situacao === 'ativa') { pg.vezes = 0; olharPedido(); } // cartão cadastrado: o código do mês grátis pode sair
     if (r.codigo) { // código novo, de uma cobrança aprovada: só entra se der mais tempo e não tirar imóvel
       const novo = await codigoVale(S.pid, r.codigo);
@@ -3287,6 +3356,9 @@ const ACOES = {
 
   'novo-imovel': () => formImovel(),
   'editar-imovel': b => formImovel(idDe(b)),
+  'm3d-form': b => formModelo3d(idDe(b)),
+  'm3d-pedir': b => { if (pago3d()) pedirModelo3d(idDe(b)); },
+  'm3d-recebi': b => { const id = idDe(b); mudar(() => { S.modelos3d[id] = { ...m3dDe(id), entregueEm: hoje() }; }, 'Que bom! O modelo está guardado como entregue.', false); },
   'excluir-imovel': b => {
     const im = imovelPor(idDe(b)); if (!im) return;
     const n = S.reservas.filter(r => r.imovel === im.id).length;

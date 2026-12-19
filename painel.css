@@ -130,7 +130,7 @@ kbd { font: 500 .72rem var(--f-body); border: 1px solid var(--line-2); border-ra
 }
 .abas {
   position: fixed; left: 0; right: 0; bottom: 0; z-index: 20;
-  display: grid; grid-template-columns: repeat(5, 1fr);
+  display: grid; grid-auto-flow: column; grid-auto-columns: 1fr;
   padding-left: max(4px, env(safe-area-inset-left, 0px)); padding-right: max(4px, env(safe-area-inset-right, 0px));
   padding-bottom: env(safe-area-inset-bottom, 0px);
   background: color-mix(in srgb, var(--bg) 90%, transparent);
@@ -1150,3 +1150,19 @@ body:not(.area-v) .nav-v, body.area-v .nav-t { display: none; }
 
 /* modo automático: a liberação vem da conta, sem colar código */
 .pg-corpo.auto .pg-depois { display: none; }
+
+/* modelo 3D */
+.m3d-topo h2 { font: 400 26px/1.15 var(--f-display); line-height: 1.15; margin: 10px 0 6px; }
+.m3d-selo { width: 44px; height: 44px; border-radius: 12px; display: grid; place-items: center; background: var(--surface-2); }
+.m3d-selo .ic { width: 24px; height: 24px; }
+.m3d-ok, .m3d-espera { display: flex; gap: 8px; align-items: flex-start; margin-top: 12px; font-weight: 500; }
+.m3d-ok .ic, .m3d-espera .ic { width: 18px; height: 18px; flex: none; margin-top: 2px; }
+.m3d-lista .m3d-casa { padding: 12px 0; border-bottom: 1px solid var(--line); }
+.m3d-lista .m3d-casa:last-child { border-bottom: 0; }
+.m3d-linha { display: flex; gap: 12px; align-items: center; }
+.m3d-casa .botoes { margin-top: 10px; padding-left: 48px; }
+.m3d-fora .item-t { opacity: .6; }
+.btn-mini.btn-forte { background: var(--ink); color: var(--bg); border-color: var(--ink); }
+.btn-mini[disabled] { opacity: .45; cursor: not-allowed; }
+.duas-campos { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+@media (max-width: 380px) { .abas a span { font-size: 10.5px; } }

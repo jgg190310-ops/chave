@@ -524,7 +524,7 @@ async function checkoutLP(req, env) {
     throw new Falha(402, (RECUSAS.find(([r]) => r.test(det)) || [0, 'O cartão não passou. Confira os dados ou tente outro cartão.'])[1]);
   }
   const codigo = await emitirLicenca(env, pid, n, ate);
-  await instancia(env, `assinatura:${id}`).guardar({ pid, plano: c.plano, valor, meses: 1, n, ate, codigoAte: ate, codigo, mpAssinatura: String(mp.id), status: mp.status === 'authorized' ? 'ativa' : 'aberta', criado: Date.now(), casas: true, origem: 'lp', ...(teste ? { teste: true } : {}) });
+  await instancia(env, `assinatura:${id}`).guardar({ pid, plano: c.plano, valor, meses: 1, n, ate, codigoAte: ate, codigo, mpAssinatura: String(mp.id), status: mp.status === 'authorized' ? 'ativa' : 'aberta', criado: Date.now(), casas: true, origem: 'lp', oferta: c.oferta === '3d' ? '3d' : 'base', ...(teste ? { teste: true } : {}) });
   await instancia(env, `painel:${pid}`).guardar({ codigo, n, ate, em: Date.now() });
   return { assinatura: id, codigo, ate, dias, plano: c.plano, valor };
 }
@@ -753,7 +753,7 @@ async function rota(req, env) {
       await caixa.guardar({ buscado: Date.now() });
       try { a = await conferirAssinatura(env, id, a); } catch (e) { /* tenta de novo na próxima pergunta */ }
     }
-    return json(req, env, { situacao: a.status, plano: a.plano, valor: a.valor, meses: a.meses, proxima: a.proxima || '', ate: a.codigoAte || a.ate, codigo: a.codigo || '', url: a.status === 'aberta' ? a.url : '' });
+    return json(req, env, { situacao: a.status, plano: a.plano, valor: a.valor, meses: a.meses, pagas: (a.aplicados || []).length, proxima: a.proxima || '', ate: a.codigoAte || a.ate, codigo: a.codigo || '', url: a.status === 'aberta' ? a.url : '' });
   }
 
   // O aviso do Mercado Pago só diz "olhe o pagamento tal": o que vale é a consulta feita aqui, com o token do vendedor.

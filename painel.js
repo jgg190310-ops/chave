@@ -3420,7 +3420,7 @@ const ACOES = {
   'entrar-conta': () => formEntrarConta(),
   'trocar-senha': async b => { if (!nuvem?.email || b.disabled) return; b.disabled = true; await sincronizar(); b.disabled = false; formTrocarSenha(); },
   reentrar: formReentrar,
-  'ver-senha': b => { for (const el of $$('input[name^="senha"]', b.closest('form'))) el.type = b.checked ? 'text' : 'password'; },
+  'ver-senha': b => { for (const el of $$('input[name^="senha"]', b.closest('form'))) { el.type = b.checked ? 'text' : 'password'; if (b.checked) { const x = el.value; el.value = ''; el.value = x; } } }, // senha forte do iPhone só aparece com o valor regravado
   'sair-conta': b => pedirSaida(b),
   'ver-codigo': () => verCodigo(),
   'copiar-codigo': () => copiar(fmtCodigo(nuvem?.codigo), 'Código copiado'),

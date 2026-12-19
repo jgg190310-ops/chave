@@ -729,7 +729,7 @@ async function pedirSaida(b) {
   const emDia = tudoNaConta();
   const falta = nuvem.pausa ? 'A senha da conta mudou em outro aparelho e este não sincroniza desde então. <b>Se sair agora, o que foi anotado aqui depois disso se perde.</b> Para não perder, volte e toque em Entrar de novo.'
     : `As últimas mudanças deste aparelho ainda não subiram para a conta${nuvem.erro ? ` (${esc(nuvem.erro)})` : ''}. <b>Se sair agora, elas se perdem.</b>`;
-  confirmar('Sair da conta neste aparelho?', emDia ? 'O painel sai deste aparelho e continua guardado na conta. Para voltar, você entra com o e-mail e a senha. <b>Se não lembra a senha, troque antes de sair:</b> depois não tem como recuperar.' : falta,
+  confirmar('Sair da conta neste aparelho?', emDia ? 'O painel sai deste aparelho e continua guardado na conta. Para voltar, você entra com o e-mail e a senha. <b>Confira se você tem a senha ou a chave de recuperação</b> antes de sair: sem nenhuma das duas, não dá para entrar de novo.' : falta,
     emDia ? 'Sair' : 'Sair mesmo assim', async () => {
       if (emDia) { await sincronizar(); if (nuvem && !tudoNaConta()) return pedirSaida(); }
       if (nuvem) { sairDaConta(); toast('Você saiu da conta neste aparelho.'); } else render();
@@ -1199,11 +1199,10 @@ function primeiroPasso() {
   const passos = [
     ['Cadastre o seu imóvel', 'Nome, diária e os horários de entrada e saída.', false],
     ['Ligue o Airbnb e o Booking', 'Você cola o link do calendário de cada anúncio, uma vez. As reservas entram sozinhas e o painel monta o calendário, os alertas e o financeiro.', false],
-    ['Crie a sua conta', 'Com e-mail e senha, o painel fica guardado e abre em qualquer celular ou computador.', !!nuvem],
   ];
   const agora = passos.findIndex(x => !x[2]);
   return `<section class="passo passos-ini"><h2>Vamos deixar o painel pronto</h2>
-    <p class="passos-sub">São três passos. O primeiro leva um minuto.</p>
+    <p class="passos-sub">São dois passos. O primeiro leva um minuto.</p>
     <ol class="passos-lista">${passos.map(([t, d, feito], k) => `<li class="${feito ? 'feito' : k === agora ? 'agora' : 'depois'}"><span class="passos-n" aria-hidden="true">${feito ? ic('check') : k + 1}</span><div><b>${t}</b><span>${d}</span>${k === agora && k === 0 ? `<button class="btn" type="button" data-a="novo-imovel">${ic('mais')}Cadastrar imóvel</button>` : ''}</div></li>`).join('')}</ol></section>`;
 }
 function itemReserva(r, comImovel = true) {
@@ -1246,7 +1245,7 @@ function viewPrecisaConta() {
 /* ---------- boas-vindas ---------- */
 const MARCA_SVG = '<svg viewBox="0 0 32 32"><rect width="32" height="32" rx="7.2" class="marca-bg"/><g transform="translate(4.125 3.94) scale(.04637)"><path class="marca-casa" d="M96 232 256 96l160 136v168a26 26 0 0 1-26 26H122a26 26 0 0 1-26-26Z"/><g class="marca-fura"><circle cx="256" cy="232" r="40"/><path d="M256 272v120M256 332h40M256 384h32"/></g></g></svg>';
 function viewBoasVindas() {
-  const preco = `R$ ${PIX.preco} por imóvel para liberar e R$ ${numP(PIX.planos[0].valor)} por mês, por Pix ou cartão`;
+  const preco = `${diasGratis()} dias grátis, depois a partir de R$ ${numP(PIX.casas[0].valor)} por mês, pelo número de casas`;
   if (areaV()) return CV.intro(preco, MARCA_SVG);
   return `<section class="bv intro bv-t">
     <div class="intro-topo">
@@ -1293,7 +1292,7 @@ function viewBoasVindas() {
       <ol class="intro-passos">
         <li><span><b>Veja o exemplo.</b> Duas casas inventadas, com meses de reservas, para você mexer à vontade.</span></li>
         <li><span><b>Crie a sua conta.</b> Com e-mail e senha, depois cadastre a casa e traga as reservas do Airbnb e do Booking.</span></li>
-        <li><span><b>Libere o painel.</b> ${esc(preco)}.</span></li>
+        <li><span><b>Escolha o plano.</b> ${esc(preco)}.</span></li>
       </ol>
       <div class="bv-botoes">
         <button class="btn largo" type="button" data-a="criar-conta-inicio">Criar minha conta</button>
@@ -1632,7 +1631,7 @@ const PIX = {
 const centavos = v => Math.round(v * 100);
 const dinP = v => (centavos(v) % 100 ? din(v) : din0(v)); // preço: "R$ 150" quando é redondo, "R$ 49,90" quando tem centavos
 const numP = v => dinP(v).replace(/^R\$\s*/, '');        // o mesmo, sem o R$
-const porCasas = () => (infoServidor && infoServidor.ok ? !!infoServidor.casas : PIX.modelo === 'casas'); // o servidor manda; sem resposta dele, o painel mostra o modelo que conhece
+const porCasas = () => true; // desde 19/12 o Chave vende só os planos por casas (sem o servidor, o pagamento cai no Pix de 1 mês)
 const diasGratis = () => (infoServidor && infoServidor.ok ? infoServidor.diasGratis || 0 : PIX.diasGratis);
 const planoCasas = id => PIX.casas.find(x => x.id === id) || null;
 const casasMinimo = () => PIX.casas.find(x => x.n >= Math.max(1, S.imoveis.length)) || PIX.casas[PIX.casas.length - 1];
@@ -1692,7 +1691,7 @@ const dataLonga = d => { const x = parse(d); return `${x.getDate()} de ${MESES[x
 const plurImoveis = n => (n >= 255 ? 'quantos imóveis quiser' : `${n} ${n === 1 ? 'imóvel' : 'imóveis'}`);
 /* Termos e condições (termos.html). A data é a da versão do texto: mudou lá, mude aqui, e o painel pede o aceite de novo.
    O aceite fica guardado com os dados do painel (vai junto no backup e na nuvem) e é repetido na mensagem do pagamento. */
-const TERMOS_V = '2026-12-18a'; // a: planos por casas com dias grátis (cláusulas 5 a 7). 2026-12-16b: a promoção de fim de ano com cartão. 2026-12-15d: a conta com e-mail e senha (o que o servidor guarda e por que a senha não tem como ser recuperada)
+const TERMOS_V = '2026-12-19a'; // 2026-12-19a: conta obrigatória e chave de recuperação (cláusulas 3, 10, 11 e 13). 2026-12-18a: planos por casas com dias grátis (cláusulas 5 a 7). 2026-12-16b: a promoção de fim de ano com cartão. 2026-12-15d: a conta com e-mail e senha (o que o servidor guarda e por que a senha não tem como ser recuperada)
 const aceitou = () => S.termos?.v === TERMOS_V;
 const aceitar = () => { S.termos = { v: TERMOS_V, em: hoje(), ts: Date.now() }; salvar(); };
 const linkTermos = (txt = 'termos e condições') => `<a class="link" href="termos.html" target="_blank" rel="noopener">${txt}</a>`;
@@ -2225,7 +2224,7 @@ function viewTrava() {
     </div>`;
   return `<div class="trava-caixa pg">
     ${corpoPagar(modo, false, cab)}
-    <div class="trava-pe">${S.imoveis.length ? `<button class="btn-mini" type="button" data-a="backup">${ic('baixar')}Baixar backup</button>` : ''}<button class="btn-mini" type="button" data-a="carregar-exemplo">Voltar ao exemplo</button><button class="btn-mini" type="button" data-a="entrar-conta">${ic('usuario')}Já tenho conta</button></div>
+    <div class="trava-pe">${S.imoveis.length ? `<button class="btn-mini" type="button" data-a="backup">${ic('baixar')}Baixar backup</button>` : ''}<button class="btn-mini" type="button" data-a="carregar-exemplo">Voltar ao exemplo</button>${nuvem?.email ? `<button class="btn-mini" type="button" data-a="sair-conta">${ic('sai')}Sair da conta</button>` : ''}</div>
   </div>`;
 }
 /* chamada quando alguém tenta passar do limite: mostra o preço do que falta */
@@ -2248,7 +2247,7 @@ function folhaMais() {
 /* renovar antes de vencer (pelo aviso do Início ou pelos Ajustes): o período novo começa quando o atual termina */
 function folhaRenovar() {
   folha('Renovar a mensalidade', `<div class="pg pg-cartao">
-      ${precoPagar(numP(PIX.planos[0].valor), 'por mês')}
+      ${precoPagar(numP((PIX.casas.find(x => x.n >= (LIC.n || 1)) || PIX.casas[0]).valor), 'por mês')}
       <p class="pg-sub">A mensalidade deste painel está paga até ${dataLonga(LIC.ate)}. Renovando agora, o período novo começa quando este terminar.</p>
       ${corpoPagar('renovar', true)}
     </div>`, { attrs: 'data-form="liberar"', refazer: folhaRenovar, rodape: `<footer class="folha-pe"><button class="btn btn-sec largo" type="button" data-a="fechar">Agora não</button></footer>` });
@@ -2775,7 +2774,7 @@ function previaICS(f) {
 /* ---------- conta: telas ---------- */
 function blocoNuvem() {
   if (!nuvem) {
-    return bloco('Sua conta', `<p class="calmo">Hoje o painel fica só neste aparelho. Crie a sua conta para entrar com e-mail e senha em qualquer celular ou computador, não perder nada se trocar de aparelho${infoServidor?.ia ? ', ganhar o link que fecha as datas no Airbnb e no Booking e receber o resumo do dia escrito pela IA' : ' e ganhar o link que fecha as datas no Airbnb e no Booking'}.</p>
+    return bloco('Sua conta', `<p class="calmo">No seu painel, você entra com e-mail e senha em qualquer celular ou computador e não perde nada se trocar de aparelho${infoServidor?.ia ? '. Ele também fecha as datas no Airbnb e no Booking e escreve o resumo do dia com IA' : '. Ele também fecha as datas no Airbnb e no Booking'}.</p>
       <p class="nota-ic">${ic('cadeado')}<span>Os dados vão cifrados com a sua senha. Nem quem cuida do servidor consegue ler.</span></p>
       <div class="botoes">${S.exemplo ? '' : `<button class="btn" type="button" data-a="criar-conta">${ic('usuario')}Criar conta</button>`}<button class="btn btn-sec" type="button" data-a="entrar-conta">${ic('chave')}Já tenho conta</button></div>
       ${S.exemplo ? '<p class="dica">Para criar a conta com os seus dados, toque antes em Começar o meu painel.</p>' : ''}`);
@@ -3410,7 +3409,7 @@ const ACOES = {
       irPara(inicioDaArea());
     };
     // saindo do exemplo: quem ainda não liberou este aparelho fica sabendo que o próximo passo é o pagamento
-    if (S.exemplo) return confirmar('Começar o seu painel?', `O exemplo some e o painel fica vazio, pronto para os seus imóveis.${licAparelho()?.codigo ? '' : ` O próximo passo é a liberação: R$&nbsp;${PIX.preco} por imóvel + R$&nbsp;${numP(PIX.planos[0].valor)} por mês, por Pix ou cartão.`}`, 'Começar o meu painel', zerar, '');
+    if (S.exemplo) return confirmar('Começar o seu painel?', `O exemplo some e o painel fica vazio, pronto para os seus imóveis.${licAparelho()?.codigo ? '' : ` Depois você cria a sua conta e escolhe o plano: ${diasGratis()} dias grátis, e depois a partir de R$&nbsp;${numP(PIX.casas[0].valor)} por mês, pelo número de casas.`}`, 'Começar o meu painel', zerar, '');
     confirmar('Apagar tudo e começar do zero?', `Imóveis, reservas, tarefas${vendasLigada() ? ', despesas, casas à venda e leilões' : ' e despesas'} somem deste aparelho${nuvem ? ', da sua conta e dos outros aparelhos que estão nela' : ''}. Baixe um backup antes, se quiser guardar.`, 'Apagar tudo', zerar);
   },
 
@@ -3525,7 +3524,12 @@ if (document.fonts?.ready) document.fonts.ready.then(() => { if (ui.aba === 'cal
   pronto = true;
   if (!S.boasVindas) await salvar(); // regrava nas duas cópias (e testa se o navegador deixa)
   await conferirLicenca();
+  const q = new URLSearchParams(location.search), planoQ = q.get('plano'), abrirCriar = q.has('criar'), abrirEntrar = q.has('entrar');
+  if (planoCasas(planoQ)) ui.casas = planoQ;
   render();
+  if (['criar', 'entrar', 'plano'].some(k => q.has(k))) { for (const k of ['criar', 'entrar', 'plano']) q.delete(k); history.replaceState(null, '', location.pathname + (q.toString() ? '?' + q : '') + location.hash); }
+  if (abrirCriar && S.boasVindas) formCriarConta({ inicio: true });
+  else if (abrirEntrar && S.boasVindas) formEntrarConta();
   lerConvite();
   lerLiberacao();
   lerPago();

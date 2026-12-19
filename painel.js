@@ -461,7 +461,22 @@ async function chaveDoRec(email, rk) {
   const d = new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(`painel:rec:${email}:${rk}`)));
   return crypto.subtle.importKey('raw', d, 'AES-GCM', false, ['encrypt', 'decrypt']);
 }
-const pacoteRec = async (email, mestre, rk, chaveConta) => ({ rec: await cifrar(mestre, await chaveDoRec(email, rk)), recK: await cifrar(rk, chaveConta) });
+/* Cópia do suporte: a mesma chave de recuperação fechada com a chave pública do suporte da Chave (ECDH P-256, recAdm). Só o
+   arquivo da chave mestra, guardado fora do servidor e do GitHub, abre. Serve para quem perdeu a senha e a chave: o suporte
+   confere quem é pelo WhatsApp e manda a chave. A mesma conta está no checkout da landing (comecar/index.html). */
+const ADM_PUB = { kty: 'EC', crv: 'P-256', x: 'WkhPwj_Tfnk8sabGeUzfu_IY35aFhU0TFLPLZsAsX7w', y: 'NLQ3yWR3DEfH8q3ZuDd2EeSkocBGxNHjnaJEd5eGnNQ' };
+async function copiaSuporte(email, rk) {
+  try {
+    const pub = await crypto.subtle.importKey('jwk', ADM_PUB, { name: 'ECDH', namedCurve: 'P-256' }, false, []);
+    const eph = await crypto.subtle.generateKey({ name: 'ECDH', namedCurve: 'P-256' }, true, ['deriveBits']);
+    const bits = new Uint8Array(await crypto.subtle.deriveBits({ name: 'ECDH', public: pub }, eph.privateKey, 256));
+    const k = await crypto.subtle.importKey('raw', await crypto.subtle.digest('SHA-256', new Uint8Array([...new TextEncoder().encode('painel:adm:'), ...bits])), 'AES-GCM', false, ['encrypt']);
+    const iv = crypto.getRandomValues(new Uint8Array(12));
+    const ct = new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, k, new TextEncoder().encode(JSON.stringify({ e: email, k: rk }))));
+    return `a1.${b64(new Uint8Array(await crypto.subtle.exportKey('raw', eph.publicKey)))}.${b64(iv)}.${b64(ct)}`;
+  } catch (e) { return ''; } // navegador sem ECDH: segue sem a cópia (a chave da pessoa continua valendo)
+}
+const pacoteRec = async (email, mestre, rk, chaveConta) => ({ rec: await cifrar(mestre, await chaveDoRec(email, rk)), recK: await cifrar(rk, chaveConta), recAdm: await copiaSuporte(email, rk) });
 async function chaves() {
   const marca = marcaConta(nuvem);
   if (!chavesCache || chavesCache.marca !== marca) chavesCache = { marca, ...(nuvem.email ? await chavesDeEmail(nuvem.email, nuvem.mestre) : await chavesDe(nuvem.codigo)) };
@@ -626,6 +641,7 @@ async function passoSinc() {
     const r = await api(`/cofre/${k.id}?desde=${nuvem.versao || 0}`, { auth: k.auth, aceitar: [404] });
     if (!nuvem) return; // desligaram a nuvem no meio do caminho
     if (nuvem.email && r.status === 200 && 'recK' in r && nuvem.rec !== !!r.recK) { nuvem.rec = !!r.recK; guardarNuvem(); }
+    if (nuvem.email && r.status === 200 && r.recK && r.adm === false && !copiaFeita) { copiaFeita = true; darCopiaSuporte(r.recK).catch(() => { copiaFeita = false; }); }
     if (r.status === 404 && nuvem.versao > 0) throw Object.assign(new Error('Esta conta foi apagada da nuvem. Desligue este aparelho em Ajustes.'), { apagada: true });
     const versaoR = r.status === 404 ? 0 : r.versao;
     const remoto = r.dados ? JSON.parse(await decifrar(r.dados, k.chave)) : null;
@@ -672,6 +688,7 @@ async function entrarComEmail(email, senha, modo) {
   if (r.status === 429) throw new Error(MUITAS_SENHAS);
   const remoto = JSON.parse(await decifrar(r.dados, k.chave));
   nuvem = { email, mestre, versao: r.versao, ultimo: Date.now(), erro: '', rec: !!r.recK };
+  if (r.recK && r.adm === false && !copiaFeita) { copiaFeita = true; setTimeout(() => darCopiaSuporte(r.recK).catch(() => { copiaFeita = false; }), 0); }
   chavesCache = { marca: marcaConta(nuvem), ...k };
   lsGravar(K_AG, null);
   baseNuvem = remoto;
@@ -777,6 +794,11 @@ async function recuperarConta(email, rk, senha, modo) {
   guardarNuvem(); guardarBase();
   aplicarNoAparelho(modo === 'juntar' ? paraNuvem(migrar(arrumarMescla(mesclar(undefined, paraNuvem(S), remoto)))) : remoto);
   agendarSinc(300);
+}
+let copiaFeita = false;
+async function darCopiaSuporte(recK) { // conta criada antes da cópia do suporte: refaz o pacote com a mesma chave
+  const k = await chaves(), rk = await decifrar(recK, k.chave);
+  await api(`/cofre/${k.id}/rec`, { metodo: 'PUT', auth: k.auth, corpo: await pacoteRec(nuvem.email, nuvem.mestre, rk, k.chave) });
 }
 async function lerChaveRec() {
   const k = await chaves(), r = await api(`/cofre/${k.id}?desde=${nuvem.versao || 0}`, { auth: k.auth });
@@ -1691,7 +1713,7 @@ const dataLonga = d => { const x = parse(d); return `${x.getDate()} de ${MESES[x
 const plurImoveis = n => (n >= 255 ? 'quantos imóveis quiser' : `${n} ${n === 1 ? 'imóvel' : 'imóveis'}`);
 /* Termos e condições (termos.html). A data é a da versão do texto: mudou lá, mude aqui, e o painel pede o aceite de novo.
    O aceite fica guardado com os dados do painel (vai junto no backup e na nuvem) e é repetido na mensagem do pagamento. */
-const TERMOS_V = '2026-12-19a'; // 2026-12-19a: conta obrigatória e chave de recuperação (cláusulas 3, 10, 11 e 13). 2026-12-18a: planos por casas com dias grátis (cláusulas 5 a 7). 2026-12-16b: a promoção de fim de ano com cartão. 2026-12-15d: a conta com e-mail e senha (o que o servidor guarda e por que a senha não tem como ser recuperada)
+const TERMOS_V = '2026-12-19b'; // 2026-12-19a: conta obrigatória e chave de recuperação (cláusulas 3, 10, 11 e 13). 2026-12-18a: planos por casas com dias grátis (cláusulas 5 a 7). 2026-12-16b: a promoção de fim de ano com cartão. 2026-12-15d: a conta com e-mail e senha (o que o servidor guarda e por que a senha não tem como ser recuperada)
 const aceitou = () => S.termos?.v === TERMOS_V;
 const aceitar = () => { S.termos = { v: TERMOS_V, em: hoje(), ts: Date.now() }; salvar(); };
 const linkTermos = (txt = 'termos e condições') => `<a class="link" href="termos.html" target="_blank" rel="noopener">${txt}</a>`;
@@ -2879,7 +2901,7 @@ const campoEmail = (extra = '') => campo('E-mail', `<input name="email" type="em
 const emailFixo = () => `<input name="email" type="email" autocomplete="username" value="${esc(nuvem.email)}" readonly hidden>`; // para o navegador guardar a senha no e-mail certo
 const campoSenha = (rot, nome, auto, dica = '') => campo(rot, `<input name="${nome}" type="password" autocomplete="${auto}" autocapitalize="none" autocorrect="off" spellcheck="false" maxlength="100">`, dica);
 const MOSTRAR_SENHA = '<label class="marcar"><input type="checkbox" data-a="ver-senha"><span>Mostrar a senha</span></label>';
-const notaSenha = () => `<p class="nota-ic nota-senha">${ic('cadeado')}<span><b>Guarde bem a senha.</b> É ela que cifra os seus dados, então ninguém mais consegue ler. Se esquecer, você entra de novo com a chave de recuperação, que aparece logo depois de criar a conta.</span></p>`;
+const notaSenha = () => `<p class="nota-ic nota-senha">${ic('cadeado')}<span><b>Guarde bem a senha.</b> É ela que cifra os seus dados, então ninguém mais consegue ler. Se esquecer, você entra de novo com a chave de recuperação, que fica em Ajustes. Perdeu as duas? Chame no WhatsApp que a gente confere que a conta é sua e te manda a chave.</span></p>`;
 const enderecoPainel = () => (location.host + location.pathname).replace(/\/(index\.html)?$/, '');
 /* confere e-mail e senha nova de uma folha; devolve os dois ou mostra o que falta */
 function lerSenhaNova(fd, email) {
@@ -2942,14 +2964,14 @@ function verChaveRec(rk, nova = false) {
 }
 function formRecuperar() {
   const perguntar = S.imoveis.length > 0 && !S.exemplo && !S.boasVindas;
-  folhaConta('Esqueci a senha', `<p class="calmo">Use a chave de recuperação que apareceu quando você criou a conta e escolha uma senha nova. Os seus dados continuam todos lá.</p>
+  folhaConta('Esqueci a senha', `<p class="calmo">Coloque o seu e-mail, a chave de recuperação e uma senha nova. Os seus dados continuam todos lá. A chave fica no painel, em Ajustes, Sua conta. Não tem? Veja logo abaixo.</p>
     ${campoEmail('autofocus')}
     ${campo('Chave de recuperação', '<input name="chave" class="codigo-in" autocapitalize="characters" autocomplete="off" autocorrect="off" spellcheck="false" maxlength="40" placeholder="XXXX-XXXX-XXXX-XXXX-XXXX">')}
     ${campoSenha('Senha nova', 'senha', 'new-password', 'Com 8 letras ou números, ou mais.')}
     ${campoSenha('Repita a senha nova', 'senha2', 'new-password')}
     ${MOSTRAR_SENHA}
     ${perguntar ? JUNTAR_OU_TROCAR : ''}
-    <details class="como" data-k="sem-chave"><summary>Não tenho a chave</summary><p class="calmo">Se o painel ainda está aberto em outro aparelho, abra por lá Ajustes, Sua conta, Trocar a senha. Se não, <a class="link" href="${esc(whatsPix('Olá! Esqueci a senha do Chave e não tenho a chave de recuperação.'))}" target="_blank" rel="noopener">chame no WhatsApp</a>.</p></details>`,
+    <details class="como" data-k="sem-chave"><summary>Não tenho a chave</summary><p class="calmo">Se o painel ainda está aberto em outro aparelho, abra por lá Ajustes, Sua conta, Trocar a senha. Se não, <a class="link" href="${esc(whatsPix('Olá! Esqueci a senha do Chave e não tenho a chave de recuperação. Meu e-mail da conta é: '))}" target="_blank" rel="noopener">chame no WhatsApp</a>: a gente confere que a conta é sua e te manda a chave por lá. Com ela, você volta aqui e escolhe uma senha nova.</p></details>`,
   { botao: 'Salvar a senha nova e entrar', attrs: 'data-form="recuperar"', enviar: (fd, f) => {
     const email = limparEmail(fd.get('email')), rk = limparCodigo(fd.get('chave'));
     if (!email) { erro('Confira o e-mail. Ele tem este formato: nome@exemplo.com'); return false; }

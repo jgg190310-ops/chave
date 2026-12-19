@@ -28,9 +28,12 @@ O painel (`index.html` + `painel.js`) funciona sozinho no aparelho. O servidor a
    do worker são gravados e o fim da execução mostra o `/ping` e um teste de conta real (criada e apagada).
 3. Depois disso, todo push na `main` que mexer em `servidor/**` publica sozinho.
 
-Enquanto os secrets não existirem aqui, o workflow só avisa e não publica nada. Hoje o deploy ainda roda pelo workflow do
-repositório `jgg190310-ops/CLAUDE.md` (pasta `painel/servidor/`, mesmo conteúdo). Quando os secrets estiverem aqui,
-desative aquele para o servidor ter uma fonte só.
+O deploy roda **só por este repositório** (`jgg190310-ops/chave`) desde 19/12/2026; o workflow antigo do repositório
+CLAUDE.md foi removido. O secret do token da Cloudflare foi salvo com o nome `CLOUDFARE_API_TOKEN` (sem o L) e o workflow
+aceita os dois nomes. Sem o secret, o workflow só avisa e não publica nada. Os secrets do worker (`MP_ACCESS_TOKEN`,
+`ANTHROPIC_API_KEY`) continuam guardados na Cloudflare: para trocá-los, use `npx wrangler secret put NOME` ou o painel da
+Cloudflare (Workers & Pages → painel-servidor → Settings → Variables and Secrets), ou crie o secret de mesmo nome neste
+repositório, que o workflow grava no worker a cada publicação.
 
 ### Pelo terminal (Node 22)
 
@@ -51,7 +54,7 @@ erros ao vivo (o Mercado Pago, por exemplo, é logado como `mercado pago <métod
 
 | Nome | Onde fica | Para quê |
 |---|---|---|
-| `CLOUDFLARE_API_TOKEN` | GitHub (Actions) | Publicar o worker. Modelo "Edit Cloudflare Workers" em dash.cloudflare.com → My Profile → API Tokens. |
+| `CLOUDFLARE_API_TOKEN` (salvo como `CLOUDFARE_API_TOKEN`) | GitHub (Actions) | Publicar o worker. Modelo "Edit Cloudflare Workers" em dash.cloudflare.com → My Profile → API Tokens. Token "deploy painel", criado em 19/12/2026. |
 | `CLOUDFLARE_ACCOUNT_ID` | GitHub (Actions), opcional | Só se o token enxergar mais de uma conta Cloudflare. |
 | `MP_ACCESS_TOKEN` | GitHub (Actions) e secret do worker | Access Token de **produção** da aplicação do Mercado Pago que recebe. Sem ele, `/ping` responde `mp: false` e o painel usa o caminho manual (Pix pela chave, comprovante no WhatsApp, código gerado à mão). |
 | `ANTHROPIC_API_KEY` | GitHub (Actions) e secret do worker | Resumo do dia com IA. Sem ele, `ia: false` e o painel usa o resumo por regras. |

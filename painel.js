@@ -1624,7 +1624,7 @@ function pago3d() { // a 1ª mensalidade já entrou?
   if (a) return (a.pagas || 0) >= 1;
   return !LIC.ate || LIC.ate > addDias(hoje(), 20); // sem assinatura no cartão: liberação paga por Pix ou antiga
 }
-const cotaM3d = () => (S.exemplo ? 0 : Number.isFinite(LIC.n) ? LIC.n : 255);
+const cotaM3d = () => (S.exemplo ? S.imoveis.length : Number.isFinite(LIC.n) ? LIC.n : 255); // no exemplo, cada casa mostra como o presente funciona
 const diasUteis = (d, n) => { let x = parse(d); while (n > 0) { x.setDate(x.getDate() + 1); if (x.getDay() !== 0 && x.getDay() !== 6) n--; } return iso(x); };
 const m3dDe = id => S.modelos3d[id] || {};
 const m3dPronto = m => !!(m.quartos && m.banheiros && m.andares);

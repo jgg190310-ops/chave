@@ -509,14 +509,15 @@ async function checkoutLP(req, env) {
   try {
     res = await fetch(base + '/preapproval', {
       method: 'POST',
-      headers: { authorization: `Bearer ${env.MP_ACCESS_TOKEN}`, 'content-type': 'application/json', 'x-idempotency-key': id },
+      headers: { authorization: `Bearer ${env.MP_ACCESS_TOKEN}`, 'content-type': 'application/json', 'x-idempotency-key': id, 'user-agent': 'PainelChave/1 (checkout)' },
       body: JSON.stringify({
         reason: teste ? 'Chave: mensalidade (teste)' : `Chave: mensalidade, ${plano.fala}`, external_reference: id, payer_email: email, card_token_id: token,
         auto_recurring: { frequency: 1, frequency_type: 'months', start_date: inicio, transaction_amount: valor, currency_id: 'BRL' },
         back_url: 'https://painelchave.com.br/', status: 'authorized',
       }),
     });
-    mp = await res.json().catch(() => ({}));
+    const bruto = await res.text(); try { mp = JSON.parse(bruto); } catch { mp = {}; }
+    if (!res.ok) console.error('checkout mp bruto', res.status, res.headers.get('content-type'), bruto.slice(0, 600));
   } catch (e) { throw new Falha(502, 'O Mercado Pago não respondeu. Nada foi cobrado. Tente de novo em instantes.'); }
   if (!res.ok || !['authorized', 'pending'].includes(mp.status)) {
     const det = [mp.message, ...(mp.cause || []).map(x => `${x.code} ${x.description}`)].join(' ').toLowerCase();

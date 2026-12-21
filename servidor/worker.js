@@ -42,7 +42,7 @@
 import Anthropic from '@anthropic-ai/sdk';
 import { DurableObject } from 'cloudflare:workers';
 
-const VERSAO = 1;
+const VERSAO = 2; // 2: páginas públicas (hóspede e faxineira), indicação e avaliações
 const MODELO = 'claude-opus-5-5';
 const PEDACO = 100 * 1024;           // os dados cifrados são guardados em pedaços
 const MAX_DADOS = 3 * 1024 * 1024;   // limite de uma conta
@@ -143,10 +143,10 @@ export class Cofre extends DurableObject {
   }
   async apagar(auth, ap) {
     const s = await this._situacao(auth, ap);
-    if (s !== 'ok') return { ...recusa(s), agendas: [] };
-    const agendas = (await this.ctx.storage.get('agendas')) || [];
+    if (s !== 'ok') return { ...recusa(s), agendas: [], publicos: [] };
+    const agendas = (await this.ctx.storage.get('agendas')) || [], publicos = (await this.ctx.storage.get('publicos')) || [];
     await this.ctx.storage.deleteAll();
-    return { status: 200, agendas };
+    return { status: 200, agendas, publicos };
   }
   async trocarAgendas(auth, tokens, ap) {
     const s = await this._situacao(auth, ap);
@@ -226,6 +226,114 @@ export class Cofre extends DurableObject {
     await this.ctx.storage.put(chave, n);
     return true;
   }
+
+  /* ---- páginas públicas: o link do hóspede (uma reserva) e o link da faxineira (uma casa) ----
+     O dono publica o que a página mostra (sem cifrar: quem abre o link precisa ler), e quem abre o link responde:
+     o hóspede com nome, documento e acompanhantes; a faxineira marcando a saída como feita, com fotos. */
+  async trocarPublicos(auth, tokens, ap) {
+    const s = await this._situacao(auth, ap);
+    if (s !== 'ok') return recusa(s);
+    const antes = (await this.ctx.storage.get('publicos')) || [];
+    await this.ctx.storage.put('publicos', tokens);
+    return { status: 200, sairam: antes.filter(t => !tokens.includes(t)) };
+  }
+  async listaPublicos(auth, ap) {
+    const s = await this._situacao(auth, ap);
+    if (s !== 'ok') return recusa(s);
+    return { status: 200, tokens: (await this.ctx.storage.get('publicos')) || [] };
+  }
+  async publicarPagina(dono, tipo, dados) {
+    const atual = await this.ctx.storage.get('dono');
+    if (atual && atual !== dono) return false;
+    await this.ctx.storage.put({ dono, tipo, dados, atualizado: Date.now() });
+    return true;
+  }
+  async lerPagina() {
+    const m = await this.ctx.storage.get(['tipo', 'dados', 'resposta', 'feitas']);
+    if (!m.has('dados')) return null;
+    return { tipo: m.get('tipo'), dados: m.get('dados'), resposta: m.get('resposta') || null, feitas: m.get('feitas') || {} };
+  }
+  async responder(resposta, limite) { // o hóspede preencheu (de novo, se quiser corrigir): no máximo `limite` vezes por dia
+    const m = await this.ctx.storage.get(['dados', 'tipo']);
+    if (!m.has('dados') || m.get('tipo') !== 'h') return { status: 404 };
+    const chave = `resp:${hoje()}`, n = ((await this.ctx.storage.get(chave)) || 0) + 1;
+    if (n > limite) return { status: 429 };
+    await this.ctx.storage.put({ resposta: { ...resposta, em: Date.now() }, [chave]: n });
+    return { status: 200 };
+  }
+  async marcarFeita(saida, obs, fotos, limite) { // a faxineira terminou: data, observação e até 4 fotos (guardadas em pedaços)
+    const m = await this.ctx.storage.get(['dados', 'tipo', 'feitas']);
+    if (!m.has('dados') || m.get('tipo') !== 'f') return { status: 404 };
+    if (!(m.get('dados').saidas || []).some(x => x.id === saida)) return { status: 404 };
+    const chave = `feita:${hoje()}`, n = ((await this.ctx.storage.get(chave)) || 0) + 1;
+    if (n > limite) return { status: 429 };
+    const feitas = m.get('feitas') || {}, antes = feitas[saida]?.fotos || 0;
+    const novo = {};
+    fotos.forEach((f, i) => { const pedacos = []; for (let k = 0; k < f.length; k += PEDACO) pedacos.push(f.slice(k, k + PEDACO)); novo[`foto:${saida}:${i}:n`] = pedacos.length; pedacos.forEach((p, k) => { novo[`foto:${saida}:${i}:${k}`] = p; }); });
+    feitas[saida] = { em: Date.now(), obs, fotos: fotos.length };
+    await this.ctx.storage.put({ ...novo, feitas, [chave]: n });
+    for (let i = fotos.length; i < antes; i++) { const q = (await this.ctx.storage.get(`foto:${saida}:${i}:n`)) || 0; await this.ctx.storage.delete([`foto:${saida}:${i}:n`, ...[...Array(q)].map((_, k) => `foto:${saida}:${i}:${k}`)]); }
+    return { status: 200, em: feitas[saida].em };
+  }
+  async lerFoto(saida, i) {
+    const q = (await this.ctx.storage.get(`foto:${saida}:${i}:n`)) || 0;
+    if (!q) return '';
+    const chaves = [...Array(q)].map((_, k) => `foto:${saida}:${i}:${k}`), mapa = await this.ctx.storage.get(chaves);
+    return chaves.map(k => mapa.get(k) || '').join('');
+  }
+  async removerPagina(dono) {
+    const atual = await this.ctx.storage.get('dono');
+    if (atual && atual !== dono) return false;
+    await this.ctx.storage.deleteAll();
+    return true;
+  }
+  async lerRespostas() { // o que o dono precisa saber: a resposta do hóspede ou as saídas marcadas pela faxineira
+    const m = await this.ctx.storage.get(['tipo', 'resposta', 'feitas']);
+    return m.get('tipo') === 'h' ? { tipo: 'h', resposta: m.get('resposta') || null } : m.get('tipo') === 'f' ? { tipo: 'f', feitas: m.get('feitas') || {} } : null;
+  }
+
+  /* ---- indicação: um código por conta; quem chega por ele e paga a primeira mensalidade dá um mês grátis a quem indicou ---- */
+  async registrarIndicacao(dono, pid) {
+    const atual = await this.ctx.storage.get('dono');
+    if (atual && atual !== dono) return false;
+    await this.ctx.storage.put({ dono, pid, criado: (await this.ctx.storage.get('criado')) || Date.now() });
+    return true;
+  }
+  async lerIndicacao() { return Object.fromEntries(await this.ctx.storage.list({ limit: 40 })); }
+  async anotarIndicado(pid, status) {
+    const lista = (await this.ctx.storage.get('indicados')) || [];
+    if (!(await this.ctx.storage.get('dono'))) return false; // código que não existe
+    const i = lista.findIndex(x => x.pid === pid);
+    if (i < 0) lista.push({ pid, em: Date.now(), status });
+    else if (lista[i].status !== 'bonus') lista[i] = { ...lista[i], status, ...(status === 'bonus' ? { bonusEm: Date.now() } : {}) };
+    await this.ctx.storage.put('indicados', lista.slice(-200));
+    return true;
+  }
+
+  /* ---- avaliações: nota, comentário e a permissão de mostrar na página ---- */
+  async guardarAvaliacao(a) {
+    const lista = (await this.ctx.storage.get('lista')) || [];
+    const i = lista.findIndex(x => x.conta === a.conta);
+    if (i < 0) lista.push(a); else lista[i] = a;
+    await this.ctx.storage.put('lista', lista.slice(-500));
+    return lista.length;
+  }
+  async lerAvaliacoes() { return (await this.ctx.storage.get('lista')) || []; }
+
+  /* ---- despertador: a assinatura pausada pelo mês grátis da indicação volta a cobrar sozinha ---- */
+  async pausarPorBonus(ate) { await this.ctx.storage.put('pausaBonusAte', ate); await this.ctx.storage.setAlarm(ate); }
+  async alarm() {
+    const ate = await this.ctx.storage.get('pausaBonusAte');
+    if (!ate) return;
+    if (Date.now() < ate - 60000) { await this.ctx.storage.setAlarm(ate); return; }
+    const a = Object.fromEntries(await this.ctx.storage.list({ limit: 40 }));
+    if (a.mpAssinatura && this.env.MP_ACCESS_TOKEN && a.status !== 'cancelada') {
+      try { await mercadoPago(this.env, 'PUT', `/preapproval/${encodeURIComponent(a.mpAssinatura)}`, { status: 'authorized' }); }
+      catch (e) { await this.ctx.storage.setAlarm(Date.now() + 6 * 3600 * 1000); return; } // o Mercado Pago não respondeu: tenta de novo em 6 horas
+    }
+    await this.ctx.storage.delete('pausaBonusAte');
+    await this.ctx.storage.put({ bonusVoltou: Date.now(), buscado: 0 });
+  }
 }
 
 /* recAdm: a mesma chave de recuperação, fechada com a chave pública do suporte da Chave (ECDH P-256). Só o arquivo da chave
@@ -280,6 +388,16 @@ async function buscarICS(url) {
   if (txt.length > MAX_ICS) throw new Falha(413, 'Esse calendário é grande demais.');
   if (!/BEGIN:VCALENDAR/i.test(txt)) throw new Falha(422, 'O link não devolveu um calendário. Confira se copiou o link de exportar (.ics).');
   return txt;
+}
+
+/* ---------- páginas públicas: só os campos conhecidos, cortados no tamanho ---------- */
+function limparPublico(tipo, d) {
+  d = d && typeof d === 'object' ? d : {};
+  const s = (v, n) => String(v ?? '').trim().slice(0, n), casa = d.casa && typeof d.casa === 'object' ? d.casa : {};
+  const base = { nome: s(casa.nome, 60), endereco: s(casa.endereco, 120), cidade: s(casa.cidade, 60), dono: s(casa.dono, 40), fone: s(casa.fone, 20) };
+  if (tipo === 'h') return { casa: { ...base, regras: s(casa.regras, 1500), wifi: s(casa.wifi, 60), wifiSenha: s(casa.wifiSenha, 60), entradaHora: s(casa.entradaHora, 5), saidaHora: s(casa.saidaHora, 5) }, entrada: ehData(d.entrada) ? d.entrada : '', saida: ehData(d.saida) ? d.saida : '', hospede: s(d.hospede, 80), pessoas: Math.max(0, Math.min(99, Number(d.pessoas) || 0)), ate: ehData(d.ate) ? d.ate : '' };
+  const saidas = (Array.isArray(d.saidas) ? d.saidas : []).slice(0, 60).map(x => ({ id: s(x?.id, 40), data: ehData(x?.data) ? x.data : '', hora: s(x?.hora, 5), hospede: s(x?.hospede, 40), pessoas: Math.max(0, Math.min(99, Number(x?.pessoas) || 0)), proxima: ehData(x?.proxima) ? x.proxima : '' })).filter(x => x.id && x.data);
+  return { casa: base, saidas, ate: ehData(d.ate) ? d.ate : '' };
 }
 
 /* ---------- agenda do painel em .ics ---------- */
@@ -525,9 +643,40 @@ async function checkoutLP(req, env) {
     throw new Falha(402, (RECUSAS.find(([r]) => r.test(det)) || [0, 'O cartão não passou. Confira os dados ou tente outro cartão.'])[1]);
   }
   const codigo = await emitirLicenca(env, pid, n, ate);
-  await instancia(env, `assinatura:${id}`).guardar({ pid, plano: c.plano, valor, meses: 1, n, ate, codigoAte: ate, codigo, mpAssinatura: String(mp.id), status: mp.status === 'authorized' ? 'ativa' : 'aberta', criado: Date.now(), casas: true, origem: 'lp', oferta: c.oferta === '3d' ? '3d' : 'base', ...(teste ? { teste: true } : {}) });
-  await instancia(env, `painel:${pid}`).guardar({ codigo, n, ate, em: Date.now() });
+  const ind = await indicacaoValida(env, c.ind, pid); // veio pelo link de alguém: fica anotado, e o bônus sai na 1ª mensalidade paga
+  await instancia(env, `assinatura:${id}`).guardar({ pid, plano: c.plano, valor, meses: 1, n, ate, codigoAte: ate, codigo, mpAssinatura: String(mp.id), status: mp.status === 'authorized' ? 'ativa' : 'aberta', criado: Date.now(), casas: true, origem: 'lp', oferta: c.oferta === '3d' ? '3d' : 'base', ...(teste ? { teste: true } : {}), ...(ind ? { indicadoPor: ind } : {}) });
+  await instancia(env, `painel:${pid}`).guardar({ codigo, n, ate, em: Date.now(), assinatura: id });
+  if (ind) await instancia(env, `indicacao:${ind}`).anotarIndicado(pid, 'teste');
   return { assinatura: id, codigo, ate, dias, plano: c.plano, valor };
+}
+
+/* ---------- indicação: o código de quem indicou vale se existe e não é o do próprio painel ---------- */
+const ehCodigoInd = s => /^[A-Z0-9]{6,10}$/.test(s || '');
+async function indicacaoValida(env, codigo, pid) {
+  const c = String(codigo || '').toUpperCase().trim();
+  if (!ehCodigoInd(c)) return '';
+  const i = await instancia(env, `indicacao:${c}`).lerIndicacao();
+  return i.dono && i.pid !== pid ? c : '';
+}
+/* a primeira mensalidade de quem foi indicado caiu: quem indicou ganha um mês. A liberação dele ganha 1 mês; se ele paga no
+   cartão, a assinatura dele fica pausada por 31 dias (o Mercado Pago não cobra) e o despertador liga de novo sozinho. */
+async function darBonusIndicacao(env, codigo, pidIndicado) {
+  const cx = instancia(env, `indicacao:${codigo}`), i = await cx.lerIndicacao();
+  if (!i.dono || !ehPid(i.pid)) return;
+  const painel = instancia(env, `painel:${i.pid}`), p = await painel.campos();
+  const ac = p.assinatura ? instancia(env, `assinatura:${p.assinatura}`) : null, a = ac ? await ac.campos() : null;
+  const baseAte = p.ate || (a && (a.codigoAte || a.ate)) || '', baseN = Number(p.n) || (a && Number(a.n)) || 0; // a liberação de quem indicou (nos dias grátis ela ainda está só na assinatura)
+  if (!baseAte || !baseN) { await cx.anotarIndicado(pidIndicado, 'pagou'); return; } // quem indicou ainda não tem liberação: o bônus espera
+  const atual = baseAte > hoje() ? baseAte : hoje(), ate = maisMeses(atual, 1), n = baseN;
+  const cod = await emitirLicenca(env, i.pid, n, ate);
+  await painel.guardar({ codigo: cod, n, ate, em: Date.now(), bonusEm: Date.now() });
+  if (ac && a) {
+    if (a.mpAssinatura && a.status === 'ativa' && env.MP_ACCESS_TOKEN) {
+      try { await mercadoPago(env, 'PUT', `/preapproval/${encodeURIComponent(a.mpAssinatura)}`, { status: 'paused' }); await ac.pausarPorBonus(Date.now() + 31 * 864e5); await ac.guardar({ ate, codigoAte: ate, codigo: cod }); }
+      catch (e) { console.error('bonus indicacao: pausa falhou', String(e)); }
+    } else await ac.guardar({ ate, codigoAte: ate, codigo: cod });
+  }
+  await cx.anotarIndicado(pidIndicado, 'bonus');
 }
 
 /* o pedido: quanto custa e o que ele libera. A validade só é fechada na hora em que o pagamento é aprovado. */
@@ -607,7 +756,9 @@ async function pedidoPorCasas(req, env, c, pid, modo) {
   }
   if (!(await instancia(env, 'geral').contar(`pagar:${hoje()}`, 3000)) || !(await instancia(env, `painel:${pid}`).contar(`pagar:${hoje()}`, 40))) throw new Falha(429, 'Muitos pedidos hoje. Tente de novo mais tarde ou chame no WhatsApp.');
   const n = teste ? 1 : plano.n, id = novoId(), codigo = await emitirLicenca(env, pid, n, ate);
-  await instancia(env, `pedido:${id}`).guardar({ pid, modo, n, valor: 0, meses: 1, status: 'pago', criado: Date.now(), pagoEm: Date.now(), codigo, ate, gratis: true, casas: true, plano: c.plano, ...(anterior ? { anterior } : {}), ...(teste ? { teste: true } : {}) });
+  const ind = modo === 'novo' ? await indicacaoValida(env, c.ind, pid) : '';
+  await instancia(env, `pedido:${id}`).guardar({ pid, modo, n, valor: 0, meses: 1, status: 'pago', criado: Date.now(), pagoEm: Date.now(), codigo, ate, gratis: true, casas: true, plano: c.plano, ...(anterior ? { anterior } : {}), ...(teste ? { teste: true } : {}), ...(ind ? { indicadoPor: ind } : {}) });
+  if (ind) await instancia(env, `indicacao:${ind}`).anotarIndicado(pid, 'teste');
   return { pedido: id, valor: 0, gratis: true, semPagamento: true, casas: true, plano: c.plano, ate, dias: diasEntre(ate, hoje()) };
 }
 async function fecharPedido(env, pag) {
@@ -665,7 +816,8 @@ async function abrirAssinatura(req, env) {
     back_url: volta,
   });
   if (!mp || !mp.id || !/^https?:\/\//.test(mp.init_point || '')) throw new Falha(502, 'O pagamento não abriu agora. Tente de novo em instantes.');
-  await instancia(env, `assinatura:${id}`).guardar({ pid, plano: c.plano, valor, meses, n: atual.n, ate: atual.ate, codigoAte: atual.ate, mpPlano: String(mp.id), url: mp.init_point, status: 'aberta', criado: Date.now(), ...(pedidoGratis ? { pedido: pedidoGratis } : {}), ...(casas ? { casas: true } : {}), ...(teste ? { teste: true } : {}) });
+  const pedInd = pedidoGratis ? (await instancia(env, `pedido:${pedidoGratis}`).campos()).indicadoPor : '';
+  await instancia(env, `assinatura:${id}`).guardar({ pid, plano: c.plano, valor, meses, n: atual.n, ate: atual.ate, codigoAte: atual.ate, mpPlano: String(mp.id), url: mp.init_point, status: 'aberta', criado: Date.now(), ...(pedidoGratis ? { pedido: pedidoGratis } : {}), ...(casas ? { casas: true } : {}), ...(teste ? { teste: true } : {}), ...(pedInd ? { indicadoPor: pedInd } : {}) });
   return { assinatura: id, url: mp.init_point, valor, meses, dias, ate: atual.ate };
 }
 
@@ -681,7 +833,8 @@ async function conferirAssinatura(env, id, a) {
     await caixa.guardar({ mpAssinatura: subId });
   }
   const sub = await mercadoPago(env, 'GET', `/preapproval/${encodeURIComponent(subId)}`);
-  const status = { authorized: 'ativa', paused: 'pausada', cancelled: 'cancelada', pending: 'aberta' }[sub && sub.status] || a.status;
+  const pausaBonus = Number(a.pausaBonusAte) > Date.now(); // pausada de propósito, pelo mês grátis da indicação: para o painel continua ativa
+  const status = ({ authorized: 'ativa', paused: pausaBonus ? 'ativa' : 'pausada', cancelled: 'cancelada', pending: 'aberta' })[sub && sub.status] || a.status;
   const proxima = String((sub && sub.next_payment_date) || '').slice(0, 10);
   const cs = await mercadoPago(env, 'GET', `/authorized_payments/search?preapproval_id=${encodeURIComponent(subId)}`);
   const cobrancas = ((cs && cs.results) || []).filter(x => x && x.payment && x.payment.id).sort((x, y) => String(x.date_created || '').localeCompare(String(y.date_created || '')));
@@ -698,11 +851,17 @@ async function conferirAssinatura(env, id, a) {
     const painel = await instancia(env, `painel:${a.pid}`).campos(), n = a.casas ? a.n : Math.max(a.n, Number(painel.n) || 0);
     const codigo = await emitirLicenca(env, a.pid, n, atual.ate);
     await caixa.guardar({ codigo, codigoAte: atual.ate });
-    await instancia(env, `painel:${a.pid}`).guardar({ codigo, n, ate: atual.ate, em: Date.now() });
+    await instancia(env, `painel:${a.pid}`).guardar({ codigo, n, ate: atual.ate, em: Date.now(), assinatura: id });
+  }
+  if (atual.indicadoPor && !atual.bonusDado && (atual.aplicados || []).length >= 1) { // a 1ª mensalidade de quem foi indicado caiu: quem indicou ganha o mês
+    await caixa.guardar({ bonusDado: Date.now() });
+    try { await darBonusIndicacao(env, atual.indicadoPor, a.pid); } catch (e) { console.error('bonus indicacao', String(e)); }
   }
   if (a.pedido && status === 'ativa') { // o cartão ficou na assinatura: agora o código pode sair
     const pedCaixa = instancia(env, `pedido:${a.pedido}`), ped = await pedCaixa.campos();
     if (!ped.cartaoOk) await pedCaixa.guardar({ cartaoOk: true, assinatura: id });
+    const painelCx = instancia(env, `painel:${a.pid}`), pc = await painelCx.campos();
+    await painelCx.guardar({ assinatura: id, ...(!pc.codigo && ped.codigo ? { codigo: ped.codigo, n: ped.n, ate: ped.ate, em: Date.now() } : {}) }); // o cartão ficou: a liberação do período grátis passa a valer no servidor também
     if (ped.anterior && !ped.anteriorCancelada && ped.anterior !== id) { // troca de plano: a assinatura antiga sai de cena
       const ant = instancia(env, `assinatura:${ped.anterior}`), ac = await ant.campos();
       if (ac.pid === a.pid && ac.mpAssinatura && ac.status !== 'cancelada') {
@@ -803,6 +962,44 @@ async function rota(req, env) {
     return new Response(txt, { headers: { 'content-type': 'text/calendar; charset=utf-8', 'cache-control': 'no-store', ...cors(req, env) } });
   }
 
+  // páginas públicas: quem tem o link lê o que o dono publicou e responde (o hóspede preenche; a faxineira marca a saída feita)
+  const pub = /^\/p\/([A-Za-z0-9_-]{16,64})$/.exec(p);
+  if (pub) {
+    const caixa = instancia(env, `publico:${pub[1]}`);
+    if (m === 'GET') {
+      const d = await caixa.lerPagina();
+      if (!d) throw new Falha(404, 'Este link não existe mais.');
+      if (d.dados.ate && d.dados.ate < hoje()) throw new Falha(410, 'Este link venceu. Peça um novo a quem te mandou.');
+      return json(req, env, d.tipo === 'h' ? { tipo: 'h', dados: d.dados, resposta: d.resposta } : { tipo: 'f', dados: d.dados, feitas: d.feitas });
+    }
+    if (m === 'PUT') {
+      const c = await corpoJSON(req, 900 * 1024), s = (v, n) => String(v ?? '').trim().slice(0, n);
+      const d = await caixa.lerPagina();
+      if (!d) throw new Falha(404, 'Este link não existe mais.');
+      if (d.dados.ate && d.dados.ate < hoje()) throw new Falha(410, 'Este link venceu. Peça um novo a quem te mandou.');
+      if (d.tipo === 'h') {
+        const acs = (Array.isArray(c.acompanhantes) ? c.acompanhantes : []).slice(0, 20).map(a => ({ nome: s(a?.nome, 80), doc: s(a?.doc, 30) })).filter(a => a.nome || a.doc);
+        const nome = s(c.nome, 80);
+        if (!nome) throw new Falha(400, 'Escreva o seu nome.');
+        const r = await caixa.responder({ nome, doc: s(c.doc, 30), fone: s(c.fone, 20), chegada: s(c.chegada, 12), acompanhantes: acs }, 40);
+        if (r.status === 404) throw new Falha(404, 'Este link não existe mais.');
+        if (r.status === 429) throw new Falha(429, 'Muitas mudanças hoje. Tente de novo amanhã.');
+        return json(req, env, { ok: true });
+      }
+      const fotos = (Array.isArray(c.fotos) ? c.fotos : []).slice(0, 4).filter(f => typeof f === 'string' && /^data:image\/jpeg;base64,[A-Za-z0-9+/=]{100,}$/.test(f) && f.length <= 220000);
+      const r = await caixa.marcarFeita(s(c.saida, 40), s(c.obs, 300), fotos, 60);
+      if (r.status === 404) throw new Falha(404, 'Não achei essa saída. Atualize a página.');
+      if (r.status === 429) throw new Falha(429, 'Muitas marcações hoje. Tente de novo amanhã.');
+      return json(req, env, { ok: true, em: r.em });
+    }
+    throw new Falha(405, 'Método não aceito.');
+  }
+
+  if (p === '/avaliacoes' && m === 'GET') { // as avaliações que a pessoa deixou mostrar na página de vendas
+    const lista = (await instancia(env, 'avaliacoes').lerAvaliacoes()).filter(a => a.publicar && a.nota >= 4).map(a => ({ nome: a.nome, cidade: a.cidade, nota: a.nota, texto: a.texto, em: a.em }));
+    return new Response(JSON.stringify(lista.slice(-50).reverse()), { headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'max-age=600', 'access-control-allow-origin': '*' } });
+  }
+
   if (p === '/ia' && m === 'POST') {
     if (!env.ANTHROPIC_API_KEY) throw new Falha(503, 'A IA ainda não foi ligada neste servidor.');
     const id = req.headers.get('x-cofre-id'), auth = req.headers.get('x-cofre-auth') || '', ap = req.headers.get('x-cofre-aparelho') || '';
@@ -819,10 +1016,11 @@ async function rota(req, env) {
     return json(req, env, await pedirIA(env, fatos));
   }
 
-  const cf = /^\/cofre\/([a-f0-9]{32})(\/agendas|\/senha|\/rec)?$/.exec(p);
+  const cf = /^\/cofre\/([a-f0-9]{32})(\/agendas|\/senha|\/rec|\/publicos|\/respostas|\/foto|\/indicacao|\/avaliacao)?$/.exec(p);
   if (cf) {
     const id = cf[1], auth = req.headers.get('x-cofre-auth') || '', ap = req.headers.get('x-cofre-aparelho') || '';
     const cofre = instancia(env, `cofre:${id}`);
+    const recusou = r => { if (r.status === 404) throw new Falha(404, 'Conta não encontrada.'); if (r.status === 403) throw new Falha(403, NAO_CONFERE); if (r.status === 429) throw new Falha(429, MUITAS); };
     if (cf[2] === '/rec' && m === 'GET') { // esqueci a senha: devolve o rec, que só abre com a chave de recuperação
       const r = await cofre.lerRec();
       if (r.status === 404) throw new Falha(404, 'Essa conta não tem chave de recuperação.');
@@ -853,6 +1051,61 @@ async function rota(req, env) {
       if (r.status === 429) throw new Falha(429, MUITAS);
       if (r.status === 409) return json(req, env, { conflito: true, versao: r.versao }, 409);
       return json(req, env, { versao: r.versao });
+    }
+
+    if (cf[2] === '/publicos') { // as páginas do hóspede e da faxineira desta conta: o que cada link mostra
+      if (m !== 'PUT') throw new Falha(405, 'Método não aceito.');
+      const { publicos } = await corpoJSON(req, 1024 * 1024);
+      const lista = Object.entries(publicos && typeof publicos === 'object' ? publicos : {}).filter(([t, v]) => ehToken(t) && v && ['h', 'f'].includes(v.tipo)).slice(0, 60);
+      const r = await cofre.trocarPublicos(auth, lista.map(([t]) => t), ap);
+      recusou(r);
+      for (const [t, v] of lista) {
+        const ok = await instancia(env, `publico:${t}`).publicarPagina(id, v.tipo, limparPublico(v.tipo, v.dados));
+        if (!ok) throw new Falha(409, 'Esse link já pertence a outra conta.');
+      }
+      for (const t of r.sairam) await instancia(env, `publico:${t}`).removerPagina(id);
+      return json(req, env, { ok: true, publicos: lista.length });
+    }
+    if (cf[2] === '/respostas') { // o que chegou pelos links: a resposta de cada hóspede e as saídas que a faxineira marcou
+      if (m !== 'GET') throw new Falha(405, 'Método não aceito.');
+      const r = await cofre.listaPublicos(auth, ap);
+      recusou(r);
+      const out = {};
+      for (const t of r.tokens.slice(0, 60)) { const x = await instancia(env, `publico:${t}`).lerRespostas(); if (x) out[t] = x; }
+      return json(req, env, { respostas: out });
+    }
+    if (cf[2] === '/foto') { // uma foto que a faxineira mandou
+      if (m !== 'GET') throw new Falha(405, 'Método não aceito.');
+      const t = url.searchParams.get('t') || '', sd = String(url.searchParams.get('s') || '').slice(0, 40), i = Math.max(0, Math.min(3, Number(url.searchParams.get('i')) || 0));
+      const r = await cofre.listaPublicos(auth, ap);
+      recusou(r);
+      if (!ehToken(t) || !r.tokens.includes(t)) throw new Falha(404, 'Foto não encontrada.');
+      const foto = await instancia(env, `publico:${t}`).lerFoto(sd, i);
+      if (!foto) throw new Falha(404, 'Foto não encontrada.');
+      return json(req, env, { foto });
+    }
+    if (cf[2] === '/indicacao') { // o código de indicação desta conta, e quem chegou por ele
+      const q = m === 'PUT' ? await corpoJSON(req, 4096) : { codigo: url.searchParams.get('codigo'), pid: url.searchParams.get('pid') };
+      const codigo = String(q.codigo || '').toUpperCase(), pid = String(q.pid || '').toUpperCase();
+      if (!ehCodigoInd(codigo) || !ehPid(pid)) throw new Falha(400, 'Código ou painel inválido.');
+      const r = await cofre.listaPublicos(auth, ap); // só confere a senha
+      recusou(r);
+      const cx = instancia(env, `indicacao:${codigo}`);
+      if (m === 'PUT') { if (!(await cx.registrarIndicacao(id, pid))) throw new Falha(409, 'Esse código já é de outra conta.'); return json(req, env, { ok: true }); }
+      if (m !== 'GET') throw new Falha(405, 'Método não aceito.');
+      const i = await cx.lerIndicacao();
+      if (i.dono && i.dono !== id) throw new Falha(409, 'Esse código já é de outra conta.');
+      const painel = await instancia(env, `painel:${pid}`).campos();
+      return json(req, env, { indicados: (i.indicados || []).map(x => ({ em: x.em, status: x.status })), ...(painel.bonusEm && painel.codigo ? { bonus: { codigo: painel.codigo, ate: painel.ate, em: painel.bonusEm } } : {}) });
+    }
+    if (cf[2] === '/avaliacao') { // nota e comentário de quem usa, com a permissão (ou não) de mostrar na página
+      if (m !== 'POST') throw new Falha(405, 'Método não aceito.');
+      const c = await corpoJSON(req, 8192), nota = Math.round(Number(c.nota));
+      if (!(nota >= 1 && nota <= 5)) throw new Falha(400, 'A nota vai de 1 a 5.');
+      const r = await cofre.listaPublicos(auth, ap);
+      recusou(r);
+      const n = await instancia(env, 'avaliacoes').guardarAvaliacao({ conta: id, nota, texto: String(c.texto || '').trim().slice(0, 600), publicar: c.publicar === true, nome: String(c.nome || '').trim().slice(0, 40), cidade: String(c.cidade || '').trim().slice(0, 60), em: Date.now() });
+      return json(req, env, { ok: true, n });
     }
 
     if (cf[2]) {
@@ -891,6 +1144,7 @@ async function rota(req, env) {
       if (r.status === 403) throw new Falha(403, NAO_CONFERE);
       if (r.status === 429) throw new Falha(429, MUITAS);
       for (const t of r.agendas) await instancia(env, `agenda:${t}`).removerAgenda(id);
+      for (const t of r.publicos || []) await instancia(env, `publico:${t}`).removerPagina(id);
       return json(req, env, { ok: true });
     }
     throw new Falha(405, 'Método não aceito.');

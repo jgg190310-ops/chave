@@ -135,6 +135,35 @@ ou escreva um script com a API da Cloudflare. Os dados das contas são cifrados:
 (`Entrar com o código`) e migram para e-mail e senha em Ajustes (`Passar para e-mail e senha`). Nenhuma conta precisa ser
 derrubada para isso.
 
+## Páginas públicas, indicação e avaliações (desde 21/12/2026, `VERSAO = 2`)
+
+**Links públicos.** O painel cria, por conta, páginas que quem tem o link abre sem senha: o **link do hóspede**
+(`painelchave.com.br/h/?t=TOKEN`, uma por reserva) e o **link da faxineira** (`painelchave.com.br/f/?t=TOKEN`, uma por casa).
+As páginas vivem na pasta `h/` e `f/` do repositório (GitHub Pages) e falam com estas rotas:
+
+| Rota | Quem chama | O que faz |
+|---|---|---|
+| `PUT /cofre/:id/publicos` `{ publicos: { token: { tipo: 'h'|'f', dados } } }` | o painel (autenticado) | publica o que cada página mostra (sem cifrar: nome da casa, endereço, Wi-Fi, regras, datas, primeiro nome do hóspede, próximas saídas). Tokens que saem da lista são apagados. No máximo 60 por conta. |
+| `GET /p/:token` | a página pública | devolve `{ tipo, dados, resposta }` (hóspede) ou `{ tipo, dados, feitas }` (faxineira). 410 depois da data `ate`. |
+| `PUT /p/:token` | a página pública | hóspede: `{ nome, doc, fone, chegada, acompanhantes: [{ nome, doc }] }` (40/dia por link). Faxineira: `{ saida, obs, fotos: [dataURL jpeg ≤ 220 KB, até 4] }` (60/dia). As fotos ficam em pedaços de 100 KB na instância `publico:TOKEN`. |
+| `GET /cofre/:id/respostas` | o painel | o que chegou por todos os links da conta. O painel pergunta a cada 90 s quando há links. |
+| `GET /cofre/:id/foto?t=&s=&i=` | o painel | uma foto da faxineira (data URL). |
+
+Instâncias: `publico:<token>` (campos `dono`, `tipo`, `dados`, `resposta`, `feitas`, `foto:<saida>:<i>:<pedaço>`); na conta,
+a lista `publicos`. Apagar a conta apaga as páginas.
+
+**Indicação.** Cada conta ganha um código (`S.indicacao.codigo`, 6 letras) e o link `chavetemporada.com.br/comecar/?ind=CÓDIGO`.
+`PUT /cofre/:id/indicacao { codigo, pid }` registra (instância `indicacao:<código>`: `dono`, `pid`, `indicados`).
+O checkout da landing e o `/pagar` do painel aceitam `ind`; a assinatura nasce com `indicadoPor`. Quando a **primeira
+mensalidade** do indicado é aplicada (`conferirAssinatura`), `darBonusIndicacao` dá um mês a quem indicou: emite uma licença
+com `ate` + 1 mês em `painel:<pid>` (campo `bonusEm`) e, se ele tem assinatura ativa no cartão, pausa a assinatura no
+Mercado Pago (`status: paused`) e marca um **alarme da Durable Object** (`pausaBonusAte`, 31 dias) que volta a autorizar
+sozinho (`alarm()`); enquanto isso `/assinatura` responde `ativa`. `GET /cofre/:id/indicacao?codigo=&pid=` devolve os
+indicados (`teste`, `pagou`, `bonus`) e o código novo (`bonus`), que o painel aplica.
+
+**Avaliações.** `POST /cofre/:id/avaliacao { nota 1-5, texto, publicar, nome, cidade }` guarda na instância `avaliacoes`
+(uma por conta). `GET /avaliacoes` (público, sem autenticação) lista as autorizadas com nota ≥ 4, para a landing mostrar.
+
 ## Como os códigos de liberação são assinados (e quem consegue gerar)
 
 - O código é texto em base32 (alfabeto `0123456789ABCDEFGHJKMNPQRSTVWXYZ`) de `[n, dias, assinatura]`, onde `n` é quantos

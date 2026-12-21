@@ -1,0 +1,155 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Sua estadia · Chave</title>
+  <meta name="robots" content="noindex, nofollow">
+  <meta name="theme-color" content="#0F0F0D">
+  <link rel="icon" href="../icon.svg" type="image/svg+xml">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,400..600&family=Geist:wght@400..700&display=swap">
+  <style>
+    /* a página do hóspede: a mesma cara do painel no escuro (fundo quase preto, dourado e azul) */
+    :root { --bg: #0F0F0D; --surface: #191917; --surface-2: #23231F; --ink: #EFEDE7; --ink-2: #A9A69C; --ink-3: #78766D; --line: #2F2F2C; --line-2: #4A4944; --ouro: #E2BD6C; --azul: #338CED; --neg: #FF8A80; --neg-soft: #3A1D1A; --pos: #53C556; --f-display: "Fraunces", "Iowan Old Style", Georgia, serif; --f-body: "Geist", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; color-scheme: dark; }
+    *, *::before, *::after { box-sizing: border-box; }
+    html { -webkit-text-size-adjust: 100%; }
+    body { margin: 0; background: var(--bg); color: var(--ink); font: 15px/1.5 var(--f-body); -webkit-font-smoothing: antialiased; }
+    h1, h2, h3, p { margin: 0; }
+    .w { max-width: 560px; margin: 0 auto; padding: 20px max(16px, env(safe-area-inset-left)) 60px; display: flex; flex-direction: column; gap: 14px; }
+    .marca { display: inline-flex; align-items: center; gap: 9px; color: var(--ink); font: 500 1.2rem/1 var(--f-display); }
+    .marca svg { width: 28px; height: 28px; }
+    .marca-bg { fill: #191813; stroke: #4A4944; stroke-width: .8; }
+    .marca-casa { fill: #E2BD6C; stroke: #E2BD6C; stroke-width: 26; stroke-linejoin: round; }
+    .marca-fura { fill: none; stroke: #191813; stroke-width: 26; stroke-linecap: round; stroke-linejoin: round; }
+    .topo { display: flex; flex-direction: column; gap: 8px; padding: 6px 0 4px; }
+    .kick { font-size: .85rem; font-weight: 500; color: var(--ouro); letter-spacing: .02em; }
+    h1 { font: 400 clamp(1.9rem, 1.4rem + 2.6vw, 2.6rem)/1.08 var(--f-display); letter-spacing: -.015em; }
+    .sub { color: var(--ink-2); }
+    .card { background: var(--surface); border: 1px solid var(--line); border-radius: 18px; padding: 16px; display: flex; flex-direction: column; gap: 10px; }
+    .card h2 { font: 600 1rem/1.2 var(--f-body); display: flex; align-items: center; gap: 8px; }
+    .card h2 .ic { color: var(--ouro); }
+    .ic { width: 18px; height: 18px; flex: none; }
+    .fatos { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px 14px; }
+    .fatos div { min-width: 0; }
+    .fatos dt { font-size: .78rem; color: var(--ink-2); }
+    .fatos dd { margin: 0; font-weight: 500; overflow-wrap: anywhere; }
+    .calmo { color: var(--ink-2); }
+    .regras { white-space: pre-wrap; color: var(--ink); line-height: 1.55; }
+    .wifi { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 6px 12px; align-items: center; }
+    .wifi code { font: 1rem/1.4 ui-monospace, "SF Mono", Menlo, Consolas, monospace; color: var(--ink); overflow-wrap: anywhere; }
+    .btn { display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 48px; padding: 0 18px; border-radius: 12px; border: 1px solid var(--ouro); background: var(--ouro); color: #161614; font-weight: 600; text-decoration: none; cursor: pointer; font: inherit; font-weight: 600; }
+    .btn:disabled { opacity: .6; cursor: default; }
+    .btn-sec { background: transparent; color: var(--ink); border-color: var(--line-2); }
+    .btn-mini { display: inline-flex; align-items: center; gap: 6px; min-height: 36px; padding: 0 12px; border-radius: 999px; border: 1px solid var(--line-2); background: transparent; color: var(--ink); font: 500 .84rem var(--f-body); cursor: pointer; white-space: nowrap; }
+    .largo { width: 100%; }
+    .campo { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+    .campo > span { font-size: .8rem; font-weight: 500; color: var(--ink-2); }
+    .campo input, .campo textarea { width: 100%; min-height: 46px; padding: 10px 12px; border-radius: 12px; border: 1px solid var(--line-2); background: #0F0F0E; color: var(--ink); font: inherit; }
+    .campo input:focus, .campo textarea:focus { outline: none; border-color: var(--azul); }
+    .linha2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+    .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+    .acs { display: flex; flex-direction: column; gap: 10px; }
+    .ac { display: grid; grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr); gap: 8px; }
+    .erro { background: var(--neg-soft); color: var(--neg); border-radius: 10px; padding: 10px 12px; font-weight: 500; font-size: .9rem; }
+    .ok { display: flex; align-items: flex-start; gap: 8px; padding: 12px 14px; border-radius: 12px; border: 1px solid var(--pos); color: var(--ink); }
+    .ok .ic { color: var(--pos); margin-top: 2px; }
+    .nota { font-size: .8rem; color: var(--ink-3); text-align: center; padding-top: 6px; }
+    .nota a { color: var(--ink-2); }
+    [hidden] { display: none !important; }
+    .estado { padding: 40px 0; text-align: center; color: var(--ink-2); }
+    .mapa { color: var(--azul); font-weight: 500; text-decoration: none; }
+  </style>
+</head>
+<body>
+<main class="w" id="app">
+  <p class="estado" id="estado">Abrindo…</p>
+</main>
+<script>
+(() => {
+'use strict';
+const SERVIDOR = 'https://painel-servidor.jgg190310.workers.dev';
+const $ = s => document.querySelector(s);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const MESES = ['janeiro', 'fevereiro', 'março', 'abril', 'maio', 'junho', 'julho', 'agosto', 'setembro', 'outubro', 'novembro', 'dezembro'];
+const DIAS = ['domingo', 'segunda-feira', 'terça-feira', 'quarta-feira', 'quinta-feira', 'sexta-feira', 'sábado'];
+const dataFalada = s => { if (!/^\d{4}-\d{2}-\d{2}$/.test(s || '')) return ''; const [y, m, d] = s.split('-').map(Number), x = new Date(y, m - 1, d); return `${DIAS[x.getDay()]}, ${d} de ${MESES[m - 1]}`; };
+const IC = {
+  cama: '<path d="M3.5 18.5v-12M3.5 14.5h17v4M20.5 14.5v-2a3 3 0 0 0-3-3H10v5"/><circle cx="6.8" cy="11" r="1.6"/>',
+  casa: '<path d="M4 10.5 12 4l8 6.5V20h-5.5v-5.5h-5V20H4z"/>',
+  wifi: '<path d="M2.5 9a14 14 0 0 1 19 0M5.5 12.5a9.5 9.5 0 0 1 13 0M8.5 16a5 5 0 0 1 7 0"/><path d="M12 19.5v.01"/>',
+  doc: '<path d="M7 3.5h7l4 4v13H7z"/><path d="M14 3.5v4h4M10 12h5M10 16h5"/>',
+  pessoas: '<circle cx="9" cy="8.5" r="3"/><path d="M3.5 19.5c.5-3.2 2.7-5 5.5-5s5 1.8 5.5 5"/><path d="M16 6a3 3 0 0 1 0 5.5M17.5 14.8c1.7.6 2.7 2.2 3 4.7"/>',
+  check: '<path d="m5.5 12.5 4 4 9-9.5"/>', mais: '<path d="M12 5v14M5 12h14"/>', copiar: '<rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/>',
+};
+const ic = n => `<svg class="ic" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${IC[n] || ''}</svg>`;
+const MARCA = '<svg viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="7.2" class="marca-bg"/><g transform="translate(4.125 3.94) scale(.04637)"><path class="marca-casa" d="M96 232 256 96l160 136v168a26 26 0 0 1-26 26H122a26 26 0 0 1-26-26Z"/><g class="marca-fura"><circle cx="256" cy="232" r="40"/><path d="M256 272v120M256 332h40M256 384h32"/></g></g></svg>';
+const token = new URLSearchParams(location.search).get('t') || '';
+const app = $('#app');
+let dados = null, resposta = null;
+
+async function api(metodo, corpo) {
+  let r;
+  try { r = await fetch(`${SERVIDOR}/p/${encodeURIComponent(token)}`, { method: metodo, headers: corpo ? { 'content-type': 'application/json' } : {}, body: corpo ? JSON.stringify(corpo) : undefined, cache: 'no-store' }); }
+  catch (e) { throw new Error('Sem internet agora. Tente de novo.'); }
+  let d = {}; try { d = await r.json(); } catch (e) { /* sem corpo */ }
+  if (!r.ok) throw new Error(d.erro || `Erro ${r.status}.`);
+  return d;
+}
+const linhaAc = (a = { nome: '', doc: '' }, i = 0) => `<div class="ac"><label class="campo"><span class="sr">Nome do acompanhante ${i + 1}</span><input name="ac-nome" maxlength="80" placeholder="Nome" value="${esc(a.nome)}" autocomplete="off"></label><label class="campo"><span class="sr">Documento do acompanhante ${i + 1}</span><input name="ac-doc" maxlength="30" placeholder="RG ou CPF" value="${esc(a.doc)}" autocomplete="off"></label></div>`;
+
+function desenhar() {
+  const c = dados.casa, r = resposta || {}, acs = (r.acompanhantes || []).slice(0, 20), n = Math.max(acs.length + 1, Math.min(20, Math.max(1, (dados.pessoas || 1) - 1)));
+  const dono = c.dono ? esc(c.dono) : 'o anfitrião';
+  app.innerHTML = `
+    <header class="topo">
+      <p class="marca">${MARCA}Chave</p>
+      <p class="kick">Sua estadia</p>
+      <h1>${esc(c.nome || 'Bem-vindo')}</h1>
+      <p class="sub">${c.dono ? `${esc(c.dono)} preparou esta página para você.` : 'Aqui está tudo o que você precisa para a chegada.'} Confira os dados e preencha quem vai se hospedar: leva um minuto.</p>
+    </header>
+    <section class="card"><h2>${ic('cama')}Entrada e saída</h2>
+      <dl class="fatos">
+        <div><dt>Entrada</dt><dd>${esc(dataFalada(dados.entrada))}${c.entradaHora ? `, a partir das ${esc(c.entradaHora)}` : ''}</dd></div>
+        <div><dt>Saída</dt><dd>${esc(dataFalada(dados.saida))}${c.saidaHora ? `, até as ${esc(c.saidaHora)}` : ''}</dd></div>
+        ${dados.pessoas ? `<div><dt>Pessoas</dt><dd>${dados.pessoas}</dd></div>` : ''}
+      </dl></section>
+    ${c.endereco || c.cidade ? `<section class="card"><h2>${ic('casa')}Endereço</h2><p>${esc([c.endereco, c.cidade].filter(Boolean).join(' · '))}</p><p><a class="mapa" href="https://www.google.com/maps/search/?api=1&query=${encodeURIComponent([c.endereco, c.cidade].filter(Boolean).join(', '))}" target="_blank" rel="noopener">Abrir no mapa</a></p></section>` : ''}
+    ${c.wifi || c.wifiSenha ? `<section class="card"><h2>${ic('wifi')}Wi-Fi</h2><div class="wifi">${c.wifi ? `<span class="calmo">Rede</span><code>${esc(c.wifi)}</code>` : ''}${c.wifiSenha ? `<span class="calmo">Senha</span><code>${esc(c.wifiSenha)}</code><span></span><button class="btn-mini" type="button" id="copiar-wifi">${ic('copiar')}Copiar a senha</button>` : ''}</div></section>` : ''}
+    ${c.regras ? `<section class="card"><h2>${ic('doc')}Regras da casa</h2><p class="regras">${esc(c.regras)}</p></section>` : ''}
+    <form class="card" id="f" novalidate>
+      <h2>${ic('pessoas')}Quem vai se hospedar</h2>
+      <p class="calmo">${dono === 'o anfitrião' ? 'O anfitrião' : esc(c.dono)} usa estes dados para liberar a sua entrada na portaria e no contrato. Vão só para ${dono}.</p>
+      ${r.em ? `<p class="ok">${ic('check')}<span>Enviado em ${new Date(r.em).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })}. Se algo mudou, corrija e envie de novo.</span></p>` : ''}
+      <div class="linha2"><label class="campo"><span>Seu nome</span><input name="nome" maxlength="80" required value="${esc(r.nome || dados.hospede || '')}" autocomplete="name"></label><label class="campo"><span>Documento (RG ou CPF)</span><input name="doc" maxlength="30" value="${esc(r.doc || '')}" autocomplete="off"></label></div>
+      <div class="linha2"><label class="campo"><span>WhatsApp</span><input name="fone" type="tel" inputmode="tel" maxlength="20" value="${esc(r.fone || '')}" autocomplete="tel"></label><label class="campo"><span>Chega por volta das</span><input name="chegada" maxlength="12" placeholder="Ex.: 16:00" value="${esc(r.chegada || '')}"></label></div>
+      <p class="calmo"><b>Acompanhantes</b> · nome e documento de quem vem junto</p>
+      <div class="acs" id="acs">${[...Array(n)].map((_, i) => linhaAc(acs[i], i)).join('')}</div>
+      <div><button class="btn-mini" type="button" id="mais">${ic('mais')}Mais um acompanhante</button></div>
+      <p class="erro" id="erro" hidden></p>
+      <button class="btn largo" type="submit" id="enviar">${ic('check')}${r.em ? 'Enviar de novo' : 'Enviar os dados'}</button>
+    </form>
+    <p class="nota">Página gerada pelo <a href="https://chavetemporada.com.br" target="_blank" rel="noopener">Chave</a>, o painel de quem aluga por temporada. Os dados vão só para ${dono}.</p>`;
+  $('#mais').onclick = () => { const cx = $('#acs'); if (cx.children.length >= 20) return; cx.insertAdjacentHTML('beforeend', linhaAc(undefined, cx.children.length)); cx.lastElementChild.querySelector('input').focus(); };
+  const cw = $('#copiar-wifi'); if (cw) cw.onclick = async () => { try { await navigator.clipboard.writeText(c.wifiSenha); cw.textContent = 'Senha copiada'; } catch (e) { cw.textContent = 'Selecione e copie a senha'; } };
+  $('#f').onsubmit = async e => {
+    e.preventDefault();
+    const fd = new FormData(e.target), erro = $('#erro'), b = $('#enviar');
+    const nomes = fd.getAll('ac-nome').map(x => String(x).trim()), docs = fd.getAll('ac-doc').map(x => String(x).trim());
+    const corpo = { nome: String(fd.get('nome') || '').trim(), doc: String(fd.get('doc') || '').trim(), fone: String(fd.get('fone') || '').trim(), chegada: String(fd.get('chegada') || '').trim(), acompanhantes: nomes.map((nm, i) => ({ nome: nm, doc: docs[i] || '' })).filter(a => a.nome || a.doc) };
+    if (!corpo.nome) { erro.textContent = 'Escreva o seu nome.'; erro.hidden = false; return; }
+    erro.hidden = true; b.disabled = true; b.textContent = 'Enviando…';
+    try { await api('PUT', corpo); resposta = { ...corpo, em: Date.now() }; desenhar(); window.scrollTo(0, 0); }
+    catch (er) { erro.textContent = er.message; erro.hidden = false; b.disabled = false; b.innerHTML = `${ic('check')}Enviar os dados`; }
+  };
+}
+(async () => {
+  if (!token) { $('#estado').textContent = 'Este link está incompleto. Peça o link de novo a quem te mandou.'; return; }
+  try { const d = await api('GET'); if (d.tipo !== 'h') throw new Error('Este link não é de uma estadia.'); dados = d.dados; resposta = d.resposta; desenhar(); }
+  catch (e) { $('#estado').innerHTML = `<p class="marca" style="justify-content:center">${MARCA}Chave</p><p style="margin-top:14px">${esc(e.message)}</p>`; }
+})();
+})();
+</script>
+</body>
+</html>

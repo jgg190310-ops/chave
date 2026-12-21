@@ -179,6 +179,7 @@ const CHK_SAIDA = ['Chaves devolvidas', 'Vistoria: nada quebrado ou faltando', '
 const MENSAGENS_PADRAO = [
   { id: 'confirma', nome: 'Confirmação da reserva', texto: 'Olá, {nome}! Sua reserva está confirmada.\n\n{imovel}\nEntrada: {entrada}, a partir das {hora_entrada}\nSaída: {saida}, até as {hora_saida}\nTotal: {total}\n\nQualquer dúvida, é só chamar por aqui.' },
   { id: 'pre', nome: 'Cobrança do sinal (pré-reserva)', texto: 'Oi, {nome}! Guardei as datas para você.\n\n{imovel}\nEntrada: {entrada}\nSaída: {saida}\nTotal: {total}\n\nPara confirmar, é só fazer o sinal de {sinal} até {prazo}.\nChave Pix: {pix}\n\nDepois desse prazo as datas liberam. Me manda o comprovante por aqui, combinado?' },
+  { id: 'link', nome: 'Link para o hóspede preencher', texto: 'Oi, {nome}! Para deixar tudo pronto para a sua chegada em {imovel}, preencha neste link os dados de quem vai se hospedar (nome e documento): {link_hospede}\n\nLá também estão o endereço, o Wi-Fi e as regras da casa. Qualquer dúvida, é só chamar por aqui.' },
   { id: 'chegada', nome: 'Instruções de chegada', texto: 'Oi, {nome}! Está chegando o dia.\n\n{imovel}\nEntrada: {entrada}, a partir das {hora_entrada}\nEndereço: {endereco}\n\nMe avise quando estiver a caminho, combinado?' },
   { id: 'saldo', nome: 'Cobrança do restante', texto: 'Oi, {nome}! Passando para lembrar do restante da sua reserva ({imovel}): {falta}.\n\nChave Pix: {pix}\n\nAssim que fizer, me manda o comprovante por aqui. Obrigado!' },
   { id: 'saida', nome: 'Lembrete de saída', texto: 'Bom dia, {nome}! Só lembrando que a saída é hoje, até as {hora_saida}.\n\nAntes de sair, é só fechar portas e janelas e deixar as chaves no lugar combinado. Boa viagem de volta!' },
@@ -293,8 +294,10 @@ function migrar(s) {
   if (!out.hospedes || typeof out.hospedes !== 'object') out.hospedes = {};
   if (!out.modelos3d || typeof out.modelos3d !== 'object' || Array.isArray(out.modelos3d)) out.modelos3d = {};
   for (const r of out.reservas) { r.chkE ||= {}; r.chkS ||= {}; r.msgs ||= []; r.status ||= 'confirmada'; }
-  // a mensagem de cobrança da pré-reserva entra uma vez nas contas antigas (quem apagar depois não a vê voltar)
+  // as mensagens novas entram uma vez nas contas antigas (quem apagar depois não as vê voltar)
   if (!out.mensagens.some(m => m.id === 'pre') && !out.perfil.msgPreOk) { const i = out.mensagens.findIndex(m => m.id === 'confirma'); out.mensagens.splice(i + 1, 0, { ...MENSAGENS_PADRAO.find(m => m.id === 'pre') }); out.perfil.msgPreOk = true; }
+  if (!out.mensagens.some(m => m.id === 'link') && !out.perfil.msgLinkOk) { const i = out.mensagens.findIndex(m => m.id === 'chegada'); out.mensagens.splice(i < 0 ? out.mensagens.length : i, 0, { ...MENSAGENS_PADRAO.find(m => m.id === 'link') }); out.perfil.msgLinkOk = true; }
+  if (!out.perfil.desde) out.perfil.desde = hoje(); // desde quando o painel é usado (a avaliação é pedida depois de 30 dias)
   for (const c of out.contas) c.pagos ||= {};
   for (const im of out.imoveis) if (!Array.isArray(im.calendarios)) im.calendarios = [];
   // versão 1 sugeria 3% para o Airbnb (taxa dividida). No Brasil, em 2026, o padrão virou a taxa única de 16%.
@@ -637,7 +640,7 @@ function sincronizar() {
       sinc.rodando = null; mostrarEstadoNuvem();
       if (sinc.pendente && nuvem && !dlg.open) { sinc.pendente = false; agendarSinc(400); } // com folha aberta, espera ela fechar
     }
-    if (nuvem && !nuvem.erro) publicarAgendas().catch(() => {});
+    if (nuvem && !nuvem.erro) { publicarAgendas().catch(() => {}); publicarPublicos().then(() => buscarRespostas()).catch(() => {}); registrarIndicacao().catch(() => {}); }
   })();
   return sinc.rodando;
 }
@@ -861,6 +864,144 @@ async function publicarAgendas() {
   lsGravar(K_AG, marca);
 }
 const linkAgenda = (im, sem) => `${servidor()}/agenda/${im.agenda}.ics${sem ? `?sem=${sem}` : ''}`;
+
+/* --- páginas públicas: o link do hóspede (uma reserva) e o link da faxineira (uma casa) ---
+   O painel publica no servidor, sem cifrar, só o que cada página precisa mostrar (quem abre o link não tem a chave da conta).
+   O que chega de volta (os dados que o hóspede preencheu, as saídas que a faxineira marcou) entra no painel sozinho. */
+const K_PUB = 'painel:publicos';
+const urlPublica = (tipo, token) => `${location.origin}${location.pathname.replace(/[^/]*$/, '')}${tipo}/?t=${token}`;
+const primeiroNomeDono = () => String(S.perfil.nome || '').trim().split(/\s+/)[0] || '';
+const msgFaxineira = im => `Oi! Este é o link das limpezas de ${im.nome}: ${urlPublica('f', im.linkF)}\n\nNele você vê as próximas saídas. Quando terminar uma limpeza, toque em "Marcar como feita" e mande as fotos por lá.`;
+const temPublicos = () => !!(nuvem && nuvem.email && !nuvem.pausa && !S.exemplo);
+function dadosPublicos() {
+  const t = hoje(), corte = addDias(t, -7), fim = addDias(t, 45), out = {};
+  const casa = im => ({ nome: im.nome, endereco: im.endereco || '', cidade: im.cidade || '', dono: primeiroNomeDono(), fone: S.perfil.fone || '' });
+  for (const im of S.imoveis) {
+    if (im.linkF) {
+      const rs = S.reservas.filter(r => fechada(r) && r.imovel === im.id && r.saida >= corte && r.saida <= fim);
+      const saidas = rs.map(r => ({ id: r.id, data: r.saida, hora: im.saidaHora || '', hospede: comoChamar(r.hospede), pessoas: r.pessoas || 0, proxima: S.reservas.filter(o => ativa(o) && o.imovel === im.id && o.entrada >= r.saida).map(o => o.entrada).sort()[0] || '' }));
+      out[im.linkF] = { tipo: 'f', dados: { casa: casa(im), saidas, ate: addDias(t, 90) } };
+    }
+    for (const r of S.reservas.filter(r => r.linkH && ativa(r) && !r.bloqueio && r.imovel === im.id && r.saida >= corte)) {
+      out[r.linkH] = { tipo: 'h', dados: { casa: { ...casa(im), regras: im.regras || '', wifi: im.wifi || '', wifiSenha: im.wifiSenha || '', entradaHora: im.entradaHora || '', saidaHora: im.saidaHora || '' }, entrada: r.entrada, saida: r.saida, hospede: r.hospede, pessoas: r.pessoas || 0, ate: addDias(r.saida, 7) } };
+    }
+  }
+  return out;
+}
+async function publicarPublicos() {
+  if (!temPublicos()) return;
+  const semLink = S.imoveis.filter(im => !im.linkF);
+  if (semLink.length) { for (const im of semLink) im.linkF = novoToken(); salvar(); if (!dlg.open) render(); else refazerFolha(); } // cada casa ganha o link da faxineira sozinha
+  const k = await chaves(), publicos = dadosPublicos();
+  const marca = `${k.id}:${hashTexto(JSON.stringify(publicos))}`;
+  if (lsLer(K_PUB) === marca) return;
+  await api(`/cofre/${k.id}/publicos`, { metodo: 'PUT', auth: k.auth, corpo: { publicos } });
+  lsGravar(K_PUB, marca);
+}
+let respEm = 0, buscandoResp = false, novidadesEm = 0, novidadesUlt = [];
+/* o que chegou pelos links: o hóspede preencheu, a faxineira marcou. Pergunta ao servidor no máximo a cada minuto e meio. */
+async function buscarRespostas({ forcar = false, avisar = true } = {}) {
+  if (!temPublicos() || buscandoResp || (!forcar && Date.now() - respEm < 45 * 1000)) return [];
+  if (!S.imoveis.some(im => im.linkF) && !S.reservas.some(r => r.linkH)) return [];
+  buscandoResp = true;
+  try {
+    const k = await chaves(), r = await api(`/cofre/${k.id}/respostas`, { auth: k.auth });
+    respEm = Date.now();
+    const avisos = []; let mudou = false;
+    for (const [token, x] of Object.entries(r.respostas || {})) {
+      if (x.tipo === 'h' && x.resposta) {
+        const res = S.reservas.find(y => y.linkH === token); if (!res || !(x.resposta.em > (res.hRespEm || 0))) continue;
+        const a = x.resposta;
+        res.hRespEm = a.em; if (a.nome) res.hospede = a.nome; if (a.doc) res.doc = a.doc; if (a.fone && !res.fone) res.fone = a.fone; if (a.chegada) res.chegada = a.chegada;
+        res.acompanhantes = (a.acompanhantes || []).map(y => ({ nome: String(y.nome || ''), doc: String(y.doc || '') })).slice(0, 20);
+        if (res.acompanhantes.length + 1 > (res.pessoas || 0)) res.pessoas = res.acompanhantes.length + 1;
+        const lim = limpezaDa(res); if (lim && !lim.feita) lim.titulo = `Limpeza depois de ${res.hospede}`;
+        avisos.push(`${comoChamar(res.hospede)} preencheu os dados dos hóspedes`); mudou = true;
+      }
+      if (x.tipo === 'f') {
+        const im = S.imoveis.find(y => y.linkF === token); if (!im) continue;
+        for (const [rid, f] of Object.entries(x.feitas || {})) {
+          const res = reservaPor(rid); if (!res || res.imovel !== im.id) continue;
+          let lim = limpezaDa(res);
+          if (!lim) { criarLimpeza(res); lim = limpezaDa(res); }
+          if (!lim || !(f.em > (lim.fRespEm || 0))) continue;
+          lim.fRespEm = f.em; lim.fObs = f.obs || ''; lim.fFotos = f.fotos || 0; lim.fToken = token;
+          if (!lim.feita) { lim.feita = true; lim.feitaEm = iso(new Date(f.em)); if (lim.custo > 0 && !S.despesas.some(d => d.tarefa === lim.id)) S.despesas.push({ id: uid(), imovel: lim.imovel || '', cat: 'limpeza', desc: lim.titulo, valor: lim.custo, data: lim.feitaEm, tarefa: lim.id }); }
+          avisos.push(`Limpeza depois de ${comoChamar(res.hospede)}: feita pela faxineira${f.fotos ? ` (${plural(f.fotos, 'foto', 'fotos')})` : ''}`); mudou = true;
+        }
+      }
+    }
+    if (mudou) { salvar(); if (dlg.open) refazerFolha(); else render(); novidadesEm = Date.now(); novidadesUlt = avisos; if (avisar) toast(avisosTxt(avisos)); }
+    return avisos;
+  } finally { buscandoResp = false; }
+}
+const avisosTxt = avisos => (avisos.length === 1 ? avisos[0] : `${avisos.length} novidades pelos links: ${avisos.join('; ')}`);
+/* --- indicação: um código por conta. Quem chega pelo link e paga a 1ª mensalidade dá um mês grátis a quem indicou --- */
+const LINK_INDICACAO = 'https://chavetemporada.com.br/comecar/?ind=';
+const novoCodigoInd = () => [...crypto.getRandomValues(new Uint8Array(6))].map(x => B32[x & 31]).join('');
+const linkIndicacao = () => (S.indicacao?.codigo ? LINK_INDICACAO + S.indicacao.codigo : '');
+const msgIndicacao = () => `Uso o Chave para cuidar das minhas casas de temporada: calendário com Airbnb e Booking juntos, cobranças, limpeza e o lucro do mês. Dá 15 dias grátis por este link: ${linkIndicacao()}`;
+let indCache = null, indVisto = 0;
+async function registrarIndicacao() { // o código nasce com a conta e é registrado no servidor uma vez
+  if (!temPublicos() || !S.pid) return;
+  if (!S.indicacao) { S.indicacao = { codigo: novoCodigoInd() }; salvar(); }
+  if (S.indicacao.ok) return;
+  const k = await chaves();
+  await api(`/cofre/${k.id}/indicacao`, { metodo: 'PUT', auth: k.auth, corpo: { codigo: S.indicacao.codigo, pid: S.pid } });
+  S.indicacao.ok = true; salvar();
+}
+async function olharIndicacoes({ forcar = false } = {}) { // quem veio pelo link, e o mês grátis que pode ter chegado
+  if (!temPublicos() || !S.indicacao?.ok || !S.pid || (!forcar && Date.now() - indVisto < 10 * 60 * 1000)) return indCache;
+  const k = await chaves();
+  const r = await api(`/cofre/${k.id}/indicacao?codigo=${S.indicacao.codigo}&pid=${S.pid}`, { auth: k.auth });
+  indVisto = Date.now(); indCache = r;
+  if (r.bonus?.codigo && liberado()) { // o mês grátis chegou: entra se estende a liberação
+    const novo = await codigoVale(S.pid, r.bonus.codigo);
+    if (novo && novo.ate && (!LIC.ate || novo.ate > LIC.ate)) { await liberarCom(r.bonus.codigo, true, true); setTimeout(() => toast(`Você ganhou um mês grátis pela indicação: liberado até ${dataBR(novo.ate)}.`), 700); } // o aviso vem depois do da liberação
+  }
+  if (ui.aba === 'ajustes' && !dlg.open) render();
+  return r;
+}
+function blocoIndicacao() {
+  if (!temPublicos() || !S.indicacao?.codigo) return '';
+  const ind = indCache?.indicados || [], teste = ind.filter(x => x.status === 'teste').length, pagos = ind.filter(x => x.status === 'pagou' || x.status === 'bonus').length, meses = ind.filter(x => x.status === 'bonus').length;
+  if (!indCache && S.indicacao.ok) olharIndicacoes().catch(() => {});
+  return bloco('Indique e ganhe um mês grátis', `<p class="calmo">Cada pessoa que assinar o Chave pelo seu link e pagar a primeira mensalidade te dá <b>um mês grátis</b>. Sem limite: indicou cinco, ganhou cinco meses.</p>
+    <div class="link-publico"><code>${esc(linkIndicacao())}</code><div class="botoes"><button class="btn-mini" type="button" data-a="copiar-link" data-link="${esc(linkIndicacao())}">${ic('copiar')}Copiar o link</button><a class="btn-mini" href="${esc(linkWhats('', msgIndicacao()))}" target="_blank" rel="noopener" data-a="lic-link-livre">${ic('balao')}Mandar no WhatsApp</a></div></div>
+    <p class="calmo">${ind.length ? `Pelo seu link: ${plural(ind.length, 'pessoa', 'pessoas')} (${teste} no teste grátis, ${pagos} ${pagos === 1 ? 'pagou' : 'pagaram'}) · ${plural(meses, 'mês ganho', 'meses ganhos')}.` : 'Ninguém chegou pelo seu link ainda.'} <button type="button" class="link" data-a="ind-atualizar">Atualizar</button></p>`);
+}
+/* --- avaliação: depois de 30 dias de uso, uma nota de 1 a 5 e um comentário, com a permissão de mostrar na página --- */
+const pedirAvaliacao = () => !!(temPublicos() && liberado() && !S.avaliacao && S.perfil.desde && difDias(hoje(), S.perfil.desde) >= 30 && (!S.perfil.avaliacaoAdiada || difDias(hoje(), S.perfil.avaliacaoAdiada) >= 30) && S.imoveis.length);
+function blocoAvaliacao() {
+  if (!pedirAvaliacao()) return '';
+  return `<section class="bloco aval" aria-label="Avaliação do Chave"><div class="bloco-topo"><h2>Como está sendo usar o Chave?</h2></div>
+    <p class="calmo">Já faz um mês. Uma nota e uma frase ajudam a gente a melhorar, e podem ajudar outros donos a conhecer o painel.</p>
+    <form class="aval-form" data-form="avaliacao" novalidate>
+      <div class="estrelas" role="radiogroup" aria-label="Nota de 1 a 5">${[1, 2, 3, 4, 5].map(n => `<label><input type="radio" name="nota" value="${n}" aria-label="${n} ${n === 1 ? 'estrela' : 'estrelas'}"><span>${ic('estrela')}</span></label>`).join('')}</div>
+      <label class="campo"><span>O que você diria para outro dono de casa de temporada?</span><textarea name="texto" rows="2" maxlength="600" placeholder="Opcional"></textarea></label>
+      <label class="marcar"><input type="checkbox" name="publicar" checked><span>Pode mostrar na página do Chave, com o meu primeiro nome${S.imoveis[0]?.cidade ? ` e a cidade (${esc(S.imoveis[0].cidade)})` : ''}</span></label>
+      <p class="dica erro" id="aval-erro" hidden>Escolha uma nota de 1 a 5.</p>
+      <div class="botoes"><button class="btn" type="submit">Enviar</button><button class="btn btn-sec" type="button" data-a="aval-depois">Agora não</button></div>
+    </form></section>`;
+}
+async function enviarAvaliacao(f) {
+  const fd = new FormData(f), nota = Number(fd.get('nota')), texto = String(fd.get('texto') || '').trim().slice(0, 600), publicar = !!fd.get('publicar');
+  if (!(nota >= 1 && nota <= 5)) { const e = $('#aval-erro', f); if (e) e.hidden = false; return; }
+  const b = $('button[type=submit]', f); if (b) { b.disabled = true; b.textContent = 'Enviando…'; }
+  try {
+    const k = await chaves();
+    await api(`/cofre/${k.id}/avaliacao`, { metodo: 'POST', auth: k.auth, corpo: { nota, texto, publicar, nome: primeiroNomeDono(), cidade: S.imoveis[0]?.cidade || '' } });
+    mudar(() => { S.avaliacao = { nota, em: hoje(), publicar }; }, nota >= 4 ? 'Obrigado! Isso ajuda muito.' : 'Obrigado pela sinceridade. A gente vai melhorar.', false);
+  } catch (e) { if (b) { b.disabled = false; b.textContent = 'Enviar'; } toast(e.message); }
+}
+/* o link de uma reserva nasce na hora em que o dono pede, e sai do ar 7 dias depois da saída */
+function garantirLinkH(r) {
+  if (r.linkH) return true;
+  if (!temPublicos()) return false;
+  r.linkH = novoToken(); salvar();
+  publicarPublicos().catch(() => {});
+  return true;
+}
 
 /* --- calendários do Airbnb e do Booking, buscados sozinhos a cada 30 minutos ---
    Vale com a nuvem ligada ou desligada. A nuvem só é precisa para o caminho de
@@ -1242,6 +1383,7 @@ function preencher(texto, r) {
     total: din(r.total), recebido: din(r.recebido), falta: din(falta(r)),
     sinal: din(sinalDe(r) || r.sinal || 0), prazo: r.prazo ? prazoFalado(r) : '(defina o prazo da pré-reserva)', caucao: din(r.caucao || 0),
     datas_livres: datasLivresTxt(r.imovel) || 'poucas datas livres nos próximos dois meses',
+    link_hospede: r.linkH ? urlPublica('h', r.linkH) : '(abra "Link do hóspede" na reserva para criar o link)',
     endereco: im.endereco || '(preencha o endereço do imóvel em Ajustes)', pix: S.perfil.pix || '(preencha a sua chave Pix em Ajustes)',
   };
   return String(texto || '').replace(/\{(\w+)\}/g, (m, k) => (k in mapa ? mapa[k] : m));
@@ -1450,6 +1592,7 @@ function viewInicio() {
     + blocoResumo()
     + (conviteConta() || conviteCalendarios())
     + painel + blocoAlertas(alertas())
+    + blocoAvaliacao()
     + `<div class="duas">${bloco('Próximos 7 dias', agendaHtml, linkAcao('Calendário', 'ir', 'data-aba="calendario"'))}
       ${bloco('Próximas reservas', proximas.length ? `<ul class="lista">${proximas.map(r => itemReserva(r)).join('')}</ul>` : vazioBox('Nenhuma reserva chegando', 'Anote a próxima reserva para ela entrar no calendário.', 'Nova reserva', 'nova-reserva'), linkAcao('Todas', 'ir', 'data-aba="reservas"'))}</div>`;
 }
@@ -1679,6 +1822,7 @@ function viewAjustes() {
     + blocoNuvem()
     + blocoCalendarios()
     + (!S.exemplo && liberado() ? bloco('Sua liberação', `${blocoLiberacao()}${blocoAssinatura()}<p class="dica">${linkTermos('Termos e condições')}${aceitou() ? `, aceitos em ${dataBR(S.termos.em)}.` : ''}</p>`) : '')
+    + blocoIndicacao()
     + bloco('Você', `<ul class="lista"><li><button class="item" type="button" data-a="perfil"><span class="item-ic">${ic('usuario')}</span><span class="item-txt"><span class="item-t">${esc(S.perfil.nome || 'Sem nome')}</span><span class="item-s">${S.perfil.pix ? `Pix: ${esc(S.perfil.pix)}` : 'Sem chave Pix'} · tema ${temas[S.perfil.tema] || temas.sistema}</span></span>${ic('dir', 'seta')}</button></li></ul>`)
     + bloco('Seus dados', `<p class="calmo">${nuvem ? 'Fica guardado neste aparelho e, cifrado, na sua conta. Um backup de vez em quando não faz mal: é um arquivo que fica com você.' : 'Tudo fica guardado neste aparelho. Baixe um backup de vez em quando: se trocar de celular ou limpar o navegador, é ele que traz tudo de volta.'}</p>
       <div class="botoes"><button class="btn btn-sec" type="button" data-a="backup">${ic('baixar')}Baixar backup</button><label class="btn btn-sec">${ic('subir')}Restaurar backup<input type="file" id="arq-backup" accept=".json,application/json" hidden></label></div>
@@ -1856,7 +2000,7 @@ const dataLonga = d => { const x = parse(d); return `${x.getDate()} de ${MESES[x
 const plurImoveis = n => (n >= 255 ? 'quantos imóveis quiser' : `${n} ${n === 1 ? 'imóvel' : 'imóveis'}`);
 /* Termos e condições (termos.html). A data é a da versão do texto: mudou lá, mude aqui, e o painel pede o aceite de novo.
    O aceite fica guardado com os dados do painel (vai junto no backup e na nuvem) e é repetido na mensagem do pagamento. */
-const TERMOS_V = '2026-12-19c'; // 2026-12-19a: conta obrigatória e chave de recuperação (cláusulas 3, 10, 11 e 13). 2026-12-18a: planos por casas com dias grátis (cláusulas 5 a 7). 2026-12-16b: a promoção de fim de ano com cartão. 2026-12-15d: a conta com e-mail e senha (o que o servidor guarda e por que a senha não tem como ser recuperada)
+const TERMOS_V = '2026-12-21a'; // 2026-12-21a: indicação (5.7), links do hóspede e da faxineira (10.10) e avaliação (10.11). 2026-12-19a: conta obrigatória e chave de recuperação (cláusulas 3, 10, 11 e 13). 2026-12-18a: planos por casas com dias grátis (cláusulas 5 a 7). 2026-12-16b: a promoção de fim de ano com cartão. 2026-12-15d: a conta com e-mail e senha (o que o servidor guarda e por que a senha não tem como ser recuperada)
 const aceitou = () => S.termos?.v === TERMOS_V;
 const aceitar = () => { S.termos = { v: TERMOS_V, em: hoje(), ts: Date.now() }; salvar(); };
 const linkTermos = (txt = 'termos e condições') => `<a class="link" href="termos.html" target="_blank" rel="noopener">${txt}</a>`;
@@ -1887,7 +2031,8 @@ function idNovoPainel() {
   if (!a) { a = { pid: novoPid(), codigo: '' }; lsGravar(K_LIC, JSON.stringify(a)); }
   return { pid: a.pid, licenca: a.codigo || '' };
 }
-function novoPainel() { return Object.assign(vazio(), idNovoPainel()); }
+const K_IND = 'painel:ind'; // quem chegou pelo link de indicação de alguém: o código fica no aparelho até o painel nascer
+function novoPainel() { const s = Object.assign(vazio(), idNovoPainel()); const ind = String(lsLer(K_IND) || '').toUpperCase(); if (/^[A-Z0-9]{6,10}$/.test(ind)) s.indicadoPor = ind; return s; }
 async function conferirLicenca() {
   if (!S.boasVindas && !S.exemplo && !S.pid) { Object.assign(S, idNovoPainel()); salvar(); }
   const k = chaveLic();
@@ -2552,18 +2697,25 @@ const inputValor = (nome, v, extra = '') => `<input name="${nome}" inputmode="de
 /* ---------- imóvel ---------- */
 function formImovel(id) {
   if (!id && !podeNovoImovel()) { abrirMais(); return; } // a liberação cobre um número de imóveis: para ter mais, paga a diferença
-  const im = id ? imovelPor(id) : null, v = im || { nome: '', cidade: '', endereco: '', capacidade: '', diaria: 0, limpeza: 0, entradaHora: '15:00', saidaHora: '11:00', site: '' };
+  const im = id ? imovelPor(id) : null, v = im || { nome: '', cidade: '', endereco: '', capacidade: '', diaria: 0, limpeza: 0, entradaHora: '15:00', saidaHora: '11:00', site: '', regras: '', wifi: '', wifiSenha: '' };
+  const linkF = im && im.linkF && nuvem?.email ? `<div class="link-publico"><p class="rot">Link da faxineira</p><p class="calmo">Mande uma vez para quem limpa a casa. Nele aparecem as próximas saídas, e ela marca "feita" e manda fotos: você vê aqui no painel.</p><code>${esc(urlPublica('f', im.linkF))}</code><div class="botoes"><button class="btn-mini" type="button" data-a="copiar-link" data-link="${esc(urlPublica('f', im.linkF))}">${ic('copiar')}Copiar o link</button><a class="btn-mini" href="${esc(linkWhats('', msgFaxineira(im)))}" target="_blank" rel="noopener" data-a="lic-link-livre">${ic('balao')}Mandar no WhatsApp</a></div></div>`
+    : im && !S.exemplo ? '<p class="dica">O link da faxineira desta casa aparece aqui assim que a sua conta sincronizar.</p>' : '';
   folha(im ? 'Editar imóvel' : 'Novo imóvel', `
     ${campo('Nome do imóvel', `<input name="nome" maxlength="60" required placeholder="Ex.: Casa da Praia" value="${esc(v.nome)}" ${im ? '' : 'autofocus'}>`)}
     <div class="linha2">${campo('Cidade', `<input name="cidade" maxlength="60" placeholder="Ex.: Ubatuba, SP" value="${esc(v.cidade)}">`)}${campo('Cabem até', `<input name="capacidade" type="number" inputmode="numeric" min="1" max="99" placeholder="pessoas" value="${esc(v.capacidade)}">`)}</div>
     ${campo('Endereço', `<input name="endereco" maxlength="120" placeholder="Vai na mensagem de chegada" value="${esc(v.endereco)}">`)}
     <div class="linha2">${campo('Diária padrão (R$)', inputValor('diaria', v.diaria))}${campo('Taxa de limpeza (R$)', inputValor('limpeza', v.limpeza), 'cobrada do hóspede')}</div>
     <div class="linha2">${campo('Entrada a partir de', `<input name="entradaHora" type="time" value="${esc(v.entradaHora)}">`)}${campo('Saída até', `<input name="saidaHora" type="time" value="${esc(v.saidaHora)}">`)}</div>
-    ${campo('Link do site do imóvel', `<input name="site" type="url" inputmode="url" maxlength="200" placeholder="https://" value="${esc(v.site)}">`)}`,
+    ${campo('Link do site do imóvel', `<input name="site" type="url" inputmode="url" maxlength="200" placeholder="https://" value="${esc(v.site)}">`)}
+    <details class="como" data-k="casa-hospede"><summary>Para a página do hóspede: Wi-Fi e regras da casa</summary>
+      <div class="linha2" style="margin-top:10px">${campo('Rede Wi-Fi', `<input name="wifi" maxlength="60" value="${esc(v.wifi || '')}" autocomplete="off">`)}${campo('Senha do Wi-Fi', `<input name="wifiSenha" maxlength="60" value="${esc(v.wifiSenha || '')}" autocomplete="off">`)}</div>
+      ${campo('Regras da casa', `<textarea name="regras" rows="4" maxlength="1500" placeholder="Ex.: sem festas; silêncio depois das 22h; lixo na lixeira da rua; não fumar dentro de casa">${esc(v.regras || '')}</textarea>`, 'aparecem no link que você manda ao hóspede, junto com o endereço')}
+    </details>
+    ${linkF}`,
   { rodape: pe(id, 'excluir-imovel'), enviar: fd => {
     const nome = String(fd.get('nome') || '').trim();
     if (!nome) { erro('Dê um nome ao imóvel.'); return false; }
-    const dados = { nome, cidade: String(fd.get('cidade') || '').trim(), endereco: String(fd.get('endereco') || '').trim(), capacidade: Math.max(0, parseInt(fd.get('capacidade'), 10) || 0), diaria: valorOu0(fd.get('diaria')), limpeza: valorOu0(fd.get('limpeza')), entradaHora: fd.get('entradaHora') || '15:00', saidaHora: fd.get('saidaHora') || '11:00', site: String(fd.get('site') || '').trim() };
+    const dados = { nome, cidade: String(fd.get('cidade') || '').trim(), endereco: String(fd.get('endereco') || '').trim(), capacidade: Math.max(0, parseInt(fd.get('capacidade'), 10) || 0), diaria: valorOu0(fd.get('diaria')), limpeza: valorOu0(fd.get('limpeza')), entradaHora: fd.get('entradaHora') || '15:00', saidaHora: fd.get('saidaHora') || '11:00', site: String(fd.get('site') || '').trim(), wifi: String(fd.get('wifi') || '').trim(), wifiSenha: String(fd.get('wifiSenha') || '').trim(), regras: String(fd.get('regras') || '').trim().slice(0, 1500) };
     const novoId = uid();
     mudar(() => { if (im) Object.assign(im, dados); else S.imoveis.push({ id: novoId, ...dados, calendarios: [] }); }, im ? 'Imóvel atualizado' : 'Imóvel cadastrado', !!im);
     // no primeiro imóvel, o passo seguinte já abre: trazer o Airbnb e o Booking. Nos outros, o convite fica no Início e em Ajustes.
@@ -2714,9 +2866,9 @@ function verReserva(id) {
     </div>`;
   const acoes = r.bloqueio ? `<div class="det-acoes"><button class="btn btn-sec" type="button" data-a="editar-reserva" data-id="${r.id}">${ic('lapis')}Editar</button></div>`
     : `<div class="det-acoes">${ehPre(r) ? '' : `<button class="btn" type="button" data-a="mensagem" data-id="${r.id}">${ic('balao')}Mensagem</button>`}<button class="btn btn-sec" type="button" data-a="pagamento" data-id="${r.id}">${ic('notas')}Pagamento</button><button class="btn btn-sec" type="button" data-a="editar-reserva" data-id="${r.id}">${ic('lapis')}Editar</button></div>
-      <div class="det-acoes det-acoes-2"><button class="btn btn-sec" type="button" data-a="hospedes-doc" data-id="${r.id}">${ic('pessoas')}Hóspedes e documentos${(r.acompanhantes || []).length || r.doc ? ` (${1 + (r.acompanhantes || []).length})` : ''}</button><button class="btn btn-sec" type="button" data-a="portaria" data-id="${r.id}">${ic('imprimir')}Lista da portaria</button></div>`;
+      <div class="det-acoes det-acoes-2"><button class="btn btn-sec" type="button" data-a="hospedes-doc" data-id="${r.id}">${ic('pessoas')}Hóspedes e documentos${(r.acompanhantes || []).length || r.doc ? ` (${1 + (r.acompanhantes || []).length})` : ''}</button><button class="btn btn-sec" type="button" data-a="portaria" data-id="${r.id}">${ic('imprimir')}Lista da portaria</button>${ehPre(r) ? '' : `<button class="btn btn-sec" type="button" data-a="link-hospede" data-id="${r.id}">${ic('link')}Link do hóspede${r.hRespEm ? ` ${ic('check')}` : ''}</button>`}</div>`;
   const limpeza = r.bloqueio || ehPre(r) ? '' : lim
-    ? `<p class="det-linha">${ic('brilho')}<span>Limpeza ${lim.feita ? 'feita' : `marcada para ${rotDia(lim.data).toLowerCase()}`}${lim.quem ? `, com ${esc(lim.quem)}` : ''}.</span><button type="button" class="btn-mini" data-a="editar-tarefa" data-id="${lim.id}">Abrir</button></p>`
+    ? `<p class="det-linha">${ic('brilho')}<span>Limpeza ${lim.feita ? (lim.fRespEm ? `feita pela faxineira em ${rotData(lim.feitaEm)}${lim.fFotos ? `, ${plural(lim.fFotos, 'foto', 'fotos')}` : ''}${lim.fObs ? `: "${esc(lim.fObs)}"` : ''}` : 'feita') : `marcada para ${rotDia(lim.data).toLowerCase()}`}${lim.quem && !lim.fRespEm ? `, com ${esc(lim.quem)}` : ''}.</span>${lim.fFotos ? `<button type="button" class="btn-mini" data-a="ver-fotos" data-id="${lim.id}">${ic('notas')}Fotos</button>` : ''}<button type="button" class="btn-mini" data-a="editar-tarefa" data-id="${lim.id}">Abrir</button></p>`
     : `<p class="det-linha falta">${ic('alerta')}<span>Sem limpeza marcada para a saída.</span><button type="button" class="btn-mini" data-a="marcar-limpeza" data-id="${r.id}">Marcar</button></p>`;
   const msgs = (r.msgs || []).length ? `<p class="det-msgs">${ic('balao')}Mensagens abertas no WhatsApp: ${r.msgs.map(m => `${esc(m.nome)} (${rotData(m.data)})`).join(', ')}.</p>` : '';
   const voltou = !r.bloqueio && listaHospedes().find(h => h.chave === chaveHospede(r))?.voltou;
@@ -2848,6 +3000,33 @@ function verPortaria(id) {
     rodape: `<footer class="folha-pe duplo"><button class="btn btn-sec" type="button" data-a="portaria-copiar" data-id="${r.id}">${ic('copiar')}Copiar texto</button><button class="btn" type="button" data-a="portaria-imprimir" data-id="${r.id}">${ic('imprimir')}Imprimir ou PDF</button></footer>`,
   });
 }
+/* o link do hóspede: a página onde ele preenche nome, documento e acompanhantes e vê endereço, Wi-Fi e regras */
+function folhaLinkHospede(id) {
+  const r = reservaPor(id); if (!r || r.bloqueio) return;
+  if (S.exemplo) { toast('No exemplo não dá para criar o link. No seu painel, cada reserva tem o seu.'); return; }
+  if (!temPublicos()) { toast(nuvem?.pausa ? 'Entre de novo na conta para criar o link.' : 'O link precisa da sua conta.'); return; }
+  if (!garantirLinkH(r)) return;
+  const im = imovelPor(r.imovel) || {}, url = urlPublica('h', r.linkH), acs = (r.acompanhantes || []).filter(a => a.nome || a.doc);
+  const falta = [!im.endereco ? 'o endereço' : '', !im.wifi && !im.wifiSenha ? 'o Wi-Fi' : '', !im.regras ? 'as regras da casa' : ''].filter(Boolean);
+  folha('Link do hóspede', `<p class="calmo">Mande este link para ${esc(comoChamar(r.hospede))}. Nele ${esc(comoChamar(r.hospede))} preenche o nome, o documento e os acompanhantes, e vê o endereço, o Wi-Fi e as regras da casa. O que for preenchido entra sozinho aqui, no contrato e na lista da portaria.</p>
+    <div class="link-publico"><code>${esc(url)}</code><div class="botoes"><button class="btn-mini" type="button" data-a="copiar-link" data-link="${esc(url)}">${ic('copiar')}Copiar o link</button><button class="btn-mini" type="button" data-a="msg-link" data-id="${r.id}">${ic('balao')}Mandar no WhatsApp</button></div></div>
+    ${r.hRespEm ? `<p class="ok-linha">${ic('check')}<span>Preenchido em ${quando(r.hRespEm)}: ${esc(r.hospede)}${r.doc ? ` (${esc(r.doc)})` : ''}${acs.length ? ` e ${plural(acs.length, 'acompanhante', 'acompanhantes')}` : ''}${r.chegada ? ` · chega por volta das ${esc(r.chegada)}` : ''}.</span></p>` : '<p class="dica">Ainda não preenchido. Quando preencher, aparece aqui e na lista da portaria.</p>'}
+    ${falta.length ? `<p class="dica">Para a página ficar completa, cadastre ${esc(lista(falta))} em Ajustes › ${esc(im.nome || 'imóvel')}.</p>` : ''}
+    <p class="dica">O link vale até 7 dias depois da saída. Só quem tem o link abre a página.</p>`,
+  { refazer: () => folhaLinkHospede(id), rodape: `<footer class="folha-pe"><button class="btn btn-sec largo" type="button" data-a="ver-reserva" data-id="${r.id}">Voltar para a reserva</button></footer>` });
+}
+/* as fotos que a faxineira mandou de uma limpeza */
+async function verFotos(id) {
+  const x = S.tarefas.find(t => t.id === id); if (!x || !x.fFotos || !x.fToken || !temPublicos()) return;
+  folha('Fotos da limpeza', `<p class="calmo">${esc(x.titulo)} · feita em ${rotData(x.feitaEm || hoje())}${x.fObs ? ` · "${esc(x.fObs)}"` : ''}</p><div class="fotos-grade" id="fotos-grade"><p class="calmo">Carregando as fotos…</p></div>`,
+    { rodape: '<footer class="folha-pe"><button class="btn btn-sec largo" type="button" data-a="fechar">Fechar</button></footer>' });
+  try {
+    const k = await chaves(), fotos = [];
+    for (let i = 0; i < Math.min(4, x.fFotos); i++) { try { const r = await api(`/cofre/${k.id}/foto?t=${encodeURIComponent(x.fToken)}&s=${encodeURIComponent(x.reserva)}&i=${i}`, { auth: k.auth }); if (r.foto) fotos.push(r.foto); } catch (e) { /* uma foto a menos */ } }
+    const g = $('#fotos-grade', dlg); if (!g) return;
+    g.innerHTML = fotos.length ? fotos.map(f => `<a href="${f}" target="_blank" rel="noopener"><img src="${f}" alt="Foto da limpeza"></a>`).join('') : '<p class="calmo">Não consegui abrir as fotos agora.</p>';
+  } catch (e) { const g = $('#fotos-grade', dlg); if (g) g.innerHTML = `<p class="calmo">${esc(e.message)}</p>`; }
+}
 function textoPortaria(r) {
   const im = imovelPor(r.imovel) || {}, acs = (r.acompanhantes || []).filter(a => a.nome || a.doc);
   return [`Lista de hóspedes: ${im.nome || 'Imóvel'}`, [im.endereco, im.cidade].filter(Boolean).join(' · '), `Entrada ${rotDataBR(r.entrada)}${im.entradaHora ? ` às ${im.entradaHora}` : ''} · Saída ${rotDataBR(r.saida)}${im.saidaHora ? ` às ${im.saidaHora}` : ''}`, '',
@@ -2860,7 +3039,8 @@ function formMensagem(id, pref = '') {
   const atual = S.mensagens.find(m => m.id === sugerida) || S.mensagens[0];
   folha(`Mensagem para ${esc(comoChamar(r.hospede))}`, `
     <fieldset class="campo"><legend>Qual mensagem</legend><div class="chips">${radios('modelo', S.mensagens.map(m => [m.id, esc(m.nome)]), atual.id, 'chip')}</div></fieldset>
-    ${campo('Texto', `<textarea name="texto" id="msg-texto" rows="9">${esc(preencher(atual.texto, r))}</textarea>`, r.fone ? `Vai abrir a conversa com ${esc(r.fone)}.` : 'Sem telefone anotado: o WhatsApp vai pedir para você escolher o contato.')}`,
+    ${campo('Texto', `<textarea name="texto" id="msg-texto" rows="9">${esc(preencher(atual.texto, r))}</textarea>`, r.fone ? `Vai abrir a conversa com ${esc(r.fone)}.` : 'Sem telefone anotado: o WhatsApp vai pedir para você escolher o contato.')}
+    ${!r.linkH && temPublicos() ? '<p class="dica">A mensagem "Link para o hóspede preencher" cria o link da reserva sozinha.</p>' : ''}`,
   { attrs: `data-form="mensagem" data-id="${r.id}"`, rodape: `<footer class="folha-pe duplo"><button class="btn btn-sec" type="button" data-a="copiar-msg">${ic('copiar')}Copiar</button><a class="btn" href="${esc(linkWhats(r.fone, ''))}" target="_blank" rel="noopener" data-a="abrir-whats" data-id="${r.id}">${ic('balao')}Abrir no WhatsApp</a></footer>` });
 }
 
@@ -2903,7 +3083,8 @@ function formTarefa(id, pre = {}) {
     ${campo('O que precisa ser feito', `<input name="titulo" maxlength="120" required value="${esc(v.titulo)}" ${x ? '' : 'autofocus'}>`)}
     <fieldset class="campo"><legend>Tipo</legend><div class="chips">${radios('tipo', Object.entries(TIPOS_TAREFA).map(([k, t]) => [k, ic(t.ic) + t.nome]), v.tipo, 'chip')}</div></fieldset>
     <div class="linha2">${campo('Quando', `<input name="data" type="date" value="${esc(v.data)}">`)}${campo('Imóvel', `<select name="imovel">${opcoesImoveis(v.imovel, 'Nenhum')}</select>`)}</div>
-    <div class="linha2">${campo('Quem faz', `<input name="quem" maxlength="60" placeholder="Ex.: Dona Lúcia" value="${esc(v.quem)}">`)}${campo('Custo (R$)', inputValor('custo', v.custo), 'vira despesa ao concluir')}</div>`,
+    <div class="linha2">${campo('Quem faz', `<input name="quem" maxlength="60" placeholder="Ex.: Dona Lúcia" value="${esc(v.quem)}">`)}${campo('Custo (R$)', inputValor('custo', v.custo), 'vira despesa ao concluir')}</div>
+    ${x && x.fRespEm ? `<p class="ok-linha">${ic('check')}<span>Feita pela faxineira em ${quando(x.fRespEm)}${x.fFotos ? ` · ${plural(x.fFotos, 'foto', 'fotos')}` : ''}${x.fObs ? ` · "${esc(x.fObs)}"` : ''}.</span>${x.fFotos ? `<button type="button" class="btn-mini" data-a="ver-fotos" data-id="${x.id}">Ver fotos</button>` : ''}</p>` : ''}`,
   { rodape: pe(x ? x.id : '', 'excluir-tarefa'), enviar: fd => {
     const titulo = String(fd.get('titulo') || '').trim();
     if (!titulo) { erro('Escreva o que precisa ser feito.'); return false; }
@@ -3024,9 +3205,9 @@ function formTaxas() {
 function formPerfil() {
   folha('Você', `
     ${campo('Seu nome', `<input name="nome" maxlength="40" autocomplete="given-name" value="${esc(S.perfil.nome)}">`)}
-    ${campo('Chave Pix', `<input name="pix" maxlength="80" placeholder="Vai na mensagem de cobrança" value="${esc(S.perfil.pix)}">`)}
+    <div class="linha2">${campo('Chave Pix', `<input name="pix" maxlength="80" placeholder="Vai na mensagem de cobrança" value="${esc(S.perfil.pix)}">`)}${campo('Seu WhatsApp', `<input name="fone" type="tel" inputmode="tel" maxlength="20" placeholder="(11) 90000-0000" value="${esc(S.perfil.fone || '')}">`, 'vai nas páginas do hóspede e da faxineira')}</div>
     <fieldset class="campo"><legend>Aparência</legend><div class="chips">${radios('tema', [['sistema', 'Igual ao aparelho'], ['claro', 'Claro'], ['escuro', 'Escuro']], S.perfil.tema, 'chip')}</div></fieldset>`,
-  { enviar: fd => { mudar(() => { S.perfil.nome = String(fd.get('nome') || '').trim(); S.perfil.pix = String(fd.get('pix') || '').trim(); S.perfil.tema = fd.get('tema') || 'sistema'; }, 'Guardado', false); } });
+  { enviar: fd => { mudar(() => { S.perfil.nome = String(fd.get('nome') || '').trim(); S.perfil.pix = String(fd.get('pix') || '').trim(); S.perfil.fone = String(fd.get('fone') || '').trim(); S.perfil.tema = fd.get('tema') || 'sistema'; }, 'Guardado', false); } });
 }
 
 /* ---------- calendário do Airbnb e do Booking (.ics) ---------- */
@@ -3438,11 +3619,13 @@ function relatorio(ym) {
   const ims = S.imoveis.map(im => ({ im, r: resumoMes(ym, im.id), oc: ocupacao(ym, im.id) })), geral = resumoMes(ym, '');
   const porCat = new Map(); for (const d of m.despesas) porCat.set(d.cat, (porCat.get(d.cat) || 0) + d.valor);
   const cats = [...porCat].sort((a, b) => b[1] - a[1]);
+  const canais = Object.keys(CANAIS).map(k => { const rs = m.reservas.filter(r => r.canal === k); return { k, n: rs.length, bruto: r2(soma(rs, r => r.total)), taxas: r2(soma(rs, r => r.taxa)) }; }).filter(c => c.n);
   const texto = [
     `*${titulo}*`, S.imoveis.map(i => i.nome).join(', '), '',
     `Reservas com entrada no mês: ${m.reservas.length}`, `Noites ocupadas: ${noitesMes} de ${oc.total} (${pct(oc.p)})`, '',
     `Valor das reservas: ${din(m.bruto)}${m.caucoes ? ` (com ${din(m.caucoes)} de caução que ficou com você)` : ''}`, `Taxas das plataformas: ${din(m.taxas)}`, `Despesas: ${din(m.desp)}`, `*Lucro do mês: ${din(m.lucro)}*`,
     ...(ims.length > 1 ? ['', ...ims.map(x => `${x.im.nome}: ${din(x.r.lucro)} de lucro, ${pct(x.oc.p)} de ocupação`)] : []),
+    ...(canais.length > 1 ? ['', 'Por canal:', ...canais.map(c => `- ${CANAIS[c.k].nome}: ${c.n} ${c.n === 1 ? 'reserva' : 'reservas'}, ${din(c.bruto)}, você recebe ${din(c.bruto - c.taxas)}`)] : []),
     ...(cats.length ? ['', 'Despesas por categoria:', ...cats.map(([k, v]) => `- ${catDe(k).nome}: ${din(v)}`)] : []),
   ].join('\n');
   const linha = (a, b, cls = '') => `<tr class="${cls}"><th scope="row">${a}</th><td>${b}</td></tr>`;
@@ -3455,6 +3638,8 @@ function relatorio(ym) {
     ${ims.length > 1 || geral.desp ? `<h4>Por imóvel</h4><table class="rel-t cols empilha"><thead><tr><th>Imóvel</th><th>Reservas</th><th>Taxas</th><th>Despesas</th><th>Lucro</th><th>Ocupação</th></tr></thead><tbody>
       ${ims.map(x => `<tr><th scope="row">${esc(x.im.nome)}</th>${td('Reservas', din(x.r.bruto))}${td('Taxas', din(x.r.taxas))}${td('Despesas', din(x.r.desp))}${td('Lucro', din(x.r.lucro))}${td('Ocupação', pct(x.oc.p))}</tr>`).join('')}
       ${geral.desp ? `<tr><th scope="row">Geral, sem imóvel</th><td></td><td></td>${td('Despesas', din(geral.desp))}${td('Lucro', din(-geral.desp))}<td></td></tr>` : ''}</tbody></table>` : ''}
+    ${canais.length ? `<h4>Por canal</h4><table class="rel-t cols empilha"><thead><tr><th>Canal</th><th>Reservas</th><th>Valor</th><th>Taxas</th><th>Você recebe</th></tr></thead><tbody>
+      ${canais.map(c => `<tr><th scope="row">${CANAIS[c.k].nome}</th>${td('Reservas', c.n)}${td('Valor', din(c.bruto))}${td('Taxas', din(c.taxas))}${td('Você recebe', din(c.bruto - c.taxas))}</tr>`).join('')}</tbody></table>` : ''}
     ${m.reservas.length ? `<h4>Reservas</h4><table class="rel-t cols empilha"><thead><tr><th>Hóspede</th><th>Imóvel</th><th>Datas</th><th>Canal</th><th>Valor</th><th>Recebido</th></tr></thead><tbody>
       ${m.reservas.slice().sort((a, b) => a.entrada.localeCompare(b.entrada)).map(r => `<tr><th scope="row">${esc(r.hospede)}</th>${td('Imóvel', esc(nomeImovel(r.imovel)))}${td('Datas', rotPeriodo(r.entrada, r.saida))}${td('Canal', canalDe(r).nome)}${td('Valor', din(r.total))}${td('Recebido', din(r.recebido))}</tr>`).join('')}</tbody></table>` : ''}
     ${m.despesas.length ? `<h4>Despesas</h4><table class="rel-t cols empilha"><thead><tr><th>Data</th><th>Com o que foi</th><th>Categoria</th><th>Imóvel</th><th>Valor</th></tr></thead><tbody>
@@ -3559,6 +3744,12 @@ const ACOES = {
     cx.lastElementChild.querySelector('input').focus();
   },
   portaria: b => verPortaria(idDe(b)),
+  'link-hospede': b => folhaLinkHospede(idDe(b)),
+  'msg-link': b => { const r = reservaPor(idDe(b)); if (!r) return; garantirLinkH(r); formMensagem(r.id, 'link'); },
+  'ver-fotos': b => { verFotos(idDe(b)); },
+  'respostas-buscar': () => { buscarRespostas({ forcar: true }).then(() => toast('Conferido.')).catch(e => toast(e.message)); },
+  'ind-atualizar': b => { b.disabled = true; olharIndicacoes({ forcar: true }).catch(e => toast(e.message)).finally(() => { b.disabled = false; }); },
+  'aval-depois': () => mudar(() => { S.perfil.avaliacaoAdiada = hoje(); }, 'Combinado. Pergunto de novo daqui a um mês.', false),
   'portaria-copiar': b => { const r = reservaPor(idDe(b)); if (r) copiar(textoPortaria(r), 'Lista copiada'); },
   'portaria-imprimir': b => {
     const r = reservaPor(idDe(b)); if (!r) return;
@@ -3690,7 +3881,9 @@ const ACOES = {
     if (!nuvem) return;
     await sincronizar();
     if (!nuvem) return; // a conta foi apagada em outro aparelho: o aviso já saiu
-    toast(nuvem.erro ? nuvem.erro : 'Tudo sincronizado');
+    const novidades = nuvem.erro ? [] : await buscarRespostas({ forcar: true, avisar: false }).catch(() => []);
+    const recentes = Date.now() - novidadesEm < 4000 ? novidadesUlt : []; // o que acabou de chegar pelos links vale mais que o "Tudo sincronizado"
+    toast(nuvem.erro ? nuvem.erro : novidades.length ? avisosTxt(novidades) : recentes.length ? avisosTxt(recentes) : 'Tudo sincronizado');
     atualizarCalendarios({ forcar: true }).catch(() => {});
   },
   'desligar-nuvem': () => confirmar('Desligar este aparelho da nuvem?', 'Os dados continuam neste aparelho, mas param de sincronizar. Para religar, use o código.', 'Desligar', () => { desligarNuvem(); render(); toast('Aparelho desligado da nuvem'); }),
@@ -3717,7 +3910,7 @@ const ACOES = {
     const raiz = b.closest('.pg-corpo'), c = contaPagar(raiz.dataset.modo);
     b.disabled = true; b.textContent = 'Abrindo o pagamento…';
     try {
-      const r = await api('/pagar', { metodo: 'POST', corpo: c.casas ? { pid: S.pid, modo: c.modo === 'mais' ? 'plano' : 'novo', casas: true, plano: c.plano.id, licenca: S.licenca || '', anterior: assinaturaAuto()?.id || '', volta: location.origin + location.pathname }
+      const r = await api('/pagar', { metodo: 'POST', corpo: c.casas ? { pid: S.pid, modo: c.modo === 'mais' ? 'plano' : 'novo', casas: true, plano: c.plano.id, licenca: S.licenca || '', anterior: assinaturaAuto()?.id || '', volta: location.origin + location.pathname, ...(S.indicadoPor ? { ind: S.indicadoPor } : {}) }
         : { pid: S.pid, modo: c.modo, q: c.q, plano: c.plano ? c.plano.id : '', ...(c.gratis ? { gratis: true } : {}), licenca: liberado() ? S.licenca : '', volta: location.origin + location.pathname } });
       if (!r.pedido || (!r.semPagamento && !/^https?:\/\//.test(r.url || ''))) throw new Error('O pagamento não abriu agora.');
       lsGravar(K_PEDIDO, JSON.stringify({ id: r.pedido, url: r.url || '', valor: r.valor, pid: S.pid, criado: Date.now(), ...(r.gratis ? { gratis: true } : {}), ...(c.casas ? { casas: true, plano: c.plano.id, modo: c.modo === 'mais' ? 'plano' : 'novo' } : {}) }));
@@ -3826,6 +4019,7 @@ document.addEventListener('submit', e => {
     liberarCom(new FormData(e.target).get('codigo')).finally(() => { b.disabled = false; });
     return;
   }
+  if (e.target.dataset.form === 'avaliacao') { e.preventDefault(); enviarAvaliacao(e.target); return; }
   if (CV && CV.aoEnviar(e)) return;
   const f = e.target.closest('[data-form="tarefa-rapida"]');
   if (!f) return;
@@ -3860,6 +4054,7 @@ document.addEventListener('change', e => {
   if (f.dataset.form === 'ics') previaICS(f);
   if (f.dataset.form === 'mensagem' && alvo.name === 'modelo') {
     const r = reservaPor(f.dataset.id), m = S.mensagens.find(x => x.id === alvo.value);
+    if (r && m && m.id === 'link' && !r.linkH) garantirLinkH(r); // a mensagem do link cria o link na hora
     if (r && m) f.elements.texto.value = preencher(m.texto, r);
   }
 });
@@ -3896,9 +4091,10 @@ if (document.fonts?.ready) document.fonts.ready.then(() => { if (ui.aba === 'cal
   await conferirLicenca();
   const q = new URLSearchParams(location.search), planoQ = q.get('plano'), abrirCriar = q.has('criar'), abrirEntrar = q.has('entrar'), emailQ = q.get('email') || '';
   if (planoCasas(planoQ)) ui.casas = planoQ;
+  if (/^[A-Za-z0-9]{6,10}$/.test(q.get('ind') || '')) lsGravar(K_IND, q.get('ind').toUpperCase()); // chegou pelo link de indicação de alguém
   render();
   expirarPreReservas(); // uma pré-reserva pode ter vencido com o painel fechado
-  if (['criar', 'entrar', 'plano', 'email'].some(k => q.has(k))) { for (const k of ['criar', 'entrar', 'plano', 'email']) q.delete(k); history.replaceState(null, '', location.pathname + (q.toString() ? '?' + q : '') + location.hash); }
+  if (['criar', 'entrar', 'plano', 'email', 'ind'].some(k => q.has(k))) { for (const k of ['criar', 'entrar', 'plano', 'email', 'ind']) q.delete(k); history.replaceState(null, '', location.pathname + (q.toString() ? '?' + q : '') + location.hash); }
   if (abrirCriar && S.boasVindas) formCriarConta({ inicio: true });
   else if (abrirEntrar && S.boasVindas) formEntrarConta(emailQ);
   lerConvite();

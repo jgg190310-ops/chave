@@ -743,6 +743,29 @@ body.travado { overflow: hidden; }
 .hosp-linha .item-txt { cursor: pointer; }
 .hosp-linha .btn-mini { flex: none; }
 .conta-res dt small { display: block; font-size: .74rem; color: var(--ink-3); margin-top: 1px; }
+/* links públicos (hóspede, faxineira, indicação) */
+.link-publico { display: flex; flex-direction: column; gap: 8px; padding: 12px 14px; border: 1px solid var(--line-2); border-radius: 12px; background: var(--surface-2); }
+.link-publico code { font: .8rem/1.4 ui-monospace, "SF Mono", Menlo, Consolas, monospace; color: var(--ink-2); overflow-wrap: anywhere; user-select: all; -webkit-user-select: all; }
+.link-publico .botoes { padding: 0; }
+.link-publico .rot { color: var(--ink); }
+.ok-linha { display: flex; align-items: flex-start; gap: 8px; font-size: .9rem; }
+.ok-linha > .ic { width: 18px; height: 18px; flex: none; color: var(--pos); margin-top: 2px; }
+.ok-linha > span { flex: 1; min-width: 0; }
+.fotos-grade { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.fotos-grade img { display: block; width: 100%; aspect-ratio: 1; object-fit: cover; border-radius: 12px; border: 1px solid var(--line-2); }
+/* avaliação: cinco estrelas */
+.aval-form { display: flex; flex-direction: column; gap: 12px; padding-bottom: 8px; }
+.estrelas { display: flex; gap: 4px; }
+.estrelas label { cursor: pointer; }
+.estrelas input { position: absolute; opacity: 0; pointer-events: none; }
+.estrelas span { display: grid; place-items: center; width: 44px; height: 44px; border-radius: 10px; color: var(--ink-3); }
+.estrelas .ic { width: 28px; height: 28px; }
+.estrelas label:has(input:checked) span, .estrelas label:has(input:checked) ~ label span { color: var(--ink-3); }
+.estrelas:has(input:checked) label span { color: var(--brass); }
+.estrelas:has(input:checked) label:has(input:checked) ~ label span { color: var(--ink-3); }
+.estrelas label:has(input:checked) span .ic { fill: var(--brass); }
+.estrelas input:focus-visible + span { outline: 2px solid var(--s1); outline-offset: 2px; }
+.aval .botoes .btn { flex: 1 1 auto; }
 
 /* ---------- reserva por dentro ---------- */
 .det-topo { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }

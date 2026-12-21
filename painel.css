@@ -885,6 +885,8 @@ body.travado { overflow: hidden; }
 .pg-assinar { margin-top: 10px; }
 .bloco .dica + .dica { margin-top: 12px; }
 .codigo-in { font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; letter-spacing: .05em; text-transform: uppercase; }
+.campo input.codigo-num { font: 600 1.6rem/1.2 ui-monospace, "SF Mono", Menlo, Consolas, monospace; letter-spacing: .18em; text-align: center; min-height: 56px; }
+.campo input.codigo-num::placeholder { letter-spacing: .18em; font-weight: 400; color: var(--ink-3); }
 .codigo-in::placeholder { text-transform: none; letter-spacing: .02em; }
 .opcs-col { display: flex; flex-direction: column; gap: 8px; }
 .opc-linha > span { display: block; padding: 11px 14px; border: 1px solid var(--line-2); border-radius: 10px; cursor: pointer; color: var(--ink-2); }

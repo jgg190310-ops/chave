@@ -6,6 +6,8 @@ name: Servidor do painel (Cloudflare)
 # As chaves ficam nos secrets do repositório (Settings → Secrets and variables → Actions):
 #   CLOUDFLARE_API_TOKEN   token da Cloudflare com o modelo "Edit Cloudflare Workers" (obrigatório)
 #   ANTHROPIC_API_KEY      chave da API da Anthropic, para o resumo com IA (sem ela, o resto funciona)
+#   EMAIL_API_KEY          chave do serviço de e-mail (Brevo ou Resend), para entrar com o código do e-mail
+#   CHAVE_CONTAS           segredo que fecha a chave das contas no servidor (qualquer texto longo e sorteado; nunca mude depois de ligado)
 #   MP_ACCESS_TOKEN        Access Token de produção do Mercado Pago, para o pagamento com liberação automática
 #                          (sem ele, o painel segue no caminho manual: Pix pela chave e código gerado à mão)
 #   CLOUDFLARE_ACCOUNT_ID  (opcional) só se o token tiver acesso a mais de uma conta
@@ -34,6 +36,8 @@ jobs:
       CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
       ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
       MP_ACCESS_TOKEN: ${{ secrets.MP_ACCESS_TOKEN }}
+      EMAIL_API_KEY: ${{ secrets.EMAIL_API_KEY }}
+      CHAVE_CONTAS: ${{ secrets.CHAVE_CONTAS }}
     steps:
       - name: Confere se as chaves estão nos secrets
         id: chaves
@@ -49,6 +53,9 @@ jobs:
           fi
           if [ -z "$MP_ACCESS_TOKEN" ]; then
             echo "::notice::Sem o secret MP_ACCESS_TOKEN: o pagamento automático fica desligado e o painel usa o caminho manual."
+          fi
+          if [ -z "$EMAIL_API_KEY" ] || [ -z "$CHAVE_CONTAS" ]; then
+            echo "::notice::Sem os secrets EMAIL_API_KEY e CHAVE_CONTAS: a entrada com o código do e-mail fica desligada e o painel usa a senha."
           fi
 
       - uses: actions/checkout@v4
@@ -80,6 +87,16 @@ jobs:
         if: steps.chaves.outputs.pronto == 'sim' && env.MP_ACCESS_TOKEN != ''
         working-directory: servidor
         run: printf '%s' "$MP_ACCESS_TOKEN" | npx wrangler secret put MP_ACCESS_TOKEN
+
+      - name: Guarda a chave do serviço de e-mail no worker (entrar com código)
+        if: steps.chaves.outputs.pronto == 'sim' && env.EMAIL_API_KEY != ''
+        working-directory: servidor
+        run: printf '%s' "$EMAIL_API_KEY" | npx wrangler secret put EMAIL_API_KEY
+
+      - name: Guarda o segredo das contas no worker (entrar com código)
+        if: steps.chaves.outputs.pronto == 'sim' && env.CHAVE_CONTAS != ''
+        working-directory: servidor
+        run: printf '%s' "$CHAVE_CONTAS" | npx wrangler secret put CHAVE_CONTAS
 
       - name: Testa o servidor
         if: steps.chaves.outputs.pronto == 'sim'

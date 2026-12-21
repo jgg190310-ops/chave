@@ -543,9 +543,57 @@ async function conferirServidor() {
   // pagamento: só vale se o servidor assina com uma chave que este painel conhece (senão o código dele não abriria nada)
   // O servidor responde para o painel que pergunta: o pagamento pode estar aberto para todos ou só para o painel de teste.
   const pid = S.pid || '';
-  try { const r = await api('/ping' + (pid ? `?p=${pid}` : '')); infoServidor = { ok: !!r.ok, ia: !!r.ia, pagamento: !!r.pagamento && LIC_PUBS.includes(r.licpub), assinatura: !!r.assinatura && LIC_PUBS.includes(r.licpub), teste: !!r.teste, gratis: !!r.gratis && LIC_PUBS.includes(r.licpub), casas: !!r.casas && LIC_PUBS.includes(r.licpub), diasGratis: Math.max(0, Number(r.diasGratis) || 0), pid }; }
-  catch (e) { infoServidor = { ok: false, ia: false, pagamento: false, assinatura: false, erro: e.message, pid }; }
+  try { const r = await api('/ping' + (pid ? `?p=${pid}` : '')); infoServidor = { ok: !!r.ok, ia: !!r.ia, codigo: !!r.codigo, pagamento: !!r.pagamento && LIC_PUBS.includes(r.licpub), assinatura: !!r.assinatura && LIC_PUBS.includes(r.licpub), teste: !!r.teste, gratis: !!r.gratis && LIC_PUBS.includes(r.licpub), casas: !!r.casas && LIC_PUBS.includes(r.licpub), diasGratis: Math.max(0, Number(r.diasGratis) || 0), pid }; }
+  catch (e) { infoServidor = { ok: false, ia: false, codigo: false, pagamento: false, assinatura: false, erro: e.message, pid }; }
   return infoServidor;
+}
+/* ---------- entrar com o código do e-mail ----------
+   O jeito universal de entrar: o e-mail recebe um código de 6 números e o mesmo e-mail abre o painel em qualquer aparelho.
+   O servidor guarda a chave de cada conta (fechada com um segredo dele) e devolve ao painel depois do código. */
+const codigoLigado = () => !!(infoServidor && infoServidor.ok && infoServidor.codigo);
+const corpoTeste = () => (MODO_TESTE ? { teste: true } : {});
+async function pedirCodigo(email) {
+  if (!infoServidor) await conferirServidor();
+  if (!codigoLigado()) throw Object.assign(new Error('A entrada por código ainda não está ligada. Entre com a senha.'), { semCodigo: true });
+  await api('/entrar/pedir', { metodo: 'POST', corpo: { email, ...corpoTeste() } });
+}
+/* o código conferiu: entra na conta (ou cria a conta, se o e-mail é novo). Devolve o que o painel faz em seguida. */
+async function confirmarCodigo({ email, codigo, inicio, nome, modo }) {
+  const r = await api('/entrar/confirmar', { metodo: 'POST', corpo: { email, codigo, ...corpoTeste() } });
+  if (r.precisaSenha) return { precisaSenha: true, email, modo };
+  if (r.nova) { // conta nova: nasce com a chave que o servidor mandou, sem senha
+    if (inicio || S.boasVindas || S.exemplo) { const s = novoPainel(); s.boasVindas = false; s.perfil.nome = String(nome || '').trim().slice(0, 40); s.perfil.tema = S.perfil.tema; S = s; }
+    await criarContaEmail(email, '', r.mestre, false);
+    nuvem.semSenha = true; nuvem.codigoOk = true; guardarNuvem();
+    return { nova: true };
+  }
+  await entrarComMestre(email, r.mestre, modo);
+  nuvem.codigoOk = true; guardarNuvem();
+  return { entrou: true };
+}
+async function entrarComMestre(email, mestre, modo) {
+  const k = await chavesDeEmail(email, mestre);
+  const r = await api(`/cofre/${k.id}`, { auth: k.auth, aceitar: [403, 404, 429] });
+  if (r.status === 404) throw new Error('Não achei essa conta. Confira o e-mail.');
+  if (r.status === 403) throw new Error('A chave desta conta mudou. Entre com a senha uma vez, ou chame no WhatsApp.');
+  if (r.status === 429) throw new Error(MUITAS_SENHAS);
+  const remoto = JSON.parse(await decifrar(r.dados, k.chave));
+  nuvem = { email, mestre, versao: r.versao, ultimo: Date.now(), erro: '', rec: !!r.recK };
+  chavesCache = { marca: marcaConta(nuvem), ...k };
+  lsGravar(K_AG, null);
+  baseNuvem = remoto;
+  guardarNuvem(); guardarBase();
+  aplicarNoAparelho(modo === 'juntar' ? paraNuvem(migrar(arrumarMescla(mesclar(undefined, paraNuvem(S), remoto)))) : remoto);
+  agendarSinc(300);
+}
+/* a chave da conta vai para o servidor uma vez (e de novo quando a senha muda): é o que deixa entrar só com o código */
+async function garantirMestreServ({ forcar = false } = {}) {
+  if (!nuvem?.email || nuvem.pausa || !nuvem.mestre || (nuvem.codigoOk && !forcar)) return;
+  if (!infoServidor) await conferirServidor();
+  if (!codigoLigado()) return;
+  const k = await chaves();
+  await api(`/cofre/${k.id}/mestre`, { metodo: 'PUT', auth: k.auth, corpo: { mestre: nuvem.mestre } });
+  nuvem.codigoOk = true; guardarNuvem();
 }
 
 /* --- juntar as mudanças: base (última sincronizada), local e remoto --- */
@@ -615,7 +663,7 @@ async function carregarNuvem() {
   if (!n) { try { n = lerJSON(await comPrazo(idbLer(K_NUVEM), 2000)); } catch (e) { /* sem IndexedDB */ } }
   const codigo = limparCodigo(n?.codigo), email = limparEmail(n?.email);
   if (!n || (!codigo && !(email && typeof n.mestre === 'string' && n.mestre.length > 20))) return;
-  nuvem = { ...(codigo ? { codigo } : { email, mestre: n.mestre }), versao: Number(n.versao) || 0, ultimo: Number(n.ultimo) || 0, erro: String(n.erro || ''), ...(n.pausa ? { pausa: true } : {}), ...(typeof n.rec === 'boolean' ? { rec: n.rec } : {}) };
+  nuvem = { ...(codigo ? { codigo } : { email, mestre: n.mestre }), versao: Number(n.versao) || 0, ultimo: Number(n.ultimo) || 0, erro: String(n.erro || ''), ...(n.pausa ? { pausa: true } : {}), ...(typeof n.rec === 'boolean' ? { rec: n.rec } : {}), ...(n.codigoOk ? { codigoOk: true } : {}), ...(n.semSenha ? { semSenha: true } : {}) };
   try { baseNuvem = lerJSON(await comPrazo(idbLer(K_BASE), 2000)); } catch (e) { baseNuvem = null; }
 }
 
@@ -646,7 +694,7 @@ function sincronizar() {
       sinc.rodando = null; mostrarEstadoNuvem();
       if (sinc.pendente && nuvem && !dlg.open) { sinc.pendente = false; agendarSinc(400); } // com folha aberta, espera ela fechar
     }
-    if (nuvem && !nuvem.erro) { publicarAgendas().catch(() => {}); publicarPublicos().then(() => buscarRespostas()).catch(() => {}); registrarIndicacao().catch(() => {}); }
+    if (nuvem && !nuvem.erro) { publicarAgendas().catch(() => {}); publicarPublicos().then(() => buscarRespostas()).catch(() => {}); registrarIndicacao().catch(() => {}); garantirMestreServ().catch(() => {}); }
   })();
   return sinc.rodando;
 }
@@ -681,7 +729,7 @@ async function passoSinc() {
 const JA_EXISTE = 'Já existe uma conta com esse e-mail. Se ela é sua, feche aqui e toque em "Já tenho conta".';
 const MUITAS_SENHAS = 'Muitas tentativas com a senha errada. Espere 15 minutos e tente de novo.';
 const FORA_DE_DIA = 'Chegaram mudanças de outro aparelho que ainda não entraram neste. Feche esta janela, toque em Sincronizar agora e tente de novo.';
-async function criarContaEmail(email, senha, mestre = '') {
+async function criarContaEmail(email, senha, mestre = '', comRec = true) {
   if (S.exemplo) throw new Error('Comece o seu painel antes de criar a conta: o exemplo não vai para a conta.');
   mestre ||= await mestreDe(email, senha);
   const k = await chavesDeEmail(email, mestre), dados = paraNuvem(S);
@@ -691,6 +739,7 @@ async function criarContaEmail(email, senha, mestre = '') {
   nuvem = { email, mestre, versao: r.versao, ultimo: Date.now(), erro: '', rec: false };
   chavesCache = { marca: marcaConta(nuvem), ...k }; baseNuvem = dados;
   guardarNuvem(); guardarBase(); lsGravar(K_AG, null);
+  if (!comRec) return ''; // conta que entra pelo código do e-mail: não precisa de chave de recuperação
   // a chave de recuperação nasce junto; se o servidor falhar agora, o painel pede para criar depois (Ajustes e Início)
   try { const rk = novaChaveRec(); await api(`/cofre/${k.id}/rec`, { metodo: 'PUT', auth: k.auth, corpo: await pacoteRec(email, mestre, rk, k.chave) }); nuvem.rec = true; guardarNuvem(); return rk; }
   catch (e) { return ''; }
@@ -724,6 +773,7 @@ async function trocarSenha(senha) {
   nuvem.mestre = mestre; nuvem.versao = r.versao; nuvem.rec = !!rk;
   chavesCache = { marca: marcaConta(nuvem), ...kn }; baseNuvem = dados;
   guardarNuvem(); guardarBase();
+  garantirMestreServ({ forcar: true }).catch(() => {}); // a chave nova vai para o servidor, para o código do e-mail continuar entrando
 }
 /* A senha mudou em outro aparelho: este entra de novo com a nova e segue de onde parou (a base dele continua valendo).
    Quem chama fecha a folha e sincroniza em seguida: com a folha aberta, o que veio dos outros aparelhos esperaria. */
@@ -737,6 +787,7 @@ async function reentrar(senha) {
   nuvem.mestre = mestre; nuvem.erro = ''; delete nuvem.pausa;
   chavesCache = { marca: marcaConta(nuvem), ...k };
   guardarNuvem();
+  garantirMestreServ({ forcar: true }).catch(() => {});
 }
 /* Sair da conta neste aparelho: o painel sai daqui (continua na conta) e o aparelho volta para a tela de início.
    A liberação lembrada no aparelho sai junto: ela mora na conta e volta quando a pessoa entra de novo. */
@@ -809,6 +860,7 @@ async function recuperarConta(email, rk, senha, modo) {
   guardarNuvem(); guardarBase();
   aplicarNoAparelho(modo === 'juntar' ? paraNuvem(migrar(arrumarMescla(mesclar(undefined, paraNuvem(S), remoto)))) : remoto);
   agendarSinc(300);
+  garantirMestreServ({ forcar: true }).catch(() => {});
 }
 let copiaFeita = false;
 async function darCopiaSuporte(recK) { // conta criada antes da cópia do suporte: refaz o pacote com a mesma chave
@@ -1472,11 +1524,8 @@ function viewPrecisaConta() {
     <div class="intro-topo">
       <p class="intro-marca" aria-hidden="true">${MARCA_SVG}Chave</p>
       <h1 tabindex="-1">Crie a sua conta para continuar</h1>
-      <p class="bv-sub">Agora o painel abre com e-mail e senha. Assim ele fica guardado e você entra em qualquer celular ou computador.${tem ? ' <b>O que já está neste aparelho vai junto para a conta.</b>' : ''}</p>
-      <div class="bv-botoes">
-        <button class="btn largo" type="button" data-a="criar-conta">${ic('usuario')}Criar minha conta</button>
-        <button class="btn btn-sec largo" type="button" data-a="entrar-conta">${ic('chave')}Já tenho conta</button>
-      </div>
+      <p class="bv-sub">Agora o painel abre com o seu e-mail. Assim ele fica guardado e você entra em qualquer celular ou computador.${tem ? ' <b>O que já está neste aparelho vai junto para a conta.</b>' : ''}</p>
+      <div class="bv-botoes">${botoesEntrar('precisa')}</div>
     </div>
   </section>`;
 }
@@ -1494,12 +1543,12 @@ function viewBoasVindas() {
       <p class="bv-sub">Airbnb, Booking e reservas diretas num calendário só. Você vê quem chega, quanto falta receber, a limpeza da semana e o lucro do mês, sem planilha e sem caderno.</p>
       <form id="bv-form" class="bv-form" novalidate>
         <div class="bv-botoes">
-          <button class="btn largo" type="button" data-a="criar-conta-inicio">${ic('usuario')}Criar minha conta</button>
+          ${botoesEntrar('inicio')}
           <button class="btn btn-sec largo" type="submit" name="modo" value="exemplo">Ver o exemplo</button>
-          <p class="bvt-dica">Duas casas inventadas, com meses de reservas, para você mexer à vontade. Não pede cadastro e não cobra nada.</p>
+          <p class="bvt-dica">${codigoLigado() ? 'Para entrar ou criar a conta, basta o e-mail: chega um código nele, sem senha. O exemplo são duas casas inventadas, para mexer à vontade.' : 'Duas casas inventadas, com meses de reservas, para você mexer à vontade. Não pede cadastro e não cobra nada.'}</p>
         </div>
       </form>
-      <p class="bvt-entrar-linha"><button class="bvt-entrar" type="button" data-a="entrar-conta">${ic('usuario')}Já tenho conta</button></p>
+      ${codigoLigado() ? '' : `<p class="bvt-entrar-linha"><button class="bvt-entrar" type="button" data-a="entrar-conta">${ic('usuario')}Já tenho conta</button></p>`}
     </div>
 
     <div class="bvt-palco">
@@ -1530,16 +1579,16 @@ function viewBoasVindas() {
       <h2>Como começar</h2>
       <ol class="intro-passos">
         <li><span><b>Veja o exemplo.</b> Duas casas inventadas, com meses de reservas, para você mexer à vontade.</span></li>
-        <li><span><b>Crie a sua conta.</b> Com e-mail e senha, depois cadastre a casa e traga as reservas do Airbnb e do Booking.</span></li>
+        <li><span><b>Entre com o seu e-mail.</b> ${codigoLigado() ? 'Chega um código nele e a conta nasce na hora. Depois' : 'Crie a conta com e-mail e senha. Depois'} cadastre a casa e traga as reservas do Airbnb e do Booking.</span></li>
         <li><span><b>Escolha o plano.</b> ${esc(preco)}.</span></li>
       </ol>
       <div class="bv-botoes">
-        <button class="btn largo" type="button" data-a="criar-conta-inicio">Criar minha conta</button>
+        <button class="btn largo" type="button" data-a="${codigoLigado() ? 'entrar-email' : 'criar-conta-inicio'}" data-inicio="1">${codigoLigado() ? 'Entrar com e-mail' : 'Criar minha conta'}</button>
         <button class="btn btn-sec largo" type="submit" form="bv-form" name="modo" value="exemplo">Ver o exemplo</button>
       </div>
     </div>
 
-    <p class="bv-nota">${ic('cadeado')}Você entra com e-mail e senha em qualquer celular ou computador, e os dados vão cifrados: nem quem cuida do servidor consegue ler.</p>
+    <p class="bv-nota">${ic('cadeado')}${codigoLigado() ? 'Você entra com o seu e-mail em qualquer celular ou computador, e os dados ficam cifrados na sua conta.' : 'Você entra com e-mail e senha em qualquer celular ou computador, e os dados vão cifrados.'}</p>
     <p class="bv-termos">${linkTermos('Termos e condições')}</p>
   </section>`;
 }
@@ -2009,7 +2058,7 @@ const dataLonga = d => { const x = parse(d); return `${x.getDate()} de ${MESES[x
 const plurImoveis = n => (n >= 255 ? 'quantos imóveis quiser' : `${n} ${n === 1 ? 'imóvel' : 'imóveis'}`);
 /* Termos e condições (termos.html). A data é a da versão do texto: mudou lá, mude aqui, e o painel pede o aceite de novo.
    O aceite fica guardado com os dados do painel (vai junto no backup e na nuvem) e é repetido na mensagem do pagamento. */
-const TERMOS_V = '2026-12-21a'; // 2026-12-21a: indicação (5.7), links do hóspede e da faxineira (10.10) e avaliação (10.11). 2026-12-19a: conta obrigatória e chave de recuperação (cláusulas 3, 10, 11 e 13). 2026-12-18a: planos por casas com dias grátis (cláusulas 5 a 7). 2026-12-16b: a promoção de fim de ano com cartão. 2026-12-15d: a conta com e-mail e senha (o que o servidor guarda e por que a senha não tem como ser recuperada)
+const TERMOS_V = '2026-12-21b'; // 2026-12-21b: entrar com o código do e-mail (10.2 e 10.3). 2026-12-21a: indicação (5.7), links do hóspede e da faxineira (10.10) e avaliação (10.11). // 2026-12-21a: indicação (5.7), links do hóspede e da faxineira (10.10) e avaliação (10.11). 2026-12-19a: conta obrigatória e chave de recuperação (cláusulas 3, 10, 11 e 13). 2026-12-18a: planos por casas com dias grátis (cláusulas 5 a 7). 2026-12-16b: a promoção de fim de ano com cartão. 2026-12-15d: a conta com e-mail e senha (o que o servidor guarda e por que a senha não tem como ser recuperada)
 const aceitou = () => S.termos?.v === TERMOS_V;
 const aceitar = () => { S.termos = { v: TERMOS_V, em: hoje(), ts: Date.now() }; salvar(); };
 const linkTermos = (txt = 'termos e condições') => `<a class="link" href="${RAIZ_APP}termos.html" target="_blank" rel="noopener">${txt}</a>`;
@@ -3304,9 +3353,9 @@ function previaICS(f) {
 /* ---------- conta: telas ---------- */
 function blocoNuvem() {
   if (!nuvem) {
-    return bloco('Sua conta', `<p class="calmo">No seu painel, você entra com e-mail e senha em qualquer celular ou computador e não perde nada se trocar de aparelho${infoServidor?.ia ? '. Ele também fecha as datas no Airbnb e no Booking e escreve o resumo do dia com IA' : '. Ele também fecha as datas no Airbnb e no Booking'}.</p>
-      <p class="nota-ic">${ic('cadeado')}<span>Os dados vão cifrados com a sua senha. Nem quem cuida do servidor consegue ler.</span></p>
-      <div class="botoes">${S.exemplo ? '' : `<button class="btn" type="button" data-a="criar-conta">${ic('usuario')}Criar conta</button>`}<button class="btn btn-sec" type="button" data-a="entrar-conta">${ic('chave')}Já tenho conta</button></div>
+    return bloco('Sua conta', `<p class="calmo">No seu painel, você entra com o seu e-mail em qualquer celular ou computador e não perde nada se trocar de aparelho${infoServidor?.ia ? '. Ele também fecha as datas no Airbnb e no Booking e escreve o resumo do dia com IA' : '. Ele também fecha as datas no Airbnb e no Booking'}.</p>
+      <p class="nota-ic">${ic('cadeado')}<span>${codigoLigado() ? 'Os dados ficam cifrados na sua conta. Para entrar, chega um código no seu e-mail.' : 'Os dados vão cifrados com a sua senha.'}</span></p>
+      <div class="botoes">${codigoLigado() ? (S.exemplo ? '' : `<button class="btn" type="button" data-a="entrar-email">${ic('usuario')}Entrar com e-mail</button>`) : `${S.exemplo ? '' : `<button class="btn" type="button" data-a="criar-conta">${ic('usuario')}Criar conta</button>`}<button class="btn btn-sec" type="button" data-a="entrar-conta">${ic('chave')}Já tenho conta</button>`}</div>
       ${S.exemplo ? '<p class="dica">Para criar a conta com os seus dados, toque antes em Começar o meu painel.</p>' : ''}`);
   }
   const e = estadoNuvem();
@@ -3315,10 +3364,10 @@ function blocoNuvem() {
   const linhaIA = `<ul class="lista"><li><button class="item" type="button" data-a="ia-config"><span class="item-ic">${ic('brilho')}</span><span class="item-txt"><span class="item-t">Resumo do dia com IA</span><span class="item-s">${esc(ia)}</span></span>${ic('dir', 'seta')}</button></li></ul>`;
   if (nuvem.email) {
     return bloco('Sua conta', `${estado}
-      <p class="calmo">Você entrou como <b class="conta-email">${esc(nuvem.email)}</b>.${nuvem.pausa ? '' : ' Para abrir o painel em outro celular ou no computador, entre com esse e-mail e a senha.'}</p>
+      <p class="calmo">Você entrou como <b class="conta-email">${esc(nuvem.email)}</b>.${nuvem.pausa ? '' : nuvem.codigoOk || codigoLigado() ? ' Para abrir o painel em outro celular ou no computador, entre com esse e-mail: chega um código nele.' : ' Para abrir o painel em outro celular ou no computador, entre com esse e-mail e a senha.'}</p>
       <div class="botoes">${nuvem.pausa ? `<button class="btn" type="button" data-a="reentrar">${ic('chave')}Entrar de novo</button>`
-        : `<button class="btn btn-sec" type="button" data-a="sincronizar">${ic('atualizar')}Sincronizar agora</button><button class="btn btn-sec" type="button" data-a="trocar-senha">${ic('cadeado')}Trocar a senha</button><button class="btn btn-sec" type="button" data-a="${nuvem.rec === false ? 'criar-chave-rec' : 'ver-chave-rec'}">${ic('chave')}${nuvem.rec === false ? 'Criar a chave de recuperação' : 'Chave de recuperação'}</button>`}</div>
-      ${nuvem.rec === false && !nuvem.pausa ? '<p class="dica erro">Sua conta ainda não tem chave de recuperação. Sem ela, quem esquece a senha perde o acesso.</p>' : ''}
+        : `<button class="btn btn-sec" type="button" data-a="sincronizar">${ic('atualizar')}Sincronizar agora</button>${nuvem.semSenha ? '' : `<button class="btn btn-sec" type="button" data-a="trocar-senha">${ic('cadeado')}Trocar a senha</button><button class="btn btn-sec" type="button" data-a="${nuvem.rec === false ? 'criar-chave-rec' : 'ver-chave-rec'}">${ic('chave')}${nuvem.rec === false ? 'Criar a chave de recuperação' : 'Chave de recuperação'}</button>`}`}</div>
+      ${nuvem.rec === false && !nuvem.pausa && !nuvem.semSenha && !nuvem.codigoOk ? '<p class="dica erro">Sua conta ainda não tem chave de recuperação. Sem ela, quem esquece a senha perde o acesso.</p>' : ''}
       ${linhaIA}
       <div class="botoes"><button class="btn-mini" type="button" data-a="sair-conta">${ic('sai')}Sair deste aparelho</button>${nuvem.pausa ? '' : '<button class="btn-mini perigo" type="button" data-a="apagar-nuvem">Apagar a conta</button>'}</div>`);
   }
@@ -3419,6 +3468,65 @@ function enviarConta(f, rotEspera, promessa, deuCerto) {
   return false;
 }
 /* motivo "agenda": a conta está sendo criada porque o link do painel precisa dela. migrar: a conta do código vira esta. */
+/* as folhas de entrar com o e-mail: o e-mail, o código, e (uma vez, nas contas antigas) a senha */
+let codigoCtx = null;
+function formEntrar({ inicio = false, email = '' } = {}) {
+  if (S.exemplo) inicio = true; // do exemplo, a conta nasce com um painel novo
+  const perguntar = S.imoveis.length > 0 && !S.exemplo && !S.boasVindas;
+  folhaConta('Entrar com o e-mail', `<p class="calmo">Digite o seu e-mail: a gente manda um código de 6 números para ele e você entra. Se ainda não tem conta, ela é criada na hora, sem senha.</p>
+    ${inicio ? '<label class="campo campo-nome"><span>Como podemos te chamar? <small>Opcional</small></span><input name="nome" autocomplete="given-name" maxlength="40" placeholder="Seu nome"></label>' : ''}
+    ${campoEmail(email ? `value="${esc(email)}" autofocus` : 'autofocus')}
+    ${perguntar ? JUNTAR_OU_TROCAR : ''}
+    <p class="conta-outro"><button type="button" class="link" data-a="entrar-senha" data-inicio="${inicio ? '1' : ''}">Prefiro entrar com a senha</button></p>`,
+  { botao: 'Mandar o código', attrs: 'data-form="entrar-pedir"', enviar: (fd, f) => {
+    const em = limparEmail(fd.get('email'));
+    if (!em) { erro('Confira o e-mail. Ele tem este formato: nome@exemplo.com'); return false; }
+    const nome = String(fd.get('nome') || '').trim(), modo = perguntar ? String(fd.get('modo') || 'juntar') : 'substituir';
+    const pedido = pedirCodigo(em).then(() => 'codigo', e => { if (!e.semCodigo) throw e; if (inicio) formCriarConta({ inicio: true }); else formEntrarConta(em); toast(e.message); return 'senha'; });
+    return enviarConta(f, 'Mandando o código…', pedido, r => { if (r === 'codigo') formCodigo({ email: em, inicio, nome, modo }); });
+  } });
+}
+function formCodigo(ctx) {
+  codigoCtx = ctx;
+  folhaConta('Digite o código', `<p class="calmo">Mandei um código de 6 números para <b class="conta-email">${esc(ctx.email)}</b>. Ele vale por 10 minutos. Não chegou? Olhe a caixa de spam.</p>
+    <input name="email" type="email" autocomplete="username" value="${esc(ctx.email)}" readonly hidden>
+    ${campo('Código', `<input name="codigo" inputmode="numeric" autocomplete="one-time-code" maxlength="7" class="codigo-num" placeholder="000 000" autofocus>`)}
+    <p class="conta-outro"><button type="button" class="link" data-a="codigo-reenviar">Mandar outro código</button> · <button type="button" class="link" data-a="codigo-voltar">Trocar o e-mail</button></p>`,
+  { botao: 'Entrar', attrs: 'data-form="entrar-codigo"', enviar: (fd, f) => {
+    const codigo = String(fd.get('codigo') || '').replace(/\D/g, '');
+    if (codigo.length !== 6) { erro('O código tem 6 números.'); return false; }
+    return enviarConta(f, 'Entrando…', confirmarCodigo({ ...ctx, codigo }), r => depoisDoCodigo(r, ctx));
+  } });
+}
+function depoisDoCodigo(r, ctx) {
+  if (r.precisaSenha) return formSenhaUmaVez(ctx);
+  if (r.nova) {
+    fechar(); irPara(areaV() ? 'v-inicio' : 'inicio');
+    salvar().then(() => conferirLicenca()).then(() => render());
+    toast('Conta criada. Você entra com este e-mail em qualquer celular ou computador.');
+    agendarSinc(300); conferirServidor().then(() => { if (!dlg.open) render(); pedirResumoIA(); });
+    return;
+  }
+  depoisDeEntrar();
+}
+function formSenhaUmaVez(ctx) {
+  folhaConta('Só desta vez: a senha', `<p class="calmo">Esta conta ainda entra com senha. Digite a senha uma vez: a partir daí, o código do e-mail basta, em qualquer aparelho.</p>
+    <input name="email" type="email" autocomplete="username" value="${esc(ctx.email)}" readonly hidden>
+    ${campoSenha('Senha', 'senha', 'current-password')}
+    ${MOSTRAR_SENHA}
+    <p class="conta-outro"><button type="button" class="link" data-a="esqueci-senha">Esqueci a senha</button></p>`,
+  { botao: 'Entrar', attrs: 'data-form="entrar-conta"', enviar: (fd, f) => {
+    const senha = String(fd.get('senha') || '');
+    if (!senha) { erro('Digite a senha.'); return false; }
+    return enviarConta(f, 'Entrando…', entrarComEmail(ctx.email, senha, ctx.modo).then(() => garantirMestreServ({ forcar: true }).catch(() => {})), depoisDeEntrar);
+  } });
+}
+/* os botões de entrar: com o código ligado no servidor, um botão só; sem ele, criar conta e já tenho conta */
+function botoesEntrar(onde) {
+  if (codigoLigado()) return `<button class="btn largo" type="button" data-a="entrar-email" data-inicio="${onde === 'inicio' ? '1' : ''}">${ic('usuario')}Entrar com e-mail</button>${onde === 'inicio' ? '' : '<p class="bvt-dica">Se ainda não tem conta, ela é criada na hora. Sem senha: chega um código no seu e-mail.</p>'}`;
+  return onde === 'inicio' ? `<button class="btn largo" type="button" data-a="criar-conta-inicio">${ic('usuario')}Criar minha conta</button>`
+    : `<button class="btn largo" type="button" data-a="criar-conta">${ic('usuario')}Criar minha conta</button><button class="btn btn-sec largo" type="button" data-a="entrar-conta">${ic('chave')}Já tenho conta</button>`;
+}
 function formCriarConta({ depois = null, motivo = '', migrar = false, inicio = false } = {}) {
   if (S.exemplo && !inicio) { toast('Comece o seu painel antes de criar a conta: o exemplo não vai para a conta.'); return; }
   const abre = inicio ? 'Com a conta, o painel fica guardado e você entra com e-mail e senha em qualquer celular ou computador.'
@@ -3599,7 +3707,7 @@ function lerConvite() {
   const m = /^#entrar=([A-Za-z0-9-]+)/.exec(location.hash);
   if (!m) return false;
   history.replaceState(null, '', location.pathname + location.search + (S.boasVindas ? '' : '#' + ui.aba));
-  formEntrarConta(); // o link antigo, do código de 20 letras: agora a entrada é com e-mail e senha
+  (infoServidor ? Promise.resolve() : conferirServidor()).then(() => (codigoLigado() ? formEntrar() : formEntrarConta())); // o link antigo, do código de 20 letras: agora a entrada é pelo e-mail
   return true;
 }
 function iniciarNuvem() {
@@ -3868,8 +3976,12 @@ const ACOES = {
   'sem-plataformas': () => mudar(() => { S.perfil.semCal = true; }, 'Combinado. Para ligar depois, vá em Ajustes.'),
   'copiar-link': b => copiar(b.dataset.link, 'Link copiado'),
 
-  'criar-conta': () => formCriarConta(nuvem?.codigo ? { migrar: true } : {}),
-  'criar-conta-inicio': () => formCriarConta({ inicio: true }),
+  'criar-conta': () => (codigoLigado() && !nuvem?.codigo ? formEntrar() : formCriarConta(nuvem?.codigo ? { migrar: true } : {})),
+  'criar-conta-inicio': () => (codigoLigado() ? formEntrar({ inicio: true }) : formCriarConta({ inicio: true })),
+  'entrar-email': b => formEntrar({ inicio: b.dataset.inicio === '1' }),
+  'entrar-senha': b => { if (b.dataset.inicio === '1') formCriarConta({ inicio: true }); else formEntrarConta(); },
+  'codigo-reenviar': b => { if (!codigoCtx || b.disabled) return; b.disabled = true; pedirCodigo(codigoCtx.email).then(() => toast('Mandei outro código. O anterior deixa de valer.')).catch(e => toast(e.message)).finally(() => { b.disabled = false; }); },
+  'codigo-voltar': () => { if (codigoCtx) formEntrar({ inicio: codigoCtx.inicio, email: codigoCtx.email }); },
   'esqueci-senha': () => formRecuperar(),
   'copiar-chave-rec': b => copiar(b.dataset.k, 'Chave copiada'),
   'ver-chave-rec': async b => {
@@ -3886,7 +3998,7 @@ const ACOES = {
   },
   'migrar-conta': async b => { if (!nuvem?.codigo || b.disabled) return; b.disabled = true; await sincronizar(); b.disabled = false; if (nuvem?.codigo) formCriarConta({ migrar: true }); },
   'sem-conta': () => mudar(() => { S.perfil.semConta = true; }, 'Combinado. Para criar depois, vá em Ajustes.'),
-  'entrar-conta': () => formEntrarConta(),
+  'entrar-conta': () => (codigoLigado() ? formEntrar() : formEntrarConta()),
   'trocar-senha': async b => { if (!nuvem?.email || b.disabled) return; b.disabled = true; await sincronizar(); b.disabled = false; formTrocarSenha(); },
   reentrar: formReentrar,
   'ver-senha': b => { for (const el of $$('input[name^="senha"]', b.closest('form'))) { el.type = b.checked ? 'text' : 'password'; if (b.checked) { const x = el.value; el.value = ''; el.value = x; } } }, // senha forte do iPhone só aparece com o valor regravado
@@ -4113,8 +4225,11 @@ if (document.fonts?.ready) document.fonts.ready.then(() => { if (ui.aba === 'cal
   render();
   expirarPreReservas(); // uma pré-reserva pode ter vencido com o painel fechado
   if (['criar', 'entrar', 'plano', 'email', 'ind'].some(k => q.has(k))) { for (const k of ['criar', 'entrar', 'plano', 'email', 'ind']) q.delete(k); history.replaceState(null, '', location.pathname + (q.toString() ? '?' + q : '') + location.hash); }
-  if (abrirCriar && S.boasVindas) formCriarConta({ inicio: true });
-  else if (abrirEntrar && S.boasVindas) formEntrarConta(emailQ);
+  if (!nuvem) conferirServidor().then(() => { // sem conta neste aparelho: a tela inicial precisa saber se o servidor entra por código
+    if (abrirCriar && S.boasVindas) (codigoLigado() ? formEntrar({ inicio: true }) : formCriarConta({ inicio: true }));
+    else if (abrirEntrar && S.boasVindas) (codigoLigado() ? formEntrar({ email: emailQ }) : formEntrarConta(emailQ));
+    else if (!dlg.open && (S.boasVindas || precisaConta())) render();
+  });
   lerConvite();
   lerLiberacao();
   lerPago();

@@ -30,6 +30,10 @@ PLANOS = "casas"
 # usa para abrir o formulário do cartão. Vazia, o checkout da landing manda a pessoa para o painel.
 MP_PUBLIC_KEY = "APP_USR-8c63d1d9-278f-4c9f-8b73-2758acedb10d"
 DIAS_GRATIS = "15"
+# Entrar com o código do e-mail: precisa dos secrets EMAIL_API_KEY (Brevo ou Resend) e CHAVE_CONTAS. EMAIL_PROVEDOR = "brevo" ou "resend";
+# EMAIL_DE = o remetente, que precisa estar verificado no serviço de e-mail (no Brevo, um e-mail verificado basta).
+EMAIL_PROVEDOR = "brevo"
+EMAIL_DE = "Chave <jgg190310@gmail.com>"
 PID_TESTE = "0DA6EFWV"
 
 [[durable_objects.bindings]]

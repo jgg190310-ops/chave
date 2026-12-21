@@ -42,7 +42,7 @@
 import Anthropic from '@anthropic-ai/sdk';
 import { DurableObject } from 'cloudflare:workers';
 
-const VERSAO = 2; // 2: páginas públicas (hóspede e faxineira), indicação e avaliações
+const VERSAO = 3; // 3: entrar com o código do e-mail. 2: páginas públicas (hóspede e faxineira), indicação e avaliações
 const MODELO = 'claude-opus-5-5';
 const PEDACO = 100 * 1024;           // os dados cifrados são guardados em pedaços
 const MAX_DADOS = 3 * 1024 * 1024;   // limite de uma conta
@@ -126,6 +126,31 @@ export class Cofre extends DurableObject {
      recuperação cifrada com a senha (para os aparelhos da conta mostrarem a chave e refazerem o rec quando a senha muda).
      O servidor não abre nenhum dos dois. O rec sai sem senha, porque é para quem esqueceu a senha; a chave tem 100 bits
      sorteados, então tentar adivinhar não leva a nada, e mesmo assim cada conta responde no máximo 30 vezes por dia. */
+  /* ---- entrar com o código do e-mail ----
+     O código tem 6 números, vale 10 minutos e aceita 5 tentativas. No máximo 5 códigos por hora para a mesma conta. */
+  async pedirCodigo(hash) {
+    const agora = Date.now(), pedidos = ((await this.ctx.storage.get('codPedidos')) || []).filter(t => agora - t < 3600 * 1000);
+    if (pedidos.length >= 5) return { status: 429 };
+    await this.ctx.storage.put({ codHash: hash, codAte: agora + 10 * 60 * 1000, codTent: 0, codPedidos: [...pedidos, agora] });
+    return { status: 200 };
+  }
+  async conferirCodigo(hash) {
+    const m = await this.ctx.storage.get(['codHash', 'codAte', 'codTent']);
+    if (!m.get('codHash') || Date.now() > (m.get('codAte') || 0)) return 'vencido';
+    if ((m.get('codTent') || 0) >= 5) return 'bloqueado';
+    if (m.get('codHash') !== hash) { await this.ctx.storage.put('codTent', (m.get('codTent') || 0) + 1); return 'errado'; }
+    await this.ctx.storage.delete(['codHash', 'codAte', 'codTent']); // cada código entra uma vez só
+    return 'ok';
+  }
+  /* a chave da conta (o "mestre"), fechada com o segredo do servidor: é o que deixa entrar só com o código do e-mail */
+  async lerMestre() { const m = await this.ctx.storage.get(['auth', 'mestreServ']); return { temConta: !!m.get('auth'), mestreServ: m.get('mestreServ') || '' }; }
+  async guardarMestre(mestreServ) { await this.ctx.storage.put('mestreServ', mestreServ); }
+  async gravarMestre(auth, ap, mestreServ) {
+    const s = await this._situacao(auth, ap);
+    if (s !== 'ok') return recusa(s);
+    await this.ctx.storage.put('mestreServ', mestreServ);
+    return { status: 200 };
+  }
   async lerRec() {
     const m = await this.ctx.storage.get(['auth', 'rec', 'recAdm']);
     if (!m.get('auth') || !m.get('rec')) return { status: 404 };
@@ -368,6 +393,45 @@ async function corpoJSON(req, max) {
   const txt = await req.text();
   if (txt.length > max) throw new Falha(413, 'Os dados passaram do tamanho que o servidor guarda.');
   try { return JSON.parse(txt || '{}'); } catch (e) { throw new Falha(400, 'Pedido em formato errado.'); }
+}
+
+/* ---------- entrar com o código do e-mail ----------
+   O mestre de cada conta (de onde saem o segredo de acesso e a chave que cifra os dados) fica guardado aqui, fechado com o
+   secret CHAVE_CONTAS. Quem confirma o código recebe o mestre e entra em qualquer aparelho. */
+const codigoLigado = env => !!(env.EMAIL_API_KEY && env.CHAVE_CONTAS);
+const b64p = u => btoa(String.fromCharCode(...u));
+const deB64p = t => Uint8Array.from(atob(t), c => c.charCodeAt(0));
+async function chaveServ(env) {
+  const bytes = await crypto.subtle.digest('SHA-256', new TextEncoder().encode('painel:contas:' + env.CHAVE_CONTAS));
+  return crypto.subtle.importKey('raw', bytes, 'AES-GCM', false, ['encrypt', 'decrypt']);
+}
+async function cifrarServ(env, txt) {
+  const iv = crypto.getRandomValues(new Uint8Array(12)), k = await chaveServ(env);
+  return `s1.${b64p(iv)}.${b64p(new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, k, new TextEncoder().encode(txt))))}`;
+}
+async function decifrarServ(env, s) {
+  const [, iv, ct] = String(s || '').split('.');
+  return new TextDecoder().decode(await crypto.subtle.decrypt({ name: 'AES-GCM', iv: deB64p(iv) }, await chaveServ(env), deB64p(ct)));
+}
+const emailOk = e => /^[^\s@]{1,64}@[^\s@]{1,100}\.[^\s@]{2,}$/.test(e);
+const idDaConta = (email, teste) => sha((teste ? 'painel-teste:' : 'painel:') + 'conta:' + email).then(h => h.slice(0, 32)); // o mesmo número que o painel calcula
+const novoCodigo = () => String(crypto.getRandomValues(new Uint32Array(1))[0] % 1000000).padStart(6, '0');
+const hashCodigo = (env, id, codigo) => sha(`codigo:${env.CHAVE_CONTAS}:${id}:${codigo}`);
+/* o e-mail com o código. EMAIL_PROVEDOR: "brevo" (padrão) ou "resend"; EMAIL_DE: o remetente; EMAIL_API_BASE: só nos testes. */
+async function enviarCodigo(env, email, codigo) {
+  const prov = String(env.EMAIL_PROVEDOR || 'brevo').toLowerCase(), de = String(env.EMAIL_DE || 'Chave <nao-responda@chavetemporada.com.br>');
+  const m = /^(.*?)\s*<([^>]+)>$/.exec(de), nomeDe = m ? m[1].trim() || 'Chave' : 'Chave', emailDe = m ? m[2].trim() : de.trim();
+  const bonito = `${codigo.slice(0, 3)} ${codigo.slice(3)}`, assunto = `Seu código do Chave: ${bonito}`;
+  const texto = `Oi!\n\nSeu código para entrar no Chave é ${bonito}. Ele vale por 10 minutos.\n\nSe não foi você que pediu, pode ignorar este e-mail.\n\nChave, o painel do imóvel de temporada\nchavetemporada.com.br`;
+  const html = `<div style="font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;max-width:480px;margin:0 auto;padding:24px;color:#191813"><p style="font-size:15px">Oi!</p><p style="font-size:15px">Seu código para entrar no <b>Chave</b> é:</p><p style="font-size:34px;font-weight:700;letter-spacing:.12em;margin:18px 0;color:#191813">${bonito}</p><p style="font-size:15px">Ele vale por 10 minutos.</p><p style="font-size:13px;color:#5C594F">Se não foi você que pediu, pode ignorar este e-mail.</p><p style="font-size:13px;color:#5C594F">Chave, o painel do imóvel de temporada · chavetemporada.com.br</p></div>`;
+  const base = String(env.EMAIL_API_BASE || (prov === 'resend' ? 'https://api.resend.com' : 'https://api.brevo.com')).replace(/\/+$/, '');
+  const req = prov === 'resend'
+    ? { url: base + '/emails', headers: { authorization: `Bearer ${env.EMAIL_API_KEY}` }, corpo: { from: `${nomeDe} <${emailDe}>`, to: [email], subject: assunto, text: texto, html } }
+    : { url: base + '/v3/smtp/email', headers: { 'api-key': env.EMAIL_API_KEY }, corpo: { sender: { name: nomeDe, email: emailDe }, to: [{ email }], subject: assunto, textContent: texto, htmlContent: html } };
+  let res;
+  try { res = await fetch(req.url, { method: 'POST', headers: { 'content-type': 'application/json', ...req.headers }, body: JSON.stringify(req.corpo), signal: AbortSignal.timeout(15000) }); }
+  catch (e) { throw new Falha(502, 'Não consegui mandar o e-mail agora. Tente de novo em instantes.'); }
+  if (!res.ok) { console.error('email', prov, res.status, (await res.text().catch(() => '')).slice(0, 300)); throw new Falha(502, 'O envio do e-mail falhou. Tente de novo em instantes.'); }
 }
 
 /* ---------- calendários de fora ---------- */
@@ -884,7 +948,33 @@ async function rota(req, env) {
     // licpub: a parte pública da chave que assina as liberações. O painel só liga o pagamento automático se conhecer essa chave.
     // pagamento: vale para o painel que pergunta (?p=número). mp diz só se o token do Mercado Pago já está guardado.
     const pid = String(url.searchParams.get('p') || '').toUpperCase(), meu = ehPid(pid) ? pid : '';
-    return json(req, env, { ok: true, servidor: 'painel', versao: VERSAO, ia: !!env.ANTHROPIC_API_KEY, mp: !!env.MP_ACCESS_TOKEN, pagamento: pagamentoPara(env, meu), assinatura: assinaturaPara(env, meu), gratis: !!env.MP_ACCESS_TOKEN && mesGratis(env) && pagamentoPara(env, meu) && assinaturaPara(env, meu) && !ehTeste(env, meu), casas: !!env.MP_ACCESS_TOKEN && porCasas(env) && assinaturaPara(env, meu), diasGratis: diasGratis(env), ...(env.MP_ACCESS_TOKEN && ehTeste(env, meu) ? { teste: true } : {}), licpub: await pubServidor(env) , mpPublica: String(env.MP_PUBLIC_KEY || ''), checkout: porCasas(env) && assinaturaPara(env, meu) });
+    return json(req, env, { ok: true, servidor: 'painel', versao: VERSAO, ia: !!env.ANTHROPIC_API_KEY, codigo: codigoLigado(env), mp: !!env.MP_ACCESS_TOKEN, pagamento: pagamentoPara(env, meu), assinatura: assinaturaPara(env, meu), gratis: !!env.MP_ACCESS_TOKEN && mesGratis(env) && pagamentoPara(env, meu) && assinaturaPara(env, meu) && !ehTeste(env, meu), casas: !!env.MP_ACCESS_TOKEN && porCasas(env) && assinaturaPara(env, meu), diasGratis: diasGratis(env), ...(env.MP_ACCESS_TOKEN && ehTeste(env, meu) ? { teste: true } : {}), licpub: await pubServidor(env) , mpPublica: String(env.MP_PUBLIC_KEY || ''), checkout: porCasas(env) && assinaturaPara(env, meu) });
+  }
+
+  if ((p === '/entrar/pedir' || p === '/entrar/confirmar') && m === 'POST') {
+    if (!codigoLigado(env)) throw new Falha(503, 'A entrada por código ainda não foi ligada neste servidor.');
+    const c = await corpoJSON(req, 2048), email = String(c.email || '').trim().toLowerCase(), teste = c.teste === true;
+    if (!emailOk(email)) throw new Falha(400, 'Confira o e-mail.');
+    const id = await idDaConta(email, teste), cofre = instancia(env, `cofre:${id}`);
+    if (p === '/entrar/pedir') {
+      if (!(await instancia(env, 'geral').contar(`codigos:${hoje()}`, 3000))) throw new Falha(429, 'Muitos pedidos de código hoje. Tente de novo mais tarde.');
+      const codigo = novoCodigo(), r = await cofre.pedirCodigo(await hashCodigo(env, id, codigo));
+      if (r.status === 429) throw new Falha(429, 'Muitos códigos pedidos para este e-mail. Espere uma hora, ou procure o último e-mail que chegou.');
+      await enviarCodigo(env, email, codigo);
+      return json(req, env, { ok: true });
+    }
+    const codigo = String(c.codigo || '').replace(/\D/g, '');
+    if (codigo.length !== 6) throw new Falha(400, 'O código tem 6 números.');
+    const r = await cofre.conferirCodigo(await hashCodigo(env, id, codigo));
+    if (r === 'vencido') throw new Falha(410, 'Esse código venceu. Peça outro.');
+    if (r === 'bloqueado') throw new Falha(429, 'Muitas tentativas. Peça outro código.');
+    if (r !== 'ok') throw new Falha(403, 'O código não confere. Confira os 6 números.');
+    const m2 = await cofre.lerMestre();
+    if (m2.mestreServ) return json(req, env, { mestre: await decifrarServ(env, m2.mestreServ) }); // conta que já entra por código
+    if (m2.temConta) return json(req, env, { precisaSenha: true }); // conta antiga, só com senha: a senha libera uma vez e o servidor guarda a chave
+    const mestre = b64p(crypto.getRandomValues(new Uint8Array(32))); // conta nova: a chave nasce aqui, e o painel cria o resto com ela
+    await cofre.guardarMestre(await cifrarServ(env, mestre));
+    return json(req, env, { mestre, nova: true });
   }
 
   if (p === '/pagar' && m === 'POST') {
@@ -1017,7 +1107,7 @@ async function rota(req, env) {
     return json(req, env, await pedirIA(env, fatos));
   }
 
-  const cf = /^\/cofre\/([a-f0-9]{32})(\/agendas|\/senha|\/rec|\/publicos|\/respostas|\/foto|\/indicacao|\/avaliacao)?$/.exec(p);
+  const cf = /^\/cofre\/([a-f0-9]{32})(\/agendas|\/senha|\/rec|\/publicos|\/respostas|\/foto|\/indicacao|\/avaliacao|\/mestre)?$/.exec(p);
   if (cf) {
     const id = cf[1], auth = req.headers.get('x-cofre-auth') || '', ap = req.headers.get('x-cofre-aparelho') || '';
     const cofre = instancia(env, `cofre:${id}`);
@@ -1054,6 +1144,15 @@ async function rota(req, env) {
       return json(req, env, { versao: r.versao });
     }
 
+    if (cf[2] === '/mestre') { // a chave desta conta fica no servidor, para entrar com o código do e-mail
+      if (m !== 'PUT') throw new Falha(405, 'Método não aceito.');
+      if (!codigoLigado(env)) throw new Falha(503, 'A entrada por código ainda não foi ligada neste servidor.');
+      const { mestre } = await corpoJSON(req, 2048);
+      if (typeof mestre !== 'string' || !/^[A-Za-z0-9+/=]{40,48}$/.test(mestre)) throw new Falha(400, 'Dados em formato errado.');
+      const r = await cofre.gravarMestre(auth, ap, await cifrarServ(env, mestre));
+      recusou(r);
+      return json(req, env, { ok: true });
+    }
     if (cf[2] === '/publicos') { // as páginas do hóspede e da faxineira desta conta: o que cada link mostra
       if (m !== 'PUT') throw new Falha(405, 'Método não aceito.');
       const { publicos } = await corpoJSON(req, 1024 * 1024);

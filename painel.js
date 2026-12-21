@@ -2712,7 +2712,7 @@ function folha(titulo, corpo, { enviar, rodape, cls = '', botao = 'Salvar', attr
   if (velho) velho.replaceWith(molde.content); else dlg.prepend(molde.content);
   dlg.setAttribute('aria-labelledby', 'folha-t');
   aoEnviar = enviar || null;
-  if (!dlg.open) dlg.showModal();
+  if (!dlg.open) { dlg.showModal(); document.documentElement.classList.add('folha-aberta'); }
   acomodarToast();
   // o foco vai para o primeiro campo, a não ser que a pessoa já esteja digitando em outro campo desta folha (num aparelho lento, o foco chegaria atrasado e levaria o texto para o campo errado)
   const foco = $('[autofocus]', dlg);
@@ -2739,7 +2739,24 @@ function refazerFolha() {
   const corpo = $('.folha-corpo', dlg); if (corpo) corpo.scrollTop = y;
 }
 dlg.addEventListener('click', e => { if (e.target === dlg) fechar(); });
-dlg.addEventListener('close', () => { aoEnviar = null; folhaAtual = null; voltar = null; acomodarToast(); });
+dlg.addEventListener('close', () => { document.documentElement.classList.remove('folha-aberta'); aoEnviar = null; folhaAtual = null; voltar = null; acomodarToast(); });
+/* No iPhone, "overflow: hidden" não segura a rolagem por toque: o dedo só pode rolar o miolo da folha, e só até onde ele tem conteúdo.
+   Fora do miolo (ou quando ele não tem o que rolar), o arrasto é cancelado, senão a página de trás e a barra do Safari se mexem junto. */
+let toqueX = 0, toqueY = 0;
+dlg.addEventListener('touchstart', e => { toqueX = e.touches[0]?.clientX ?? 0; toqueY = e.touches[0]?.clientY ?? 0; }, { passive: true });
+dlg.addEventListener('touchmove', e => {
+  if (e.touches.length > 1) return; // pinça para dar zoom
+  const dx = (e.touches[0]?.clientX ?? 0) - toqueX, dy = (e.touches[0]?.clientY ?? 0) - toqueY;
+  if (!dx && !dy) return;
+  // procura, do ponto tocado para cima, algo que ainda possa rolar no sentido do dedo (o miolo da folha, uma caixa de texto…)
+  for (let el = e.target; el && el !== dlg; el = el.parentElement) {
+    if (el.nodeType !== 1 || el.tagName === 'SELECT') continue;
+    const cs = getComputedStyle(el);
+    if (/auto|scroll/.test(cs.overflowY) && el.scrollHeight > el.clientHeight + 1 && ((dy > 0 && el.scrollTop > 0) || (dy < 0 && el.scrollTop + el.clientHeight < el.scrollHeight - 1))) return;
+    if (/auto|scroll/.test(cs.overflowX) && el.scrollWidth > el.clientWidth + 1 && Math.abs(dx) > Math.abs(dy) && ((dx > 0 && el.scrollLeft > 0) || (dx < 0 && el.scrollLeft + el.clientWidth < el.scrollWidth - 1))) return;
+  }
+  e.preventDefault();
+}, { passive: false });
 dlg.addEventListener('submit', e => {
   e.preventDefault();
   if (!aoEnviar) return;
@@ -2806,7 +2823,7 @@ function formReserva(id, pre = {}) {
   const auto = r ? '' : '1';
   const prazoOpcoes = r && ehPre(r) ? [['', `Manter (${rotPrazo(r)})`], ...PRAZOS_PRE.map(([h, n]) => [h, `Mais ${n}`])] : PRAZOS_PRE;
   folha(r ? (r.bloqueio ? 'Editar bloqueio' : ehPre(r) ? 'Editar pré-reserva' : 'Editar reserva') : 'Nova reserva', `
-    ${r ? `<input type="hidden" name="tipo" value="${tipo0}">` : `<div class="opcs" role="radiogroup" aria-label="O que você quer anotar">${radios('tipo', [['reserva', 'Reserva'], ['pre', 'Pré-reserva'], ['bloqueio', 'Bloquear datas']], tipo0, 'opc-seg')}</div>`}
+    ${r ? `<input type="hidden" name="tipo" value="${tipo0}">` : `<div class="opcs" role="radiogroup" aria-label="O que você quer anotar">${radios('tipo', [['reserva', 'Reserva'], ['pre', 'Pré-reserva'], ['bloqueio', 'Bloquear']], tipo0, 'opc-seg')}</div>`}
     ${S.imoveis.length > 1 ? campo('Imóvel', `<select name="imovel">${opcoesImoveis(v.imovel)}</select>`) : `<input type="hidden" name="imovel" value="${esc(v.imovel)}">`}
     <div class="linha2">${campo('Entrada', `<input name="entrada" type="date" required value="${esc(v.entrada)}">`)}${campo('Saída', `<input name="saida" type="date" required value="${esc(v.saida)}">`)}</div>
     <p class="dica" id="dica-res" aria-live="polite"></p>
@@ -2819,20 +2836,21 @@ function formReserva(id, pre = {}) {
       ${campo('Quem reservou', `<input name="hospede" maxlength="80" placeholder="Nome do hóspede" value="${r && !r.bloqueio ? esc(v.hospede) : ''}" ${r ? '' : 'autofocus'}>`)}
       <div class="linha2">${campo('WhatsApp', `<input name="fone" type="tel" inputmode="tel" maxlength="20" placeholder="(11) 90000-0000" value="${esc(v.fone)}">`)}${campo('Pessoas', `<input name="pessoas" type="number" inputmode="numeric" min="1" max="99" value="${esc(v.pessoas || '')}">`)}</div>
       <fieldset class="campo"><legend>Por onde veio</legend><div class="chips">${radios('canal', Object.entries(CANAIS).map(([k, c]) => [k, `<i class="ponto c-${k}"></i>${c.longo}`]), v.canal, 'chip')}</div></fieldset>
-      <div class="linha2">${campo('Valor total (R$)', inputValor('total', v.total, `data-auto="${auto}"`))}${campo('Taxa da plataforma (R$)', inputValor('taxa', v.taxa, `data-auto="${auto}"`))}</div>
-      <div class="linha2">${campo('Sinal (R$)', inputValor('sinal', v.sinal, `data-auto="${v.sinal ? '' : auto}"`), 'vai na mensagem de cobrança')}${campo('Já recebido (R$)', inputValor('recebido', v.recebido), 'sinal ou pagamento inteiro')}</div>
+      <div class="linha2">${campo('Valor total (R$)', inputValor('total', v.total, `data-auto="${auto}"`))}<label class="campo ${v.taxa > 0 ? '' : 'so-plataforma'}"><span>Taxa da plataforma (R$)</span>${inputValor('taxa', v.taxa, `data-auto="${auto}"`)}</label><label class="campo ${v.sinal > 0 ? '' : 'so-sinal'}"><span>Sinal (R$)</span>${inputValor('sinal', v.sinal, `data-auto="${v.sinal ? '' : auto}"`)}<small>vai na mensagem de cobrança</small></label>${campo('Já recebido (R$)', inputValor('recebido', v.recebido), 'sinal ou pagamento inteiro')}</div>
     </div>
     <div class="so-bloqueio">${campo('Motivo', `<input name="motivo" maxlength="80" placeholder="Ex.: uso da família, reforma" value="${r && r.bloqueio ? esc(v.hospede) : ''}">`)}</div>
     ${campo('Observações', `<textarea name="obs" rows="2" maxlength="500" placeholder="Pedidos, combinados, horário de chegada">${esc(v.obs)}</textarea>`)}
     ${r ? '' : `<label class="marcar so-reserva"><input type="checkbox" name="limpeza" checked><span>Marcar a limpeza no dia da saída</span></label>`}`,
-  { attrs: `data-form="reserva" data-id="${r ? r.id : ''}" data-tipo="${tipo0}"`, rodape: pe(r ? r.id : '', 'excluir-reserva'), enviar: (fd, f) => {
+  { attrs: `data-form="reserva" data-id="${r ? r.id : ''}" data-tipo="${tipo0}" data-canal="${esc(v.canal || 'direto')}"`, rodape: pe(r ? r.id : '', 'excluir-reserva'), enviar: (fd, f) => {
     const tipo = String(fd.get('tipo') || 'reserva'), bloqueio = tipo === 'bloqueio', ehPreNova = tipo === 'pre', imovel = fd.get('imovel'), entrada = fd.get('entrada'), saida = fd.get('saida');
     const hospede = String(fd.get(bloqueio ? 'motivo' : 'hospede') || '').trim() || (bloqueio ? 'Bloqueado' : '');
     if (!imovelPor(imovel)) { erro('Escolha o imóvel.'); return false; }
     if (!ehData(entrada) || !ehData(saida)) { erro('Preencha a entrada e a saída.'); return false; }
     if (saida <= entrada) { erro('A saída precisa ser depois da entrada.'); return false; }
     if (!hospede) { erro('Escreva o nome de quem reservou.'); return false; }
-    const total = bloqueio ? 0 : valorOu0(fd.get('total')), recebido = bloqueio ? 0 : valorOu0(fd.get('recebido')), taxa = bloqueio ? 0 : valorOu0(fd.get('taxa')), sinal = bloqueio ? 0 : valorOu0(fd.get('sinal'));
+    // um campo de dinheiro escondido pelo canal (taxa numa reserva direta, sinal no Airbnb) não entra na reserva, mesmo que o painel tenha sugerido um valor nele
+    const escondido = n => { const c = f.elements[n]?.closest('.campo'); return !c || getComputedStyle(c).display === 'none'; };
+    const total = bloqueio ? 0 : valorOu0(fd.get('total')), recebido = bloqueio ? 0 : valorOu0(fd.get('recebido')), taxa = bloqueio || escondido('taxa') ? 0 : valorOu0(fd.get('taxa')), sinal = bloqueio || escondido('sinal') ? 0 : valorOu0(fd.get('sinal'));
     if (total && recebido > total) { erro('O valor recebido está maior que o total da reserva.'); return false; }
     if (total && sinal > total) { erro('O sinal está maior que o total da reserva.'); return false; }
     if (taxa > total) { erro('A taxa da plataforma está maior que o total da reserva.'); return false; }
@@ -2868,7 +2886,7 @@ function mostrarConflito(f, conf) {
 }
 function atualizarFormReserva(f, alvo) {
   const el = f.elements, tipo = el.tipo.value, dica = $('#dica-res', f), cx = $('#res-conflito', f);
-  f.dataset.tipo = tipo;
+  f.dataset.tipo = tipo; f.dataset.canal = el.canal.value; // o canal decide os campos de dinheiro: sem taxa na reserva direta, sem sinal no Airbnb (quem recebe é a plataforma)
   if (alvo && alvo === el.total) el.total.dataset.auto = '';
   if (alvo && alvo === el.taxa) el.taxa.dataset.auto = '';
   if (alvo && el.sinal && alvo === el.sinal) el.sinal.dataset.auto = '';

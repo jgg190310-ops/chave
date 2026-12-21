@@ -666,11 +666,15 @@ body.travado { overflow: hidden; }
 /* ---------- folha (diálogo) ---------- */
 .folha-dlg {
   border: 0; padding: 0; margin: auto auto 0; width: 100%; max-width: 540px;
-  max-height: calc(100dvh - 28px - env(safe-area-inset-top, 0px));
+  /* svh: a altura com a barra do navegador aberta, para a folha não crescer nem encolher enquanto a barra do Safari some e volta */
+  max-height: calc(100vh - 56px - env(safe-area-inset-top, 0px));
+  max-height: calc(100svh - 56px - env(safe-area-inset-top, 0px));
   border-radius: 22px 22px 0 0; background: var(--surface); color: var(--ink);
   box-shadow: 0 -10px 40px rgba(0, 0, 0, .2); overflow: hidden;
 }
-.folha-dlg[open] { display: flex; animation: sobe .28s cubic-bezier(.2, .8, .2, 1); }
+.folha-dlg[open] { display: flex; animation: sobe .28s cubic-bezier(.2, .8, .2, 1); touch-action: pan-y pinch-zoom; }
+/* no celular, com uma folha aberta a página de trás não rola: arrastar o dedo na folha movia a página e a barra do Safari junto */
+@media (pointer: coarse) { html.folha-aberta, html.folha-aberta body { overflow: hidden; } }
 .folha-dlg::backdrop { background: rgba(12, 11, 8, .45); -webkit-backdrop-filter: blur(2px); backdrop-filter: blur(2px); }
 .folha-dlg:has(.larga) { max-width: 860px; }
 @keyframes sobe { from { transform: translateY(40px); opacity: .4; } }
@@ -679,11 +683,11 @@ body.travado { overflow: hidden; }
   .folha-dlg { margin: auto; border-radius: 22px; max-height: min(88vh, 860px); border: 1px solid var(--line); }
   .folha-dlg[open] { animation-name: aparece; }
 }
-.folha { display: flex; flex-direction: column; width: 100%; min-height: 0; }
+.folha { display: flex; flex-direction: column; width: 100%; max-width: 100%; min-width: 0; min-height: 0; }
 .folha-topo { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 18px 14px 8px 22px; }
 .folha-topo h2 { font: 400 1.55rem/1.1 var(--f-display); letter-spacing: -.01em; overflow-wrap: anywhere; }
 .folha-topo .ic-btn { border-color: transparent; background: var(--surface-2); }
-.folha-corpo { padding: 8px 22px 20px; overflow-y: auto; display: flex; flex-direction: column; gap: 16px; overscroll-behavior: contain; }
+.folha-corpo { padding: 8px 22px 20px; overflow-y: auto; overflow-x: hidden; min-width: 0; display: flex; flex-direction: column; gap: 16px; overscroll-behavior: contain; }
 .folha-pe { padding: 12px 22px calc(16px + env(safe-area-inset-bottom, 0px)); border-top: 1px solid var(--line); display: flex; gap: 10px; }
 .folha-pe.duplo .btn:last-child { flex: 1; }
 .folha-pe.triplo { flex-wrap: wrap; }
@@ -701,9 +705,11 @@ body.travado { overflow: hidden; }
 .campo textarea { resize: vertical; min-height: 64px; line-height: 1.45; }
 .campo input:focus, .campo select:focus, .campo textarea:focus { outline: none; border-color: var(--ink); }
 .linha2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; align-items: start; }
-.opcs { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; padding: 3px; border-radius: 12px; background: var(--surface-2); }
+/* flex, e não grade: no Safari do iPhone as colunas "1fr" não encolhiam abaixo do texto e o controle estourava a folha para o lado */
+.opcs { display: flex; padding: 3px; border-radius: 12px; background: var(--surface-2); }
+.opcs > .opc { flex: 1 1 0; min-width: 0; position: relative; }
 .opc input { position: absolute; opacity: 0; pointer-events: none; }
-.opc-seg > span { display: grid; place-items: center; min-height: 38px; border-radius: 9px; font-weight: 500; font-size: .9rem; color: var(--ink-2); cursor: pointer; }
+.opc-seg > span { display: grid; place-items: center; min-height: 38px; padding: 0 6px; border-radius: 9px; font-weight: 500; font-size: .88rem; line-height: 1.15; text-align: center; color: var(--ink-2); cursor: pointer; min-width: 0; overflow-wrap: anywhere; }
 .opc-seg input:checked + span { background: var(--surface); color: var(--ink); box-shadow: 0 1px 2px rgba(0, 0, 0, .1); }
 .chips { display: flex; flex-wrap: wrap; gap: 6px; }
 .chip > span {
@@ -722,6 +728,8 @@ body.travado { overflow: hidden; }
 .folha[data-tipo="bloqueio"] .so-reserva { display: none; }
 .folha[data-tipo="reserva"] .so-bloqueio, .folha[data-tipo="pre"] .so-bloqueio { display: none; }
 .folha:not([data-tipo="pre"]) .so-pre { display: none; }
+/* os campos de dinheiro mudam com o canal: a reserva direta não tem taxa de plataforma; no Airbnb quem recebe do hóspede é a plataforma, então não há sinal */
+.folha[data-canal="direto"] .so-plataforma, .folha[data-canal="airbnb"] .so-sinal { display: none; }
 .so-reserva:not(.marcar), .so-pre { display: flex; flex-direction: column; gap: 16px; }
 /* pré-reserva: a explicação e a caixa no detalhe */
 .pre-explica { display: flex; align-items: flex-start; gap: 8px; padding: 12px 14px; border-radius: 12px; background: var(--surface-2); font-size: .88rem; color: var(--ink-2); line-height: 1.45; }

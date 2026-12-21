@@ -6,7 +6,13 @@
 (() => {
 'use strict';
 
-const KEY = 'painel:v1';
+/* Versão de teste (painelchave.com.br/teste/): o mesmo painel, liberado sem pagamento, com os dados guardados à parte do
+   painel de verdade (outro prefixo no aparelho e outro número de conta no servidor). O index da pasta teste/ deixa em
+   window.CHAVE_TESTE um par de chaves só dessa versão: o painel de verdade não confia nele. */
+const MODO_TESTE = /\/teste\/(index\.html)?$/.test(location.pathname) && !!(window.CHAVE_TESTE && window.CHAVE_TESTE.pub);
+const PREFIXO = MODO_TESTE ? 'painel-teste:' : 'painel:';
+const RAIZ_APP = location.pathname.replace(/teste\/(index\.html)?$/, '').replace(/[^/]*$/, ''); // a pasta do painel de verdade (termos.html, h/ e f/)
+const KEY = PREFIXO + 'v1';
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -398,7 +404,7 @@ function mudar(fn, msg, comDesfazer = true) {
    Cada aparelho guarda a última versão que sincronizou (a "base") e junta as
    mudanças dos dois lados a partir dela. */
 const SERVIDOR_PADRAO = 'https://painel-servidor.jgg190310.workers.dev';
-const K_NUVEM = 'painel:nuvem', K_BASE = 'painel:nuvem:base', K_SERV = 'painel:servidor', K_CAL = 'painel:cal', K_AG = 'painel:agendas';
+const K_NUVEM = PREFIXO + 'nuvem', K_BASE = PREFIXO + 'nuvem:base', K_SERV = PREFIXO + 'servidor', K_CAL = PREFIXO + 'cal', K_AG = PREFIXO + 'agendas';
 const SO_DO_APARELHO = ['salvoEm', 'boasVindas'];
 const lsLer = k => { try { return localStorage.getItem(k); } catch (e) { return null; } };
 const lsGravar = (k, v) => { try { if (v == null) localStorage.removeItem(k); else localStorage.setItem(k, v); } catch (e) { /* cheio ou bloqueado */ } };
@@ -418,7 +424,7 @@ const b64url = u => b64(u).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/
 const novoToken = () => b64url(crypto.getRandomValues(new Uint8Array(16)));
 /* Um número sorteado em cada aparelho, que vai junto com os pedidos da conta. Se a conta descansar por causa de senha
    errada, o servidor deixa os aparelhos que já entraram seguirem sincronizando, e segura só quem está chutando. */
-const K_AP = 'painel:aparelho';
+const K_AP = PREFIXO + 'aparelho';
 let apCache = '';
 function aparelho() {
   if (!apCache) {
@@ -456,7 +462,7 @@ async function mestreDe(email, senha) {
 }
 async function chavesDeEmail(email, mestre) {
   const dig = async t => new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(t)));
-  const id = [...(await dig('painel:conta:' + email))].map(x => x.toString(16).padStart(2, '0')).join('').slice(0, 32);
+  const id = [...(await dig(PREFIXO + 'conta:' + email))].map(x => x.toString(16).padStart(2, '0')).join('').slice(0, 32); // na versão de teste, a conta é outra
   const auth = b64url(await dig('painel:auth:' + mestre));
   const chave = await crypto.subtle.importKey('raw', await dig('painel:chave:' + mestre), 'AES-GCM', false, ['encrypt', 'decrypt']);
   return { id, auth, chave };
@@ -868,8 +874,8 @@ const linkAgenda = (im, sem) => `${servidor()}/agenda/${im.agenda}.ics${sem ? `?
 /* --- páginas públicas: o link do hóspede (uma reserva) e o link da faxineira (uma casa) ---
    O painel publica no servidor, sem cifrar, só o que cada página precisa mostrar (quem abre o link não tem a chave da conta).
    O que chega de volta (os dados que o hóspede preencheu, as saídas que a faxineira marcou) entra no painel sozinho. */
-const K_PUB = 'painel:publicos';
-const urlPublica = (tipo, token) => `${location.origin}${location.pathname.replace(/[^/]*$/, '')}${tipo}/?t=${token}`;
+const K_PUB = PREFIXO + 'publicos';
+const urlPublica = (tipo, token) => `${location.origin}${RAIZ_APP}${tipo}/?t=${token}`;
 const primeiroNomeDono = () => String(S.perfil.nome || '').trim().split(/\s+/)[0] || '';
 const msgFaxineira = im => `Oi! Este é o link das limpezas de ${im.nome}: ${urlPublica('f', im.linkF)}\n\nNele você vê as próximas saídas. Quando terminar uma limpeza, toque em "Marcar como feita" e mande as fotos por lá.`;
 const temPublicos = () => !!(nuvem && nuvem.email && !nuvem.pausa && !S.exemplo);
@@ -1393,7 +1399,7 @@ function preencher(texto, r) {
 const ui = { aba: 'inicio', mes: mesDe(hoje()), finMes: mesDe(hoje()), resSeg: 'proximas', tarTipo: '', busca: '', calScroll: null, vCasa: null, vSub: 'resumo', vFiltro: '', vLote: null, vLeilao: 'lista', vCalc: null };
 const ABAS = ['inicio', 'calendario', 'reservas', 'tarefas', 'financeiro', 'modelo3d', 'ajustes'];
 /* Duas áreas no mesmo painel: temporada (as abas de sempre) e compra e venda (abas que começam com "v-"). */
-const K_AREA = 'painel:area', K_VENDAS = 'painel:vendas';
+const K_AREA = PREFIXO + 'area', K_VENDAS = PREFIXO + 'vendas';
 /* A área de compra e venda fica escondida de quem usa o painel de temporada. Ela só
    aparece para quem chegou pelo link com #vendas (o aparelho lembra) ou para quem
    já tem casas ou leilões guardados (por exemplo, o segundo aparelho da mesma conta). */
@@ -1426,6 +1432,8 @@ function bannerExemplo() {
   // fica preso no alto de todas as telas: quem está no exemplo precisa saber, o tempo todo, que não é o painel dele
   return `<div class="exemplo-faixa" role="note"><p><b>Você está no exemplo.</b> O que você anotar aqui não fica guardado.</p><button class="btn-mini" type="button" data-a="comecar-zero">Começar o meu painel</button></div>`;
 }
+/* a faixa da versão de teste: fica em todas as telas, para ninguém confundir com o painel de verdade */
+const bannerTeste = () => (MODO_TESTE ? `<div class="exemplo-faixa faixa-teste" role="note"><p><b>Versão de teste, liberada.</b> Nada é cobrado, e o que você anota aqui fica separado do painel de verdade.</p><a class="btn-mini" href="${RAIZ_APP}">Painel de verdade</a></div>` : '');
 function primeiroPasso() {
   const passos = [
     ['Cadastre o seu imóvel', 'Nome, diária e os horários de entrada e saída.', false],
@@ -1496,7 +1504,7 @@ function viewBoasVindas() {
 
     <div class="bvt-palco">
       <p class="bvt-leg">O Início do painel, com dados de exemplo</p>
-      <figure class="intro-tela intro-tela-1"><img src="intro-inicio.jpg" width="624" height="1216" alt="A tela de início do painel: o resumo do dia, quanto entrou em reservas no mês, a meta, a ocupação e o lucro."></figure>
+      <figure class="intro-tela intro-tela-1"><img src="${RAIZ_APP}intro-inicio.jpg" width="624" height="1216" alt="A tela de início do painel: o resumo do dia, quanto entrou em reservas no mês, a meta, a ocupação e o lucro."></figure>
     </div>
 
     <div class="intro-bloco">
@@ -1512,9 +1520,9 @@ function viewBoasVindas() {
     <div class="intro-bloco">
       <h2>Veja por dentro</h2>
       <div class="intro-galeria" tabindex="0" role="group" aria-label="Telas do painel. Role para o lado para ver todas.">
-        <figure class="intro-tela"><img src="intro-calendario.jpg" width="624" height="1216" loading="lazy" alt="O calendário: as reservas de cada casa, coloridas por canal."><figcaption>O mês inteiro de cada casa, com a cor de cada canal</figcaption></figure>
-        <figure class="intro-tela"><img src="intro-financeiro.jpg" width="624" height="1216" loading="lazy" alt="O financeiro: o lucro do mês, já sem as taxas e as despesas."><figcaption>O lucro do mês, já sem as taxas e as despesas</figcaption></figure>
-        <figure class="intro-tela"><img src="intro-tarefas.jpg" width="624" height="1216" loading="lazy" alt="As tarefas: limpeza, manutenção e compras de cada casa, por dia."><figcaption>Limpeza, manutenção e compras de cada casa</figcaption></figure>
+        <figure class="intro-tela"><img src="${RAIZ_APP}intro-calendario.jpg" width="624" height="1216" loading="lazy" alt="O calendário: as reservas de cada casa, coloridas por canal."><figcaption>O mês inteiro de cada casa, com a cor de cada canal</figcaption></figure>
+        <figure class="intro-tela"><img src="${RAIZ_APP}intro-financeiro.jpg" width="624" height="1216" loading="lazy" alt="O financeiro: o lucro do mês, já sem as taxas e as despesas."><figcaption>O lucro do mês, já sem as taxas e as despesas</figcaption></figure>
+        <figure class="intro-tela"><img src="${RAIZ_APP}intro-tarefas.jpg" width="624" height="1216" loading="lazy" alt="As tarefas: limpeza, manutenção e compras de cada casa, por dia."><figcaption>Limpeza, manutenção e compras de cada casa</figcaption></figure>
       </div>
     </div>
 
@@ -1902,7 +1910,7 @@ const FAB = { inicio: ['Nova reserva', 'nova-reserva'], calendario: ['Nova reser
 function aplicarTema(t = S.perfil.tema) {
   const r = document.documentElement;
   if (t === 'claro') r.dataset.theme = 'light'; else if (t === 'escuro') r.dataset.theme = 'dark'; else delete r.dataset.theme;
-  try { localStorage.setItem('painel:tema', t || 'sistema'); } catch (e) { /* sem localStorage */ }
+  try { localStorage.setItem(PREFIXO + 'tema', t || 'sistema'); } catch (e) { /* sem localStorage */ }
 }
 /* ---------- liberação: pagamento por Pix ou cartão ----------
    O exemplo é livre. O painel de verdade abre depois do pagamento: a pessoa manda o
@@ -1968,7 +1976,8 @@ const LIC_PUBS = [
   'BC0YYTtUgLLI4W2oo3Ry2Xu/4lKFDleNCLjKUbPMCcpdBu21qkBcPQrdtbl21PYg6o1H4ZXKu628+rSlUKIMx1w=', // segundo gerador do João, no iPhone (09/12/2026)
   'BGFaS1ep516nzJKAShBi/S4Kf211fWC/+ElXq8S12eN4eq3xSyleYutj8r2KxQF+Vf/q4aiq8nOFzzygHJT9y04=', // o servidor do painel: assina sozinho, depois que o Mercado Pago confirma o pagamento (a secreta nasce e fica dentro dele)
 ];
-const K_LIC = 'painel:licenca';
+if (MODO_TESTE) LIC_PUBS.push(window.CHAVE_TESTE.pub); // só a versão de teste confia na chave dela
+const K_LIC = PREFIXO + 'licenca';
 const LIC = { k: null, ok: false, n: 0, ate: '' }; // n: imóveis cobertos (Infinity nas liberações antigas); ate: último dia pago ('' = sem mensalidade, de quem liberou antes dela)
 const DIA0 = '2026-01-01'; // o código guarda a validade em dias contados daqui
 function b32(bytes) {
@@ -2003,7 +2012,7 @@ const plurImoveis = n => (n >= 255 ? 'quantos imóveis quiser' : `${n} ${n === 1
 const TERMOS_V = '2026-12-21a'; // 2026-12-21a: indicação (5.7), links do hóspede e da faxineira (10.10) e avaliação (10.11). 2026-12-19a: conta obrigatória e chave de recuperação (cláusulas 3, 10, 11 e 13). 2026-12-18a: planos por casas com dias grátis (cláusulas 5 a 7). 2026-12-16b: a promoção de fim de ano com cartão. 2026-12-15d: a conta com e-mail e senha (o que o servidor guarda e por que a senha não tem como ser recuperada)
 const aceitou = () => S.termos?.v === TERMOS_V;
 const aceitar = () => { S.termos = { v: TERMOS_V, em: hoje(), ts: Date.now() }; salvar(); };
-const linkTermos = (txt = 'termos e condições') => `<a class="link" href="termos.html" target="_blank" rel="noopener">${txt}</a>`;
+const linkTermos = (txt = 'termos e condições') => `<a class="link" href="${RAIZ_APP}termos.html" target="_blank" rel="noopener">${txt}</a>`;
 let pubsLic = null;
 /* O código é a assinatura do número do painel com o que foi pago. Devolve { n, ate } ou null se não vale.
    São três formatos, pelo tamanho: 64 bytes (o primeiro: sem limite e sem validade), 65 (quantidade de imóveis, sem validade)
@@ -2031,10 +2040,18 @@ function idNovoPainel() {
   if (!a) { a = { pid: novoPid(), codigo: '' }; lsGravar(K_LIC, JSON.stringify(a)); }
   return { pid: a.pid, licenca: a.codigo || '' };
 }
-const K_IND = 'painel:ind'; // quem chegou pelo link de indicação de alguém: o código fica no aparelho até o painel nascer
+const K_IND = PREFIXO + 'ind'; // quem chegou pelo link de indicação de alguém: o código fica no aparelho até o painel nascer
 function novoPainel() { const s = Object.assign(vazio(), idNovoPainel()); const ind = String(lsLer(K_IND) || '').toUpperCase(); if (/^[A-Z0-9]{6,10}$/.test(ind)) s.indicadoPor = ind; return s; }
+/* a liberação da versão de teste: assinada aqui mesmo, com a chave de teste, para 255 casas até o fim de 2027 */
+async function licencaTeste(pid) {
+  const dias = difDias('2027-12-31', DIA0), n = 255;
+  const k = await crypto.subtle.importKey('jwk', window.CHAVE_TESTE.priv, { name: 'ECDSA', namedCurve: 'P-256' }, false, ['sign']);
+  const sig = new Uint8Array(await crypto.subtle.sign({ name: 'ECDSA', hash: 'SHA-256' }, k, new TextEncoder().encode(`chave|3|${pid}|${n}|${dias}`)));
+  return b32([n, dias >> 8, dias & 255, ...sig]);
+}
 async function conferirLicenca() {
   if (!S.boasVindas && !S.exemplo && !S.pid) { Object.assign(S, idNovoPainel()); salvar(); }
+  if (MODO_TESTE && !S.boasVindas && !S.exemplo && S.pid && !(await codigoVale(S.pid, S.licenca))) { S.licenca = await licencaTeste(S.pid); salvar(); } // na versão de teste, todo painel nasce liberado
   const k = chaveLic();
   if (LIC.k === k) return LIC.ok;
   const l = await codigoVale(S.pid, S.licenca);
@@ -2220,7 +2237,7 @@ function folhaAceite(cod = '') {
 /* ---- pagamento automático: a página de pagamento do Mercado Pago (cartão ou Pix) e a liberação sem ninguém no meio ----
    Só existe quando o servidor responde que tem (ver conferirServidor). Sem servidor, sem internet ou sem resposta em poucos
    segundos, a tela mostra o caminho manual: Pix pela chave, comprovante pelo WhatsApp e código gerado à mão. */
-const K_PEDIDO = 'painel:pedido';
+const K_PEDIDO = PREFIXO + 'pedido';
 const pg = { estado: 'esperando', pediu: '', timer: 0, vezes: 0, recusado: false, olhando: false, cartao: null }; // cartao: { pedido, ate } quando o mês grátis foi pago e falta o cartão; // estado: 'esperando' | 'auto' | 'manual'; pediu: o painel para o qual já perguntou
 function repintarPagamentos() { for (const raiz of $$('.pg-corpo')) repintarPagar(raiz, '', { estado: true }); }
 function verPagamento() {
@@ -2278,7 +2295,7 @@ function lerPago() {
    A mensalidade já paga continua valendo. A assinatura começa com uma carência até o fim dela, então a primeira cobrança cai
    quando o período acaba, e cada cobrança aprovada traz um código novo: o painel pergunta ao servidor ao abrir, perto do
    vencimento, e aplica sozinho. Cancelar é no app do Mercado Pago. */
-const K_ASSINA = 'painel:assinatura-auto';
+const K_ASSINA = PREFIXO + 'assinatura-auto';
 const asg = { timer: 0, olhando: false, vezes: 0, perguntou: false };
 /* A assinatura fica no aparelho e também nos dados do painel (S.assinaAuto), que vão para a conta: assim outro aparelho,
    ou a conta criada no checkout da página de vendas, continua conferindo as cobranças e renovando a liberação sozinho. */
@@ -2375,7 +2392,7 @@ function blocoAssinatura() {
 /* o Pix direto, sem passar pela página de pagamento: QR (quando tem pronto), copia e cola e a chave */
 function pgPixDireto(c) {
   const chave = `<span>${esc(PIX.chave)}</span><br><button class="btn-mini" type="button" data-a="lic-chave">${ic('copiar')}Copiar a chave</button>`;
-  return `${QR_PIX.has(centavos(pixValor(c))) ? `<p class="pg-qr"><img class="trava-qr" src="qr/p${centavos(pixValor(c))}.svg" width="220" height="220" alt="QR Code do Pix de ${dinP(pixValor(c))}"></p>` : ''}
+  return `${QR_PIX.has(centavos(pixValor(c))) ? `<p class="pg-qr"><img class="trava-qr" src="${RAIZ_APP}qr/p${centavos(pixValor(c))}.svg" width="220" height="220" alt="QR Code do Pix de ${dinP(pixValor(c))}"></p>` : ''}
       <button class="btn btn-ouro largo" type="button" data-a="lic-pix" data-valor="${pixValor(c)}">${ic('copiar')}Copiar o Pix copia e cola</button>
       <p class="trava-chave">Ou faça o Pix de ${dinP(pixValor(c))} com a chave aleatória<br>${chave}</p>`;
 }
@@ -2402,7 +2419,7 @@ function pgCartao(c) {
       ${assina ? '' : `<p class="pg-nota">${passos.length > 1 ? 'São dois pagamentos, cada um na sua página do Mercado Pago.' : passos[0].k === 'lib' && !linkLiberacao(c.q) ? '' : 'O pagamento é feito na página do Mercado Pago.'} Depois de pagar, siga o passo 3.</p>`}
     </div>`;
 }
-const K_FORMA = 'painel:forma'; // a aba escolhida (Cartão ou Pix) fica lembrada neste aparelho
+const K_FORMA = PREFIXO + 'forma'; // a aba escolhida (Cartão ou Pix) fica lembrada neste aparelho
 const formaPg = () => ((ui.pgForma || lsLer(K_FORMA)) === 'pix' ? 'pix' : 'cartao');
 function pgAbas() {
   const f = formaPg();
@@ -2605,10 +2622,10 @@ function render() {
   if (!pronto) return;
   aplicarTema();
   const fab = $('#fab');
-  if (S.boasVindas) { mostrarTrava(false); $('#v').innerHTML = avisoArmazenamento() + viewBoasVindas(); fab.hidden = true; return; }
-  if (precisaConta()) { mostrarTrava(false); $('#v').innerHTML = avisoArmazenamento() + viewPrecisaConta(); fab.hidden = true; return; }
+  if (S.boasVindas) { mostrarTrava(false); $('#v').innerHTML = avisoArmazenamento() + bannerTeste() + viewBoasVindas(); fab.hidden = true; return; }
+  if (precisaConta()) { mostrarTrava(false); $('#v').innerHTML = avisoArmazenamento() + bannerTeste() + viewPrecisaConta(); fab.hidden = true; return; }
   if (!S.exemplo && LIC.k !== chaveLic()) { conferirLicenca().then(() => render()); return; } // confere em milissegundos e volta
-  $('#v').innerHTML = avisoArmazenamento() + (S.exemplo ? bannerExemplo() : '') + VIEWS[ui.aba]();
+  $('#v').innerHTML = avisoArmazenamento() + bannerTeste() + (S.exemplo ? bannerExemplo() : '') + VIEWS[ui.aba]();
   const f = ui.aba.startsWith('v-') ? CV.fabDe(ui.aba) : FAB[ui.aba];
   fab.hidden = !f || (!ui.aba.startsWith('v-') && !S.imoveis.length);
   if (f) { fab.setAttribute('aria-label', f[0]); $('#fab-txt').textContent = f[0]; fab.dataset.acao = f[1]; }
@@ -4080,6 +4097,7 @@ document.addEventListener('visibilitychange', () => {
 if (document.fonts?.ready) document.fonts.ready.then(() => { if (ui.aba === 'calendario' && pronto && !S.boasVindas) ajustarCalendario(); });
 
 (async () => {
+  if (MODO_TESTE) document.title = 'Chave: versão de teste';
   const pedida = abaDoEndereco(); // com #vendas, liga a área neste aparelho
   S = await carregar();
   // link da página de vendas (#exemplo): quem ainda não tem painel neste aparelho cai direto no exemplo, sem passar pela apresentação

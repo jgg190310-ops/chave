@@ -5,6 +5,7 @@
    O painel.js chama esta função uma vez e entrega as peças que ela usa. */
 window.ChaveVendas = function (A) {
 'use strict';
+const RAIZ_APP = location.pathname.replace(/teste\/(index\.html)?$/, '').replace(/[^/]*$/, ''); // as imagens ficam na raiz do painel (a versão de teste mora em teste/)
 const { esc, ic, uid, din, din0, lerValor, valorOu0, plural, soma, r2, hoje, parse, ehData, addDias, difDias, mesDe, addMes, diasNoMes, pad, feriado,
   rotData, rotDataBR, rotDataLonga, rotDia, cabeca, bloco, linkAcao, medidor, campo, radios, inputValor, td, folha, fechar, erro, excluirCom, mudar, toast, copiar, linkWhats, $, ui } = A;
 const st = () => A.estado();
@@ -1238,7 +1239,7 @@ function intro(preco, marca) {
         </div>
       </form>
     </div>
-    <figure class="intro-tela intro-tela-1"><img src="intro-v-casa.jpg" width="624" height="1216" alt="A tela de uma casa: o lucro previsto, o que já foi investido e os três cenários."></figure>
+    <figure class="intro-tela intro-tela-1"><img src="${RAIZ_APP}intro-v-casa.jpg" width="624" height="1216" alt="A tela de uma casa: o lucro previsto, o que já foi investido e os três cenários."></figure>
     <div class="intro-bloco">
       <h2>O que o painel faz por você</h2>
       <ul class="intro-lista">
@@ -1253,9 +1254,9 @@ function intro(preco, marca) {
     <div class="intro-bloco">
       <h2>Veja por dentro</h2>
       <div class="intro-galeria" tabindex="0" role="group" aria-label="Telas do painel. Role para o lado para ver todas.">
-        <figure class="intro-tela"><img src="intro-v-leilao.jpg" width="624" height="1216" loading="lazy" alt="Um leilão: o lance máximo, a data e o que falta conferir."><figcaption>O lance máximo de cada leilão, antes do dia</figcaption></figure>
-        <figure class="intro-tela"><img src="intro-v-obra.jpg" width="624" height="1216" loading="lazy" alt="A obra: as etapas com o previsto e o gasto."><figcaption>A obra, etapa por etapa, com o previsto e o gasto</figcaption></figure>
-        <figure class="intro-tela"><img src="intro-v-venda.jpg" width="624" height="1216" loading="lazy" alt="A venda: vender, alugar ou pôr no Airbnb, lado a lado."><figcaption>Vender, alugar ou pôr no Airbnb: a conta lado a lado</figcaption></figure>
+        <figure class="intro-tela"><img src="${RAIZ_APP}intro-v-leilao.jpg" width="624" height="1216" loading="lazy" alt="Um leilão: o lance máximo, a data e o que falta conferir."><figcaption>O lance máximo de cada leilão, antes do dia</figcaption></figure>
+        <figure class="intro-tela"><img src="${RAIZ_APP}intro-v-obra.jpg" width="624" height="1216" loading="lazy" alt="A obra: as etapas com o previsto e o gasto."><figcaption>A obra, etapa por etapa, com o previsto e o gasto</figcaption></figure>
+        <figure class="intro-tela"><img src="${RAIZ_APP}intro-v-venda.jpg" width="624" height="1216" loading="lazy" alt="A venda: vender, alugar ou pôr no Airbnb, lado a lado."><figcaption>Vender, alugar ou pôr no Airbnb: a conta lado a lado</figcaption></figure>
       </div>
     </div>
     <div class="intro-bloco">

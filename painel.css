@@ -213,6 +213,10 @@ kbd { font: 500 .72rem var(--f-body); border: 1px solid var(--line-2); border-ra
 .exemplo-faixa b { color: inherit; font-weight: 600; opacity: 1; }
 .exemplo-faixa .btn-mini { flex: none; border-color: transparent; background: var(--bg); color: var(--ink); font-weight: 600; white-space: nowrap; }
 @media (max-width: 380px) { .exemplo-faixa { flex-wrap: wrap; } .exemplo-faixa p { flex-basis: 100%; } }
+/* a versão de teste: a mesma faixa, em dourado */
+.exemplo-faixa.faixa-teste { background: var(--brass); color: #191813; }
+.exemplo-faixa.faixa-teste p, .exemplo-faixa.faixa-teste b { color: #191813; opacity: 1; }
+.exemplo-faixa.faixa-teste .btn-mini { background: #191813; color: #F7F5F0; text-decoration: none; }
 
 /* ---------- resumo do dia ---------- */
 .resumo { display: flex; flex-direction: column; gap: 6px; padding: 2px 0 4px; }

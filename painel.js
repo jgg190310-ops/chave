@@ -3888,7 +3888,7 @@ const ACOES = {
   },
   'desligar-nuvem': () => confirmar('Desligar este aparelho da nuvem?', 'Os dados continuam neste aparelho, mas param de sincronizar. Para religar, use o código.', 'Desligar', () => { desligarNuvem(); render(); toast('Aparelho desligado da nuvem'); }),
   'apagar-nuvem': () => confirmar(nuvem?.email ? 'Apagar a conta?' : 'Apagar a conta da nuvem?', `A cópia ${nuvem?.email ? 'guardada na conta' : 'na nuvem'} e os links de agenda somem${nuvem?.email ? ', e esse e-mail deixa de entrar' : ''}. Este e os outros aparelhos ficam com o que já têm, mas param de sincronizar. Não dá para desfazer.`, nuvem?.email ? 'Apagar a conta' : 'Apagar da nuvem', async () => {
-    try { const k = await chaves(), comEmail = !!nuvem.email; await api(`/cofre/${k.id}`, { metodo: 'DELETE', auth: k.auth }); desligarNuvem(); render(); toast(comEmail ? 'Conta apagada. O painel continua neste aparelho.' : 'Conta apagada da nuvem'); }
+    try { const k = await chaves(), comEmail = !!nuvem.email; if (S.indicacao?.codigo && S.pid) await api(`/cofre/${k.id}/indicacao`, { metodo: 'DELETE', auth: k.auth, corpo: { codigo: S.indicacao.codigo, pid: S.pid } }).catch(() => {}); await api(`/cofre/${k.id}`, { metodo: 'DELETE', auth: k.auth }); desligarNuvem(); render(); toast(comEmail ? 'Conta apagada. O painel continua neste aparelho.' : 'Conta apagada da nuvem'); }
     catch (e) { toast(e.message); }
   }),
   'ia-config': formIA,

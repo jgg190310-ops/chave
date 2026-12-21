@@ -300,6 +300,7 @@ export class Cofre extends DurableObject {
     return true;
   }
   async lerIndicacao() { return Object.fromEntries(await this.ctx.storage.list({ limit: 40 })); }
+  async apagarIndicacao(dono) { if ((await this.ctx.storage.get('dono')) === dono) await this.ctx.storage.deleteAll(); }
   async anotarIndicado(pid, status) {
     const lista = (await this.ctx.storage.get('indicados')) || [];
     if (!(await this.ctx.storage.get('dono'))) return false; // código que não existe
@@ -1085,13 +1086,14 @@ async function rota(req, env) {
       return json(req, env, { foto });
     }
     if (cf[2] === '/indicacao') { // o código de indicação desta conta, e quem chegou por ele
-      const q = m === 'PUT' ? await corpoJSON(req, 4096) : { codigo: url.searchParams.get('codigo'), pid: url.searchParams.get('pid') };
+      const q = m === 'PUT' || m === 'DELETE' ? await corpoJSON(req, 4096) : { codigo: url.searchParams.get('codigo'), pid: url.searchParams.get('pid') };
       const codigo = String(q.codigo || '').toUpperCase(), pid = String(q.pid || '').toUpperCase();
       if (!ehCodigoInd(codigo) || !ehPid(pid)) throw new Falha(400, 'Código ou painel inválido.');
       const r = await cofre.listaPublicos(auth, ap); // só confere a senha
       recusou(r);
       const cx = instancia(env, `indicacao:${codigo}`);
       if (m === 'PUT') { if (!(await cx.registrarIndicacao(id, pid))) throw new Falha(409, 'Esse código já é de outra conta.'); return json(req, env, { ok: true }); }
+      if (m === 'DELETE') { await cx.apagarIndicacao(id); return json(req, env, { ok: true }); } // a conta vai embora: o código some junto
       if (m !== 'GET') throw new Falha(405, 'Método não aceito.');
       const i = await cx.lerIndicacao();
       if (i.dono && i.dono !== id) throw new Falha(409, 'Esse código já é de outra conta.');

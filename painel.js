@@ -156,10 +156,10 @@ const ic = (n, cls = '') => `<svg class="ic ${cls}" viewBox="0 0 24 24" aria-hid
 
 /* ---------- o que o painel conhece ---------- */
 const CANAIS = {
-  airbnb: { nome: 'Airbnb', longo: 'Airbnb' },
-  booking: { nome: 'Booking', longo: 'Booking' },
-  direto: { nome: 'Direto', longo: 'Direto (site ou WhatsApp)' },
-  outro: { nome: 'Outro', longo: 'Outro canal' },
+  airbnb: { nome: 'Airbnb', longo: 'Airbnb', desc: 'o hóspede paga pela plataforma' },
+  booking: { nome: 'Booking', longo: 'Booking', desc: 'reserva pela plataforma' },
+  direto: { nome: 'Direto', longo: 'Direto (site ou WhatsApp)', desc: 'site, WhatsApp ou indicação' },
+  outro: { nome: 'Outro', longo: 'Outro canal', desc: 'outro site ou anúncio' },
 };
 const canalDe = r => CANAIS[r.canal] || CANAIS.outro;
 const CATS = {
@@ -2773,6 +2773,8 @@ function confirmar(titulo, texto, botao, fn, cls = 'btn-perigo') {
 }
 const radios = (nome, opcoes, atual, cls = '') => opcoes.map(([v, rot]) => `<label class="opc ${cls}"><input type="radio" name="${nome}" value="${v}" ${String(v) === String(atual) ? 'checked' : ''}><span>${rot}</span></label>`).join('');
 const campo = (rot, html, dica = '') => `<label class="campo"><span>${rot}</span>${html}${dica ? `<small>${dica}</small>` : ''}</label>`;
+/* os canais como cartões: a cor do canal (a mesma do calendário), o nome e uma linha explicando; o escolhido ganha a borda e o fundo na cor */
+const chipsCanal = (atual, chaves = Object.keys(CANAIS)) => `<div class="chips canais">${chaves.map(k => `<label class="opc chip chip-canal" data-canal="${k}"><input type="radio" name="canal" value="${k}" ${k === atual ? 'checked' : ''}><span><i class="canal-marca"></i><b>${CANAIS[k].nome}</b><small>${CANAIS[k].desc}</small>${ic('check', 'canal-ok')}</span></label>`).join('')}</div>`;
 const opcoesImoveis = (sel, vazioRot) => (vazioRot ? `<option value="">${vazioRot}</option>` : '') + S.imoveis.map(i => `<option value="${i.id}" ${i.id === sel ? 'selected' : ''}>${esc(i.nome)}</option>`).join('');
 const pe = (id, acaoExcluir, rotExcluir = 'Excluir') => `<footer class="folha-pe ${id ? 'duplo' : ''}">${id ? `<button class="btn btn-sec perigo" type="button" data-a="${acaoExcluir}" data-id="${id}">${ic('lixo')}${rotExcluir}</button>` : ''}<button class="btn ${id ? '' : 'largo'}" type="submit">Salvar</button></footer>`;
 const inputValor = (nome, v, extra = '') => `<input name="${nome}" inputmode="decimal" placeholder="0,00" value="${numCampo(v)}" ${extra}>`;
@@ -2835,7 +2837,7 @@ function formReserva(id, pre = {}) {
     <div class="so-reserva">
       ${campo('Quem reservou', `<input name="hospede" maxlength="80" placeholder="Nome do hóspede" value="${r && !r.bloqueio ? esc(v.hospede) : ''}" ${r ? '' : 'autofocus'}>`)}
       <div class="linha2">${campo('WhatsApp', `<input name="fone" type="tel" inputmode="tel" maxlength="20" placeholder="(11) 90000-0000" value="${esc(v.fone)}">`)}${campo('Pessoas', `<input name="pessoas" type="number" inputmode="numeric" min="1" max="99" value="${esc(v.pessoas || '')}">`)}</div>
-      <fieldset class="campo"><legend>Por onde veio</legend><div class="chips">${radios('canal', Object.entries(CANAIS).map(([k, c]) => [k, `<i class="ponto c-${k}"></i>${c.longo}`]), v.canal, 'chip')}</div></fieldset>
+      <fieldset class="campo"><legend>Por onde veio</legend>${chipsCanal(CANAIS[v.canal] ? v.canal : 'direto')}</fieldset>
       <div class="linha2">${campo('Valor total (R$)', inputValor('total', v.total, `data-auto="${auto}"`))}<label class="campo ${v.taxa > 0 ? '' : 'so-plataforma'}"><span>Taxa da plataforma (R$)</span>${inputValor('taxa', v.taxa, `data-auto="${auto}"`)}</label><label class="campo ${v.sinal > 0 ? '' : 'so-sinal'}"><span>Sinal (R$)</span>${inputValor('sinal', v.sinal, `data-auto="${v.sinal ? '' : auto}"`)}<small>vai na mensagem de cobrança</small></label>${campo('Já recebido (R$)', inputValor('recebido', v.recebido), 'sinal ou pagamento inteiro')}</div>
     </div>
     <div class="so-bloqueio">${campo('Motivo', `<input name="motivo" maxlength="80" placeholder="Ex.: uso da família, reforma" value="${r && r.bloqueio ? esc(v.hospede) : ''}">`)}</div>
@@ -3320,7 +3322,7 @@ function formImportarICS() {
   folha('Trazer um calendário', `
     <p class="calmo">No Airbnb: Calendário › Disponibilidade › Conectar calendários › Exportar. No Booking: Calendário › Sincronizar calendários › Exportar. Abra o link que eles dão para baixar o arquivo .ics e escolha ele aqui.</p>
     ${S.imoveis.length > 1 ? campo('De qual imóvel', `<select name="imovel">${opcoesImoveis(S.imoveis[0].id)}</select>`) : `<input type="hidden" name="imovel" value="${S.imoveis[0].id}">`}
-    <fieldset class="campo"><legend>De onde vem</legend><div class="chips">${radios('canal', [['airbnb', '<i class="ponto c-airbnb"></i>Airbnb'], ['booking', '<i class="ponto c-booking"></i>Booking'], ['outro', '<i class="ponto c-outro"></i>Outro']], 'airbnb', 'chip')}</div></fieldset>
+    <fieldset class="campo"><legend>De onde vem</legend>${chipsCanal('airbnb', ['airbnb', 'booking', 'outro'])}</fieldset>
     ${campo('Arquivo do calendário', `<input type="file" id="arq-ics" accept=".ics,text/calendar">`)}
     <p class="dica" id="ics-previa" hidden></p>`,
   { attrs: 'data-form="ics"', botao: 'Trazer para o painel', enviar: fd => {

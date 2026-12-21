@@ -711,15 +711,33 @@ body.travado { overflow: hidden; }
 .opc input { position: absolute; opacity: 0; pointer-events: none; }
 .opc-seg > span { display: grid; place-items: center; min-height: 38px; padding: 0 6px; border-radius: 9px; font-weight: 500; font-size: .88rem; line-height: 1.15; text-align: center; color: var(--ink-2); cursor: pointer; min-width: 0; overflow-wrap: anywhere; }
 .opc-seg input:checked + span { background: var(--surface); color: var(--ink); box-shadow: 0 1px 2px rgba(0, 0, 0, .1); }
-.chips { display: flex; flex-wrap: wrap; gap: 6px; }
+/* opções de escolher (chips): cantos suaves em vez de pílula, e o escolhido fica no dourado da marca, não em preto */
+.chips { display: flex; flex-wrap: wrap; gap: 8px; }
 .chip > span {
-  display: inline-flex; align-items: center; gap: 7px; min-height: 38px; padding: 0 12px;
-  border-radius: 999px; border: 1px solid var(--line-2); background: var(--surface);
-  font-size: .86rem; font-weight: 500; color: var(--ink-2); cursor: pointer; transition: background .12s, border-color .12s, color .12s;
+  display: inline-flex; align-items: center; gap: 7px; min-height: 40px; padding: 0 13px;
+  border-radius: 11px; border: 1px solid var(--line-2); background: var(--surface-2);
+  font-size: .86rem; font-weight: 500; color: var(--ink-2); cursor: pointer; transition: background .12s, border-color .12s, color .12s, box-shadow .12s;
 }
 .chip > span .ic { width: 16px; height: 16px; stroke-width: 1.6; }
-.chip > span:hover { border-color: var(--ink-3); }
-.chip input:checked + span { border-color: var(--ink); background: var(--ink); color: var(--on-ink); }
+.chip > span:hover { border-color: var(--ink-3); color: var(--ink); }
+.chip input:checked + span { border-color: var(--brass); box-shadow: inset 0 0 0 1px var(--brass); color: var(--ink); font-weight: 600; background: var(--surface); background: color-mix(in srgb, var(--brass) 14%, var(--surface)); }
+/* os canais: um cartão por canal, com a cor que ele tem no calendário */
+.canais { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.chip-canal { --cor: var(--s-outro); }
+.chip-canal[data-canal="airbnb"] { --cor: var(--s-airbnb); }
+.chip-canal[data-canal="booking"] { --cor: var(--s-booking); }
+.chip-canal[data-canal="direto"] { --cor: var(--s-direto); }
+.chip-canal > span {
+  display: grid; grid-template-columns: auto minmax(0, 1fr) auto; grid-template-rows: auto auto; column-gap: 10px; row-gap: 1px; align-items: center;
+  min-height: 58px; padding: 9px 10px 9px 11px; border-radius: 14px; font-weight: 500;
+}
+.chip-canal .canal-marca { grid-row: 1 / span 2; width: 5px; align-self: stretch; min-height: 32px; border-radius: 5px; background: var(--cor); }
+.chip-canal b { grid-column: 2; font: 500 1.04rem/1.15 var(--f-display); letter-spacing: -.01em; color: var(--ink); }
+.chip-canal small { grid-column: 2; font-size: .72rem; line-height: 1.25; color: var(--ink-3); }
+.chip-canal .canal-ok { grid-column: 3; grid-row: 1 / span 2; width: 18px; height: 18px; stroke-width: 2.4; color: var(--cor); opacity: 0; transition: opacity .12s; }
+.chip-canal input:checked + span { border-color: var(--cor); box-shadow: inset 0 0 0 1px var(--cor); font-weight: 500; background: var(--surface); background: color-mix(in srgb, var(--cor) 13%, var(--surface)); }
+.chip-canal input:checked + span .canal-ok { opacity: 1; }
+.chip-canal input:checked + span small { color: var(--ink-2); }
 .opc input:focus-visible + span { outline: 2px solid var(--s1); outline-offset: 2px; }
 .dica { font-size: .84rem; color: var(--ink-2); margin-top: -6px; }
 .dica.erro { color: var(--neg); font-weight: 500; }

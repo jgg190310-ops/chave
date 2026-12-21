@@ -1639,7 +1639,7 @@ function blocoAlertas(al) {
 }
 function viewInicio() {
   const t = hoje(), ym = mesDe(t), d = parse(t), mesNome = MESES[d.getMonth()];
-  const cab = `<header class="cabeca"><div class="cabeca-txt"><p class="olho">${maiuscula(DIAS[d.getDay()])}, ${d.getDate()} de ${mesNome}</p><h1 tabindex="-1">${saudacao()}${S.perfil.nome ? `, ${esc(S.perfil.nome.trim().split(/\s+/)[0])}` : ''}</h1></div></header>`;
+  const cab = `<header class="cabeca"><div class="cabeca-txt"><p class="olho">${maiuscula(DIAS[d.getDay()])}, ${d.getDate()} de ${mesNome}</p><h1 tabindex="-1">${saudacao()}${S.perfil.nome ? `, ${esc(S.perfil.nome.trim().split(/\s+/)[0])}` : ''}</h1>${S.perfil.nome || S.exemplo ? '' : '<button type="button" class="link link-nome" data-a="perfil">Como podemos te chamar?</button>'}</div></header>`;
   if (!S.imoveis.length) return cab + primeiroPasso();
   const m = resumoMes(ym), oc = ocupacao(ym), meta = S.perfil.meta || 0;
   const abertas = S.reservas.filter(r => fechada(r) && falta(r) > 0), aReceber = soma(abertas, falta);
@@ -1898,6 +1898,7 @@ function viewAjustes() {
     + blocoCalendarios()
     + (!S.exemplo && liberado() ? bloco('Sua liberação', `${blocoLiberacao()}${blocoAssinatura()}<p class="dica">${linkTermos('Termos e condições')}${aceitou() ? `, aceitos em ${dataBR(S.termos.em)}.` : ''}</p>`) : '')
     + blocoIndicacao()
+    + bloco('Ajuda', `<p class="calmo">Ficou com dúvida? Veja o passo a passo de novo ou chame a gente no WhatsApp.</p><div class="botoes"><button class="btn btn-sec" type="button" data-a="tour">${ic('info')}Ver o tutorial</button><a class="btn btn-sec" href="${esc(whatsPix('Oi! Estou usando o Chave e preciso de ajuda.'))}" target="_blank" rel="noopener">${ic('balao')}Chamar no WhatsApp</a></div>`)
     + bloco('Você', `<ul class="lista"><li><button class="item" type="button" data-a="perfil"><span class="item-ic">${ic('usuario')}</span><span class="item-txt"><span class="item-t">${esc(S.perfil.nome || 'Sem nome')}</span><span class="item-s">${S.perfil.pix ? `Pix: ${esc(S.perfil.pix)}` : 'Sem chave Pix'} · tema ${temas[S.perfil.tema] || temas.sistema}</span></span>${ic('dir', 'seta')}</button></li></ul>`)
     + bloco('Seus dados', `<p class="calmo">${nuvem ? 'Fica guardado neste aparelho e, cifrado, na sua conta. Um backup de vez em quando não faz mal: é um arquivo que fica com você.' : 'Tudo fica guardado neste aparelho. Baixe um backup de vez em quando: se trocar de celular ou limpar o navegador, é ele que traz tudo de volta.'}</p>
       <div class="botoes"><button class="btn btn-sec" type="button" data-a="backup">${ic('baixar')}Baixar backup</button><label class="btn btn-sec">${ic('subir')}Restaurar backup<input type="file" id="arq-backup" accept=".json,application/json" hidden></label></div>
@@ -2757,7 +2758,9 @@ function refazerFolha() {
   const corpo = $('.folha-corpo', dlg); if (corpo) corpo.scrollTop = y;
 }
 dlg.addEventListener('click', e => { if (e.target === dlg) fechar(); });
-dlg.addEventListener('close', () => { document.documentElement.classList.remove('folha-aberta'); aoEnviar = null; folhaAtual = null; voltar = null; acomodarToast(); });
+// o navegador avisa o fechamento um instante depois: se outra folha já abriu nesse meio-tempo (fechar e abrir em seguida, como
+// entrar e logo as boas-vindas), o aviso atrasado não pode desligar o botão da folha nova
+dlg.addEventListener('close', () => { if (dlg.open) return; document.documentElement.classList.remove('folha-aberta'); aoEnviar = null; folhaAtual = null; voltar = null; acomodarToast(); });
 /* No iPhone, "overflow: hidden" não segura a rolagem por toque: o dedo só pode rolar o miolo da folha, e só até onde ele tem conteúdo.
    Fora do miolo (ou quando ele não tem o que rolar), o arrasto é cancelado, senão a página de trás e a barra do Safari se mexem junto. */
 let toqueX = 0, toqueY = 0;
@@ -2822,7 +2825,10 @@ function formImovel(id) {
     const novoId = uid();
     mudar(() => { if (im) Object.assign(im, dados); else S.imoveis.push({ id: novoId, ...dados, calendarios: [] }); }, im ? 'Imóvel atualizado' : 'Imóvel cadastrado', !!im);
     // no primeiro imóvel, o passo seguinte já abre: trazer o Airbnb e o Booking. Nos outros, o convite fica no Início e em Ajustes.
-    if (!im && S.imoveis.length === 1 && !S.exemplo && !S.perfil.semCal) setTimeout(() => { if (!dlg.open && imovelPor(novoId)) verCalendarios(novoId); }, 80);
+    if (!im && S.imoveis.length === 1 && !S.exemplo) setTimeout(() => {
+      if (!dlg.open && imovelPor(novoId) && !S.perfil.semCal) verCalendarios(novoId);
+      tourDaCasaSeFaltar(); // quando a tela do Airbnb e do Booking fechar, o painel mostra o que tem em cada parte
+    }, 80);
   } });
 }
 
@@ -3498,9 +3504,9 @@ function verCodigo(novo = false) {
   { rodape: `<footer class="folha-pe"><button class="btn largo" type="button" data-a="fechar">${novo ? 'Já guardei o código' : 'Pronto'}</button></footer>` });
 }
 const JUNTAR_OU_TROCAR = `<fieldset class="campo"><legend>E o que já está neste aparelho?</legend><div class="opcs-col">${radios('modo', [['juntar', '<b>Juntar</b> com o que está na conta'], ['substituir', '<b>Trocar</b> pelo que está na conta (o deste aparelho some)']], 'juntar', 'opc-linha')}</div></fieldset>`;
-function depoisDeEntrar() {
+function depoisDeEntrar(opc) { // também é chamada direto como resposta de enviarConta, que passa o resultado: por isso { aviso: false } e não um sim/não solto
   fechar(); irPara('inicio');
-  toast('Pronto. Este aparelho está na sua conta.');
+  if (opc?.aviso !== false) toast('Pronto. Este aparelho está na sua conta.');
   agendarSinc(300);
   conferirServidor().then(() => { render(); atualizarCalendarios().catch(() => {}); pedirResumoIA(); });
 }
@@ -3549,7 +3555,7 @@ function formEntrar({ inicio = false, email = '' } = {}) {
     if (!em) { erro('Confira o e-mail. Ele tem este formato: nome@exemplo.com'); return false; }
     const nome = String(fd.get('nome') || '').trim(), modo = perguntar ? String(fd.get('modo') || 'juntar') : 'substituir';
     const pedido = pedirCodigo(em).then(() => 'codigo', e => { if (!e.semCodigo) throw e; if (inicio) formCriarConta({ inicio: true }); else formEntrarConta(em); toast(e.message); return 'senha'; });
-    return enviarConta(f, 'Mandando o código…', pedido, r => { if (r === 'codigo') formCodigo({ email: em, inicio, nome, modo }); });
+    return enviarConta(f, 'Mandando o código…', pedido, r => { if (r === 'codigo') formCodigo({ email: em, inicio, nome, modo, assinou: !!email && em === limparEmail(email) }); });
   } });
 }
 function formCodigo(ctx) {
@@ -3571,9 +3577,11 @@ function depoisDoCodigo(r, ctx) {
     salvar().then(() => conferirLicenca()).then(() => render());
     toast('Conta criada. Você entra com este e-mail em qualquer celular ou computador.');
     agendarSinc(300); conferirServidor().then(() => { if (!dlg.open) render(); pedirResumoIA(); });
+    tourSeFaltar();
     return;
   }
-  depoisDeEntrar();
+  depoisDeEntrar({ aviso: !ctx.assinou });
+  if (ctx.assinou) boasVindasAssinante(); // entrou pelo código logo depois de assinar na página de vendas
 }
 function formSenhaUmaVez(ctx) {
   folhaConta('Só desta vez: a senha', `<p class="calmo">Esta conta ainda entra com senha. Digite a senha uma vez: a partir daí, o código do e-mail basta, em qualquer aparelho.</p>
@@ -3619,6 +3627,7 @@ function formCriarConta({ depois = null, motivo = '', migrar = false, inicio = f
       if (inicio) { irPara(areaV() ? 'v-inicio' : 'inicio'); salvar().then(() => conferirLicenca()).then(() => render()); } else render();
       if (depois) depois();
       if (rk) verChaveRec(rk, true); else if (!depois) verContaCriada();
+      tourSeFaltar(); // quando a folha fechar (Continuar ou o X), vem o tutorial
       conferirServidor().then(() => { if (!dlg.open) render(); pedirResumoIA(); });
     });
   } });
@@ -3633,6 +3642,166 @@ function verChaveRec(rk, nova = false) {
     ${nova ? '' : '<p class="dica">Perdeu esta chave? <button type="button" class="link" data-a="criar-chave-rec">Gerar outra</button> (a antiga para de valer).</p>'}`,
   { rodape: `<footer class="folha-pe"><button class="btn largo" type="button" data-a="fechar">${nova ? 'Já guardei a chave' : 'Pronto'}</button></footer>` });
 }
+
+/* ---------- boas-vindas de quem acabou de assinar pela página de vendas ----------
+   A página de vendas cria a conta e a chave de recuperação sem mostrar a chave (para a compra ser curta). Na 1ª entrada no
+   painel, a pessoa diz como quer ser chamada (o Início dá bom dia com o nome, e as mensagens aos hóspedes usam o nome) e
+   guarda a chave. Depois vem o tutorial. Só numa conta que ainda está vazia: quem volta pelo mesmo link depois não vê de novo. */
+async function boasVindasAssinante() {
+  if (S.exemplo || !nuvem || nuvem.pausa || S.perfil.tour || S.imoveis.length) return;
+  let rk = '';
+  try { rk = await lerChaveRec(); } catch (e) { /* sem rede agora: a chave continua em Ajustes */ }
+  if (dlg.open || tour) return; // a pessoa já abriu outra coisa enquanto a chave chegava
+  const c = rk ? fmtCodigo(rk) : '', txt = `Chave de recuperação do Chave (${nuvem.email}): ${c}\nUse em "Esqueci a senha" para entrar de novo.`;
+  folha('Sua conta está pronta', `
+    <p class="calmo">A assinatura está ativa. Só dois detalhes antes de começar.</p>
+    ${campo('Como podemos te chamar?', `<input name="nome" maxlength="40" autocomplete="given-name" autocapitalize="words" placeholder="Seu primeiro nome" value="${esc(S.perfil.nome)}" ${S.perfil.nome ? '' : 'autofocus'}>`)}
+    ${rk ? `<p class="rot rot-solto">Guarde a sua chave de recuperação</p>
+    <p class="calmo">Se um dia você esquecer a senha, é com ela que você entra de novo, sem perder nada.</p>
+    <p class="codigo-grande" id="chave-rec">${c}</p>
+    <div class="botoes"><button class="btn btn-sec" type="button" data-a="copiar-chave-rec" data-k="${c}">${ic('copiar')}Copiar a chave</button><a class="btn btn-sec" href="${esc(linkWhats('', txt))}" target="_blank" rel="noopener">${ic('balao')}Mandar para o meu WhatsApp</a></div>
+    <p class="dica dica-solta">Ela também fica em Ajustes. Não mande para outras pessoas: com a chave e o seu e-mail, dá para entrar na conta.</p>` : ''}`,
+  { botao: 'Continuar', attrs: 'data-form="boas-vindas"', enviar: fd => {
+    const nome = String(fd.get('nome') || '').trim().replace(/\s+/g, ' ').slice(0, 40);
+    if (nome && nome !== S.perfil.nome) mudar(() => { S.perfil.nome = nome; }, null);
+  } });
+  tourSeFaltar(); // quando a folha fechar (Continuar ou o X), vem o tutorial
+}
+
+/* ---------- tutorial: setas e uma caixa de texto, passo a passo ----------
+   Em duas partes. A 1ª, na conta que acabou de nascer, é uma seta só: "comece pela sua casa". A 2ª vem depois da 1ª casa
+   cadastrada (e da tela de ligar o Airbnb e o Booking) e explica cada parte do painel. Cada parte aparece uma vez; dá para
+   pular a qualquer momento (Pular ou Esc) e ver de novo em Ajustes > Ajuda. Cada passo aponta para o que está na tela agora:
+   no celular, a barra de baixo; no computador, o menu do lado. O passo cujo alvo não aparece fica de fora. Enquanto o
+   tutorial está aberto, o painel atrás não recebe toque nem tecla. */
+const navTour = aba => `.trilho .nav-i[data-aba="${aba}"], .abas [data-aba="${aba}"]`;
+const TOURS = {
+  inicio: { marca: 'tour', passos: [
+    { alvo: '[data-a="novo-imovel"]', t: 'Comece pela sua casa', d: 'Cadastre a casa com o nome, a diária e os horários de entrada e saída. Leva um minuto. Depois, o painel mostra o que tem em cada parte.', botao: 'Cadastrar a casa', acao: 'novo-imovel' },
+  ] },
+  casa: { marca: 'tourCasa', passos: [
+    { alvo: navTour('inicio'), t: 'Início', d: 'O seu dia: quem entra, quem sai, o que fazer hoje e o que falta receber.' },
+    { alvo: navTour('calendario'), t: 'Calendário', d: 'Todas as casas num calendário só. Com o Airbnb e o Booking ligados (em Ajustes), as reservas entram sozinhas.' },
+    { alvo: '#fab', t: 'Nova reserva', d: 'Reserva que chegou pelo WhatsApp ou pelo Instagram: toque aqui e anote o valor, o sinal e o que falta receber.' },
+    { alvo: navTour('reservas'), t: 'Reservas', d: 'Todas as reservas numa lista, com quem já pagou e quem ainda deve. Dali sai a mensagem de cobrança e o link para o hóspede.' },
+    { alvo: navTour('tarefas'), t: 'Tarefas', d: 'A limpeza e os afazeres de cada saída. Dá para mandar o link das limpezas para a faxineira.' },
+    { alvo: navTour('financeiro'), t: 'Financeiro', d: 'Quanto entrou, quanto saiu e quanto sobrou no mês, casa por casa. O relatório para o dono sai daqui.' },
+    { alvo: navTour('modelo3d'), t: 'Modelo 3D', d: 'Conte como é cada casa. Depois da 1ª mensalidade, você pede o modelo 3D para usar nos anúncios.' },
+    { alvo: '.areas-trilho [data-area="v"], .areas-m [data-area="v"]', t: 'Compra e venda', d: 'Pensando em comprar outra casa? Aqui ficam os leilões e a conta de quanto ela rende.' },
+    { alvo: '.trilho .nav-ajustes, #avatar', t: 'Ajustes e ajuda', d: 'Suas casas, os preços por época, o Airbnb e o Booking, a conta e a chave de recuperação. Este tutorial fica aqui, para ver de novo.' },
+  ] },
+};
+let tour = null;
+const naTela = el => { const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0; };
+const alvoTour = p => $$(p.alvo).find(naTela) || null;
+/* espera a tela ficar livre e então faz: as folhas fechadas (a pessoa pode abrir outra no meio) e a conta já conferida
+   (logo depois de entrar, a liberação ainda está chegando e a tela de pagamento pode aparecer por um instante) */
+function quandoLivre(fn, vezes = 0) {
+  if (dlg.open) { dlg.addEventListener('close', () => setTimeout(() => quandoLivre(fn, vezes), 350), { once: true }); return; }
+  if ((travado() || tour) && vezes < 20) { setTimeout(() => quandoLivre(fn, vezes + 1), 750); return; }
+  fn();
+}
+const podeTour = () => !S.exemplo && !S.boasVindas && !travado() && !precisaConta();
+function tourSeFaltar() { quandoLivre(() => { if (podeTour() && !S.perfil.tour && !S.imoveis.length) abrirTour('inicio'); }); }
+function tourDaCasaSeFaltar() { quandoLivre(() => { if (podeTour() && !S.perfil.tourCasa && S.imoveis.length) abrirTour('casa'); }); }
+function abrirTour(qual = S.imoveis.length ? 'casa' : 'inicio') {
+  if (tour || dlg.open || travado() || S.boasVindas) return;
+  irPara('inicio'); window.scrollTo(0, 0);
+  const passos = TOURS[qual].passos.filter(alvoTour);
+  if (!passos.length) return;
+  const el = document.createElement('div');
+  el.className = 'tour'; el.setAttribute('role', 'dialog'); el.setAttribute('aria-modal', 'true'); el.setAttribute('aria-labelledby', 'tour-t'); el.setAttribute('aria-describedby', 'tour-d');
+  el.innerHTML = `<div class="tour-luz" aria-hidden="true"></div>
+    <div class="tour-caixa"><span class="tour-seta" aria-hidden="true"></span>
+      <p class="tour-n" aria-live="polite"></p><h2 id="tour-t"></h2><p id="tour-d"></p>
+      <div class="tour-botoes"><button type="button" class="link" data-tour="pular">Pular</button><span class="tour-esp"></span><button type="button" class="btn btn-sec" data-tour="voltar">Voltar</button><button type="button" class="btn" data-tour="proximo">Próximo</button></div>
+    </div>`;
+  document.body.append(el);
+  for (const x of $$('.app > *')) x.inert = true;
+  tour = { el, qual, passos, i: 0, alvo: null, foco: document.activeElement };
+  el.addEventListener('click', e => {
+    const b = e.target.closest('[data-tour]'); if (!b || !tour) return;
+    const p = tour.passos[tour.i];
+    if (b.dataset.tour === 'pular') fecharTour(false);
+    else if (b.dataset.tour === 'proximo' && p.acao) { fecharTour(true, true); ACOES[p.acao]?.(b); } // o passo que já faz: abre o cadastro da casa
+    else passoTour(tour.i + (b.dataset.tour === 'voltar' ? -1 : 1));
+  });
+  addEventListener('keydown', teclaTour, true);
+  addEventListener('resize', posTour); addEventListener('scroll', posTour, true);
+  document.documentElement.classList.add('tour-aberto');
+  passoTour(0);
+}
+function passoTour(i) {
+  if (!tour) return;
+  if (i >= tour.passos.length) return fecharTour(true);
+  tour.i = Math.max(0, i);
+  const p = tour.passos[tour.i], alvo = alvoTour(p);
+  if (!alvo) { tour.passos.splice(tour.i, 1); return passoTour(tour.i); } // o alvo saiu da tela: esse passo fica de fora
+  const { el } = tour, ult = tour.i === tour.passos.length - 1;
+  $('.tour-n', el).textContent = `${tour.i + 1} de ${tour.passos.length}`;
+  $('#tour-t', el).textContent = p.t; $('#tour-d', el).textContent = p.d;
+  $('[data-tour="voltar"]', el).hidden = tour.i === 0;
+  $('[data-tour="proximo"]', el).textContent = p.botao || (ult ? 'Entendi' : 'Próximo');
+  tour.alvo = alvo;
+  const r = alvo.getBoundingClientRect();
+  if (r.top < 0 || r.bottom > innerHeight) alvo.scrollIntoView({ block: 'center' });
+  posTour();
+  $('[data-tour="proximo"]', el).focus({ preventScroll: true });
+}
+function posTour() {
+  if (!tour) return;
+  if (!tour.alvo?.isConnected) tour.alvo = alvoTour(tour.passos[tour.i]); // o painel redesenhou a tela por trás
+  const { el, alvo } = tour; if (!alvo) return;
+  const luz = $('.tour-luz', el), cx = $('.tour-caixa', el), seta = $('.tour-seta', el);
+  const r = alvo.getBoundingClientRect(), W = innerWidth, H = innerHeight, pad = 6, m = 12, gap = 14;
+  const L = { x: r.left - pad, y: r.top - pad, w: r.width + pad * 2, h: r.height + pad * 2 };
+  Object.assign(luz.style, { left: `${L.x}px`, top: `${L.y}px`, width: `${L.w}px`, height: `${L.h}px` });
+  const cw = Math.min(340, W - m * 2); cx.style.width = `${cw}px`;
+  const ch = cx.offsetHeight;
+  const cabe = { baixo: H - L.y - L.h >= ch + gap + m, cima: L.y >= ch + gap + m, dir: W - L.x - L.w >= cw + gap + m, esq: L.x >= cw + gap + m };
+  // no menu do lado (computador), a caixa fica à direita do item; no resto, embaixo ou em cima (a barra do celular fica embaixo)
+  const ordem = r.right < W * 0.3 ? ['dir', 'baixo', 'cima', 'esq'] : ['baixo', 'cima', 'dir', 'esq'];
+  const lado = ordem.find(l => cabe[l]) || (L.y > H - L.y - L.h ? 'cima' : 'baixo');
+  const meioX = r.left + r.width / 2, meioY = r.top + r.height / 2, entre = (v, a, b) => Math.min(Math.max(v, a), b);
+  let x, y;
+  if (lado === 'baixo' || lado === 'cima') {
+    x = entre(meioX - cw / 2, m, W - cw - m);
+    y = entre(lado === 'baixo' ? L.y + L.h + gap : L.y - gap - ch, m, H - ch - m);
+    seta.style.left = `${entre(meioX - x, 20, cw - 20)}px`; seta.style.top = '';
+  } else {
+    x = lado === 'dir' ? L.x + L.w + gap : L.x - gap - cw;
+    y = entre(meioY - ch / 2, m, H - ch - m);
+    seta.style.top = `${entre(meioY - y, 20, ch - 20)}px`; seta.style.left = '';
+  }
+  cx.dataset.lado = lado;
+  Object.assign(cx.style, { left: `${x}px`, top: `${y}px` });
+}
+function teclaTour(e) {
+  if (!tour) return;
+  const parar = () => { e.preventDefault(); e.stopPropagation(); };
+  if (e.key === 'Escape') { parar(); fecharTour(false); }
+  else if (e.key === 'ArrowRight') { parar(); passoTour(tour.i + 1); }
+  else if (e.key === 'ArrowLeft') { parar(); passoTour(tour.i - 1); }
+  else if (e.key === 'Tab') { // o foco fica nos botões da caixa
+    parar();
+    const bs = $$('button:not([hidden])', tour.el), k = bs.indexOf(document.activeElement);
+    bs[(k + (e.shiftKey ? -1 : 1) + bs.length) % bs.length].focus();
+  } else if (e.key !== 'Enter' && e.key !== ' ') e.stopPropagation(); // os atalhos do painel (N, 1 a 5) não valem durante o tutorial
+}
+function fecharTour(fim, calado = false) {
+  if (!tour) return;
+  const { el, foco, qual } = tour; tour = null;
+  removeEventListener('keydown', teclaTour, true); removeEventListener('resize', posTour); removeEventListener('scroll', posTour, true);
+  el.remove(); document.documentElement.classList.remove('tour-aberto');
+  if (!travado()) for (const x of $$('.app > *')) x.inert = false;
+  const marca = TOURS[qual].marca;
+  if (!S.perfil[marca] && !S.exemplo) { S.perfil[marca] = hoje(); salvar(); }
+  window.scrollTo(0, 0);
+  if (calado) return;
+  if (!fim) toast('O tutorial fica em Ajustes, para ver quando quiser.');
+  else { toast('Pronto. Se quiser ver de novo, está em Ajustes.'); foco?.focus?.({ preventScroll: true }); }
+}
+
 function formRecuperar() {
   const perguntar = S.imoveis.length > 0 && !S.exemplo && !S.boasVindas;
   folhaConta('Esqueci a senha', `<p class="calmo">Coloque o seu e-mail, a chave de recuperação e uma senha nova. Os seus dados continuam todos lá. A chave fica no painel, em Ajustes, Sua conta. Não tem? Veja logo abaixo.</p>
@@ -3660,6 +3829,7 @@ function verContaCriada() {
 }
 function formEntrarConta(pre = '') {
   const perguntar = S.imoveis.length > 0 && !S.exemplo && !S.boasVindas, email = limparEmail(pre);
+  const assinou = !!email; // veio do "Abrir meu painel" da página de vendas, logo depois de assinar
   folhaConta('Entrar na sua conta', `
     ${email ? '<p class="calmo">Tudo pronto. Entre com a senha que você acabou de criar.</p>' : ''}
     ${campoEmail(email ? `value="${esc(email)}"` : 'autofocus')}
@@ -3673,7 +3843,7 @@ function formEntrarConta(pre = '') {
     if (!senha) { erro('Digite a senha.'); return false; }
     const mesma = nuvem?.email === email;
     if (mesma && !nuvem.pausa) { fechar(); toast('Este aparelho já está nessa conta.'); return false; }
-    return enviarConta(f, 'Entrando…', mesma ? reentrar(senha) : entrarComEmail(email, senha, perguntar ? fd.get('modo') : 'substituir'), depoisDeEntrar);
+    return enviarConta(f, 'Entrando…', mesma ? reentrar(senha) : entrarComEmail(email, senha, perguntar ? fd.get('modo') : 'substituir'), assinou ? () => { depoisDeEntrar({ aviso: false }); boasVindasAssinante(); } : depoisDeEntrar);
   } });
 }
 function formTrocarSenha() {
@@ -4024,6 +4194,7 @@ const ACOES = {
   checklist: b => formChecklist(b.dataset.lado),
   taxas: formTaxas,
   perfil: formPerfil,
+  tour: () => abrirTour(),
   'importar-ics': formImportarICS,
   'ver-calendarios': b => { fechar(); verCalendarios(idDe(b)); },
   'cal-remover': b => {
@@ -4317,5 +4488,6 @@ if (document.fonts?.ready) document.fonts.ready.then(() => { if (ui.aba === 'cal
   if (assinaturaAuto()) setTimeout(() => olharAssinatura(), 1200); // renovação no cartão: confere se a assinatura terminou ou se veio cobrança
   document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && pronto && assinaturaAuto()) olharAssinatura(); });
   iniciarNuvem();
+  if (nuvem) setTimeout(tourDaCasaSeFaltar, 2500);
 })();
 })();

@@ -223,6 +223,7 @@ kbd { font: 500 .72rem var(--f-body); border: 1px solid var(--line-2); border-ra
 .resumo-txt { font: 400 clamp(1.12rem, 1rem + .6vw, 1.32rem)/1.45 var(--f-display); max-width: 62ch; text-wrap: pretty; }
 .resumo-topo { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 32px; }
 .resumo .rot { display: inline-flex; align-items: center; gap: 6px; }
+.chavinha { width: 28px; height: 28px; flex: none; }
 .resumo .rot .ic, .resumo-nota .ic { width: 14px; height: 14px; }
 .resumo-dicas { list-style: none; display: flex; flex-direction: column; gap: 6px; max-width: 62ch; margin-top: 2px; }
 .resumo-dicas li { position: relative; padding-left: 18px; color: var(--ink); text-wrap: pretty; }

@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120" role="img" aria-label="Chavinha, o mascote do Chave">
+  <defs>
+    <linearGradient id="ouro" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#F3D58A"/><stop offset="1" stop-color="#D4A646"/></linearGradient>
+  </defs>
+  <!-- haste e dentes -->
+  <rect x="53" y="70" width="14" height="38" rx="7" fill="url(#ouro)"/>
+  <rect x="64" y="86" width="14" height="9" rx="4.5" fill="url(#ouro)"/>
+  <rect x="64" y="99" width="10" height="9" rx="4.5" fill="url(#ouro)"/>
+  <!-- cabeça -->
+  <circle cx="60" cy="44" r="34" fill="url(#ouro)"/>
+  <circle cx="60" cy="19" r="5.5" fill="#14140F" opacity=".85"/>
+  <ellipse cx="46" cy="30" rx="9" ry="5" fill="#fff" opacity=".35" transform="rotate(-28 46 30)"/>
+  <!-- rosto -->
+  <ellipse cx="48" cy="47" rx="4.6" ry="5.6" fill="#14140F"/>
+  <ellipse cx="72" cy="47" rx="4.6" ry="5.6" fill="#14140F"/>
+  <circle cx="49.6" cy="45" r="1.5" fill="#fff"/><circle cx="73.6" cy="45" r="1.5" fill="#fff"/>
+  <ellipse cx="39" cy="57" rx="5.5" ry="3.4" fill="#F47230" opacity=".45"/>
+  <ellipse cx="81" cy="57" rx="5.5" ry="3.4" fill="#F47230" opacity=".45"/>
+  <path d="M52 58c3 5 13 5 16 0" fill="none" stroke="#14140F" stroke-width="3" stroke-linecap="round"/>
+</svg>

@@ -29,6 +29,7 @@
  *   GET    /agenda/:token.ics?sem=airbnb|booking
  *   GET    /ics?url=https://...
  *   POST   /ia                       { fatos }   headers x-cofre-id e x-cofre-auth
+ *   POST   /assistente               { pergunta, historico, fatos }   mesmos headers: conversa com a Assistente (IA especialista em temporada)
  *   POST   /pagar                    { pid, modo, q, plano, licenca, volta }  →  { pedido, url, valor }
  *   POST   /mp/aviso                 aviso do Mercado Pago (webhook)
  *   GET    /liberacao?pedido=ID      →  { situacao: 'aberto' | 'recusado' | 'pago', codigo }
@@ -37,13 +38,15 @@
  *   GET    /assinatura?id=ID         →  { situacao: 'aberta' | 'ativa' | 'pausada' | 'cancelada', proxima, ate, codigo }
  *   POST   /assinatura/cancelar      { id, pid }  →  { ok, canceladas }: a conta vai ser apagada, a renovação no cartão para
  *
- * Variáveis (wrangler.toml): ORIGENS, IA_LIMITE_DIA, IA_LIMITE_CONTA.
- * Secrets: ANTHROPIC_API_KEY, MP_ACCESS_TOKEN.
+ * Variáveis (wrangler.toml): ORIGENS, IA_LIMITE_DIA, IA_LIMITE_CONTA, ASSISTENTE_LIMITE_DIA, ASSISTENTE_LIMITE_CONTA, ASSISTENTE_LIMITE_MES,
+ *   ASSISTENTE_MODELO (troca o modelo só da Assistente) e ASSISTENTE_BUSCA ("nao" desliga a busca na internet).
+ * Secrets: ANTHROPIC_API_KEY, MP_ACCESS_TOKEN, ASSISTENTE_PROMPT (o texto do prompt da Assistente, que não fica no repositório público).
  */
 import Anthropic from '@anthropic-ai/sdk';
 import { DurableObject } from 'cloudflare:workers';
+import { sistemaFixo, blocoDados } from './conhecimento.js';
 
-const VERSAO = 3; // 3: entrar com o código do e-mail. 2: páginas públicas (hóspede e faxineira), indicação e avaliações
+const VERSAO = 4; // 4: Assistente (conversa com a IA). 3: entrar com o código do e-mail. 2: páginas públicas (hóspede e faxineira), indicação e avaliações
 const MODELO = 'claude-opus-5-5';
 const PEDACO = 100 * 1024;           // os dados cifrados são guardados em pedaços
 const MAX_DADOS = 3 * 1024 * 1024;   // limite de uma conta
@@ -188,6 +191,16 @@ export class Cofre extends DurableObject {
     if (n > limite) return { status: 429 };
     await this.ctx.storage.put(chave, n);
     return { status: 200, usadas: n };
+  }
+  async usarAssistente(auth, limiteDia, limiteMes, ap) { // as perguntas à Assistente têm cota própria: por dia e por mês, para o custo caber no plano
+    const s = await this._situacao(auth, ap);
+    if (s !== 'ok') return recusa(s);
+    const dia = hoje(), kd = `as:${dia}`, km = `asm:${dia.slice(0, 7)}`;
+    const nd = ((await this.ctx.storage.get(kd)) || 0) + 1, nm = ((await this.ctx.storage.get(km)) || 0) + 1;
+    if (nm > limiteMes) return { status: 429, motivo: 'mes' };
+    if (nd > limiteDia) return { status: 429, motivo: 'dia' };
+    await this.ctx.storage.put({ [kd]: nd, [km]: nm });
+    return { status: 200, usadas: nd, restam: Math.max(0, limiteMes - nm) };
   }
 
   /* agenda pública de um imóvel */
@@ -536,6 +549,129 @@ async function pedirIA(env, fatos) {
   return {
     resumo: String(saida.resumo || '').trim(),
     dicas: (Array.isArray(saida.dicas) ? saida.dicas : []).map(d => String(d).trim()).filter(Boolean).slice(0, 3),
+    modelo: resp.model,
+  };
+}
+
+/* ---------- Assistente (conversa) ----------
+   O painel manda a pergunta, as últimas trocas e os dados do dono (já calculados no aparelho, porque aqui eles só chegam cifrados).
+   O prompt está em conhecimento.js: o texto do João, mais o complemento do painel. O Claude responde com um JSON que o painel desenha
+   (número em destaque, lista, texto pronto, botão do Google Maps, próximas perguntas) e pode pesquisar na internet para achar
+   prestador de serviço, loja ou regra atual. A busca e o formato de resposta garantido pela API não andam juntos (a busca traz
+   citações), então o JSON vem por instrução e é lido com cuidado: se vier fora do formato, o texto é entregue como veio. */
+const limpoA = (v, n) => String(v == null ? '' : v).trim().slice(0, n);
+const normUrl = u => String(u || '').trim().replace(/#.*$/, '').replace(/\/+$/, '').toLowerCase();
+const hostDe = u => { try { return new URL(u).hostname.replace(/^www\./, ''); } catch (e) { return ''; } };
+const BUSCA_WEB = { type: 'web_search_20260318', name: 'web_search', max_uses: 3, user_location: { type: 'approximate', country: 'BR', timezone: 'America/Sao_Paulo' } };
+
+/* As páginas que a busca trouxe: primeiro as que a resposta citou, depois as outras. Só endereço http(s), sem repetir. */
+function fontesDaBusca(blocos) {
+  const citadas = [], achadas = [];
+  const anda = x => {
+    if (!x || typeof x !== 'object') return;
+    if (Array.isArray(x)) { x.forEach(anda); return; }
+    if (x.type === 'web_search_result_location' && x.url) citadas.push(x);
+    else if (x.type === 'web_search_result' && x.url) achadas.push(x);
+    if (x.content && typeof x.content === 'object') anda(x.content);
+    if (Array.isArray(x.citations)) anda(x.citations);
+  };
+  anda(blocos);
+  const out = [], vistos = new Set();
+  for (const f of [...citadas, ...achadas]) {
+    const url = String(f.url || '');
+    if (!/^https?:\/\//i.test(url) || vistos.has(normUrl(url))) continue;
+    vistos.add(normUrl(url));
+    out.push({ url: url.slice(0, 500), titulo: limpoA(f.title, 120) || hostDe(url) });
+  }
+  return out;
+}
+/* O texto da resposta é o que vem depois da última busca (antes dela pode haver uma frase solta). */
+function textoFinal(blocos) {
+  let ult = -1;
+  blocos.forEach((b, i) => { if (b.type === 'server_tool_use' || /_tool_result$/.test(b.type || '')) ult = i; });
+  const depois = blocos.slice(ult + 1).filter(b => b.type === 'text').map(b => b.text).join('');
+  return depois.trim() ? depois : blocos.filter(b => b.type === 'text').map(b => b.text).join('');
+}
+function lerJSONdaResposta(txt) {
+  const s = String(txt || ''), i = s.indexOf('{'), j = s.lastIndexOf('}');
+  if (i >= 0 && j > i) { try { const o = JSON.parse(s.slice(i, j + 1)); if (o && typeof o === 'object' && !Array.isArray(o)) return o; } catch (e) { /* não é JSON: vale o texto */ } }
+  return null;
+}
+
+async function pedirAssistente(env, { pergunta, historico, fatos }) {
+  const client = new Anthropic({ apiKey: env.ANTHROPIC_API_KEY, baseURL: env.ANTHROPIC_BASE_URL || undefined, maxRetries: 1 });
+  // as trocas anteriores entram como mensagens; a última é sempre a pergunta de agora
+  const msgs = [];
+  for (const h of historico) {
+    const papel = h.papel === 'ia' ? 'assistant' : 'user';
+    if (msgs.length && msgs[msgs.length - 1].role === papel) msgs[msgs.length - 1].content += '\n' + h.texto; else msgs.push({ role: papel, content: h.texto });
+  }
+  while (msgs.length && msgs[0].role !== 'user') msgs.shift();
+  // se a pergunta anterior ficou sem resposta (deu erro), as duas vão juntas, sem perder nada
+  if (msgs.length && msgs[msgs.length - 1].role === 'user') msgs[msgs.length - 1].content += '\n' + pergunta; else msgs.push({ role: 'user', content: pergunta });
+
+  const comBusca = String(env.ASSISTENTE_BUSCA || '').toLowerCase() !== 'nao';
+  const modeloA = env.ASSISTENTE_MODELO || MODELO;
+  const base = {
+    model: modeloA,
+    max_tokens: 12000,
+    // o plano B automático não existe no Haiku (a API recusaria o pedido); nos outros modelos fica ligado
+    ...(/haiku/i.test(modeloA) ? {} : { betas: ['server-side-fallback-2026-07-01'], fallbacks: 'default' }),
+    output_config: { effort: 'medium' },
+    // a parte fixa é igual para todo mundo e fica em cache; os dados do dono ficam em cache durante a conversa dele
+    system: [
+      { type: 'text', text: sistemaFixo(env.ASSISTENTE_PROMPT), cache_control: { type: 'ephemeral' } },
+      { type: 'text', text: blocoDados(fatos, { busca: comBusca }), cache_control: { type: 'ephemeral' } },
+    ],
+    ...(comBusca ? { tools: [BUSCA_WEB] } : {}),
+  };
+  const blocos = [];
+  let resp, conversa = msgs, container = null;
+  try {
+    // a busca roda nos servidores da Anthropic; uma busca demorada devolve "pause_turn" e continua de onde parou quando a resposta volta como veio
+    for (let volta = 0; volta < 4; volta++) {
+      resp = await client.beta.messages.create({ ...base, messages: conversa, ...(container ? { container } : {}) });
+      blocos.push(...resp.content);
+      if (resp.container?.id) container = resp.container.id;
+      if (resp.stop_reason !== 'pause_turn') break;
+      conversa = [...conversa, { role: 'assistant', content: resp.content }];
+    }
+  } catch (e) {
+    if (e instanceof Anthropic.AuthenticationError || e instanceof Anthropic.PermissionDeniedError) throw new Falha(500, 'A chave da IA no servidor não vale. Confira o ANTHROPIC_API_KEY.');
+    if (e instanceof Anthropic.RateLimitError) throw new Falha(429, 'A Assistente está ocupada. Tente de novo em alguns minutos.');
+    if (e instanceof Anthropic.BadRequestError) throw new Falha(502, `A IA recusou o pedido: ${e.message}`);
+    if (e instanceof Anthropic.APIError) throw new Falha(502, 'A Assistente não respondeu agora. Tente de novo mais tarde.');
+    throw new Falha(502, 'Não deu para falar com a Assistente agora.');
+  }
+  if (resp.stop_reason === 'refusal') throw new Falha(502, 'A Assistente não pôde responder isso. Tente de outro jeito.');
+  if (resp.stop_reason === 'pause_turn') throw new Falha(502, 'A busca demorou demais. Tente de novo.');
+  const txt = textoFinal(blocos);
+  if (resp.stop_reason === 'max_tokens' && !lerJSONdaResposta(txt)) throw new Falha(502, 'A resposta ficou longa demais. Peça uma parte de cada vez.');
+  const o = lerJSONdaResposta(txt) || { texto: txt.replace(/```(json)?/g, '').trim() };
+  if (!limpoA(o.texto, 10) && !limpoA(o.mensagem, 10)) throw new Falha(502, 'A resposta da Assistente veio vazia. Tente de novo.');
+  const fontes = fontesDaBusca(blocos);
+  // link de item da lista só vale se a página veio mesmo da busca (o mesmo endereço, ou a página achada daquele site): a IA não cria link
+  const linkValido = link => {
+    const l = normUrl(link);
+    if (!/^https?:\/\//.test(l)) return '';
+    const igual = fontes.find(f => normUrl(f.url) === l);
+    if (igual) return igual.url;
+    const h = hostDe(l), doSite = h && fontes.find(f => hostDe(f.url) === h);
+    return doSite ? doSite.url : '';
+  };
+  const d = o.destaque && typeof o.destaque === 'object' ? o.destaque : {};
+  const lista = (Array.isArray(o.lista) ? o.lista : []).slice(0, 6).map(i => ({ titulo: limpoA(i?.titulo, 90), subtitulo: limpoA(i?.subtitulo, 140), valor: limpoA(i?.valor, 40), quando: limpoA(i?.quando, 20), link: linkValido(i?.link) })).filter(i => i.titulo);
+  // das páginas da busca, voltam até 8: primeiro as que a lista usa, depois as citadas no texto, depois as outras
+  const usadas = new Set(lista.map(i => normUrl(i.link)).filter(Boolean));
+  const fontesOrdenadas = [...fontes.filter(f => usadas.has(normUrl(f.url))), ...fontes.filter(f => !usadas.has(normUrl(f.url)))];
+  return {
+    texto: limpoA(o.texto, 2500),
+    destaque: { rotulo: limpoA(d.rotulo, 60), valor: limpoA(d.valor, 40), detalhe: limpoA(d.detalhe, 140) },
+    lista,
+    mensagem: limpoA(o.mensagem, 9000),
+    mapa: limpoA(o.mapa, 80).replace(/\s+/g, ' '),
+    sugestoes: (Array.isArray(o.sugestoes) ? o.sugestoes : []).slice(0, 3).map(x => limpoA(x, 60)).filter(Boolean),
+    fontes: fontesOrdenadas.slice(0, 8),
     modelo: resp.model,
   };
 }
@@ -1013,7 +1149,7 @@ async function rota(req, env) {
     // licpub: a parte pública da chave que assina as liberações. O painel só liga o pagamento automático se conhecer essa chave.
     // pagamento: vale para o painel que pergunta (?p=número). mp diz só se o token do Mercado Pago já está guardado.
     const pid = String(url.searchParams.get('p') || '').toUpperCase(), meu = ehPid(pid) ? pid : '';
-    return json(req, env, { ok: true, servidor: 'painel', versao: VERSAO, ia: !!env.ANTHROPIC_API_KEY, codigo: codigoLigado(env), mp: !!env.MP_ACCESS_TOKEN, pagamento: pagamentoPara(env, meu), assinatura: assinaturaPara(env, meu), gratis: !!env.MP_ACCESS_TOKEN && mesGratis(env) && pagamentoPara(env, meu) && assinaturaPara(env, meu) && !ehTeste(env, meu), casas: !!env.MP_ACCESS_TOKEN && porCasas(env) && assinaturaPara(env, meu), diasGratis: diasGratis(env), ...(env.MP_ACCESS_TOKEN && ehTeste(env, meu) ? { teste: true } : {}), licpub: await pubServidor(env) , mpPublica: String(env.MP_PUBLIC_KEY || ''), checkout: porCasas(env) && assinaturaPara(env, meu) });
+    return json(req, env, { ok: true, servidor: 'painel', versao: VERSAO, ia: !!env.ANTHROPIC_API_KEY, assistente: !!env.ANTHROPIC_API_KEY && !!env.ASSISTENTE_PROMPT, codigo: codigoLigado(env), mp: !!env.MP_ACCESS_TOKEN, pagamento: pagamentoPara(env, meu), assinatura: assinaturaPara(env, meu), gratis: !!env.MP_ACCESS_TOKEN && mesGratis(env) && pagamentoPara(env, meu) && assinaturaPara(env, meu) && !ehTeste(env, meu), casas: !!env.MP_ACCESS_TOKEN && porCasas(env) && assinaturaPara(env, meu), diasGratis: diasGratis(env), ...(env.MP_ACCESS_TOKEN && ehTeste(env, meu) ? { teste: true } : {}), licpub: await pubServidor(env) , mpPublica: String(env.MP_PUBLIC_KEY || ''), checkout: porCasas(env) && assinaturaPara(env, meu) });
   }
 
   if ((p === '/entrar/pedir' || p === '/entrar/confirmar') && m === 'POST') {
@@ -1171,6 +1307,25 @@ async function rota(req, env) {
     const livre = await instancia(env, 'geral').contar(`ia:${hoje()}`, Number(env.IA_LIMITE_DIA) || 60);
     if (!livre) throw new Falha(429, 'A IA chegou ao limite do dia no servidor. Amanhã volta.');
     return json(req, env, await pedirIA(env, fatos));
+  }
+
+  if (p === '/assistente' && m === 'POST') {
+    if (!env.ANTHROPIC_API_KEY || !env.ASSISTENTE_PROMPT) throw new Falha(503, 'A Assistente ainda não foi ligada neste servidor.');
+    const id = req.headers.get('x-cofre-id'), auth = req.headers.get('x-cofre-auth') || '', ap = req.headers.get('x-cofre-aparelho') || '';
+    if (!ehId(id) || !auth) throw new Falha(401, 'Ligue a conta na nuvem para usar a Assistente.');
+    const corpo = await corpoJSON(req, 160 * 1024);
+    const pergunta = limpoA(corpo.pergunta, 1000), fatos = corpo.fatos;
+    if (!pergunta) throw new Falha(400, 'Escreva a pergunta.');
+    if (!fatos || typeof fatos !== 'object' || Array.isArray(fatos)) throw new Falha(400, 'Faltaram os dados do painel.');
+    const historico = (Array.isArray(corpo.historico) ? corpo.historico : []).slice(-10).map(h => ({ papel: h && h.papel === 'ia' ? 'ia' : 'eu', texto: limpoA(h && h.texto, 1500) })).filter(h => h.texto);
+    const uso = await instancia(env, `cofre:${id}`).usarAssistente(auth, Number(env.ASSISTENTE_LIMITE_CONTA) || 15, Number(env.ASSISTENTE_LIMITE_MES) || 60, ap);
+    if (uso.status === 404) throw new Falha(401, 'Essa conta não existe mais na nuvem.');
+    if (uso.status === 403) throw new Falha(403, NAO_CONFERE);
+    if (uso.trava) throw new Falha(429, MUITAS);
+    if (uso.status === 429) throw new Falha(429, uso.motivo === 'mes' ? 'Você usou todas as perguntas deste mês. No dia 1º tem mais.' : 'Você já fez muitas perguntas hoje. Amanhã tem mais.');
+    const livre = await instancia(env, 'geral').contar(`as:${hoje()}`, Number(env.ASSISTENTE_LIMITE_DIA) || 200);
+    if (!livre) throw new Falha(429, 'A Assistente chegou ao limite do dia no servidor. Amanhã volta.');
+    return json(req, env, { ...(await pedirAssistente(env, { pergunta, historico, fatos })), restam: uso.restam });
   }
 
   const cf = /^\/cofre\/([a-f0-9]{32})(\/agendas|\/senha|\/rec|\/publicos|\/respostas|\/foto|\/indicacao|\/avaliacao|\/mestre)?$/.exec(p);

@@ -525,14 +525,14 @@ async function decifrar(s, chave) {
   return new TextDecoder().decode(bytes);
 }
 
-async function api(caminho, { metodo = 'GET', auth, id, corpo, aceitar = [] } = {}) {
+async function api(caminho, { metodo = 'GET', auth, id, corpo, aceitar = [], espera = 30000 } = {}) {
   const h = {};
   if (auth) { h['x-cofre-auth'] = auth; h['x-cofre-aparelho'] = aparelho(); }
   if (id) h['x-cofre-id'] = id;
   if (corpo) h['content-type'] = 'application/json';
   let res;
   try {
-    res = await fetch(servidor() + caminho, { method: metodo, headers: h, body: corpo ? JSON.stringify(corpo) : undefined, cache: 'no-store', signal: AbortSignal.timeout ? AbortSignal.timeout(30000) : undefined });
+    res = await fetch(servidor() + caminho, { method: metodo, headers: h, body: corpo ? JSON.stringify(corpo) : undefined, cache: 'no-store', signal: AbortSignal.timeout ? AbortSignal.timeout(espera) : undefined });
   } catch (e) { throw new Error(navigator.onLine === false ? 'Sem internet agora.' : 'Não consegui falar com o servidor.'); }
   let d = {};
   try { d = await res.json(); } catch (e) { /* sem corpo */ }
@@ -543,7 +543,7 @@ async function conferirServidor() {
   // pagamento: só vale se o servidor assina com uma chave que este painel conhece (senão o código dele não abriria nada)
   // O servidor responde para o painel que pergunta: o pagamento pode estar aberto para todos ou só para o painel de teste.
   const pid = S.pid || '';
-  try { const r = await api('/ping' + (pid ? `?p=${pid}` : '')); infoServidor = { ok: !!r.ok, ia: !!r.ia, codigo: !!r.codigo, pagamento: !!r.pagamento && LIC_PUBS.includes(r.licpub), assinatura: !!r.assinatura && LIC_PUBS.includes(r.licpub), teste: !!r.teste, gratis: !!r.gratis && LIC_PUBS.includes(r.licpub), casas: !!r.casas && LIC_PUBS.includes(r.licpub), diasGratis: Math.max(0, Number(r.diasGratis) || 0), pid }; }
+  try { const r = await api('/ping' + (pid ? `?p=${pid}` : '')); infoServidor = { ok: !!r.ok, ia: !!r.ia, assistente: !!r.assistente, codigo: !!r.codigo, pagamento: !!r.pagamento && LIC_PUBS.includes(r.licpub), assinatura: !!r.assinatura && LIC_PUBS.includes(r.licpub), teste: !!r.teste, gratis: !!r.gratis && LIC_PUBS.includes(r.licpub), casas: !!r.casas && LIC_PUBS.includes(r.licpub), diasGratis: Math.max(0, Number(r.diasGratis) || 0), pid }; }
   catch (e) { infoServidor = { ok: false, ia: false, codigo: false, pagamento: false, assinatura: false, erro: e.message, pid }; }
   return infoServidor;
 }
@@ -1466,7 +1466,7 @@ function preencher(texto, r) {
 
 /* ---------- peças da interface ---------- */
 const ui = { aba: 'inicio', mes: mesDe(hoje()), finMes: mesDe(hoje()), resSeg: 'proximas', tarTipo: '', busca: '', calScroll: null, vCasa: null, vSub: 'resumo', vFiltro: '', vLote: null, vLeilao: 'lista', vCalc: null };
-const ABAS = ['inicio', 'calendario', 'reservas', 'tarefas', 'financeiro', 'modelo3d', 'ajustes'];
+const ABAS = ['inicio', 'calendario', 'reservas', 'assistente', 'tarefas', 'financeiro', 'modelo3d', 'ajustes'];
 /* Duas áreas no mesmo painel: temporada (as abas de sempre) e compra e venda (abas que começam com "v-"). */
 const K_AREA = PREFIXO + 'area', K_VENDAS = PREFIXO + 'vendas';
 /* A área de compra e venda fica escondida de quem usa o painel de temporada. Ela só
@@ -1899,6 +1899,7 @@ function viewAjustes() {
     + (!S.exemplo && liberado() ? bloco('Sua liberação', `${blocoLiberacao()}${blocoAssinatura()}<p class="dica">${linkTermos('Termos e condições')}${aceitou() ? `, aceitos em ${dataBR(S.termos.em)}.` : ''}</p>`) : '')
     + blocoIndicacao()
     + bloco('Ajuda', `<p class="calmo">Ficou com dúvida? Veja o passo a passo de novo ou chame a gente no WhatsApp.</p><div class="botoes"><button class="btn btn-sec" type="button" data-a="tour">${ic('info')}Ver o tutorial</button><a class="btn btn-sec" href="${esc(whatsPix('Oi! Estou usando o Chave e preciso de ajuda.'))}" target="_blank" rel="noopener">${ic('balao')}Chamar no WhatsApp</a></div>`)
+    + (MODO_TESTE ? bloco('Modelo 3D', `<ul class="lista"><li><button class="item" type="button" data-a="ir" data-aba="modelo3d"><span class="item-ic">${ic('casa')}</span><span class="item-txt"><span class="item-t">Modelo 3D da casa</span><span class="item-s">Veja e peça o modelo 3D do seu imóvel</span></span>${ic('dir', 'seta')}</button></li></ul>`) : '')
     + bloco('Você', `<ul class="lista"><li><button class="item" type="button" data-a="perfil"><span class="item-ic">${ic('usuario')}</span><span class="item-txt"><span class="item-t">${esc(S.perfil.nome || 'Sem nome')}</span><span class="item-s">${S.perfil.pix ? `Pix: ${esc(S.perfil.pix)}` : 'Sem chave Pix'} · tema ${temas[S.perfil.tema] || temas.sistema}</span></span>${ic('dir', 'seta')}</button></li></ul>`)
     + bloco('Seus dados', `<p class="calmo">${nuvem ? 'Fica guardado neste aparelho e, cifrado, na sua conta. Um backup de vez em quando não faz mal: é um arquivo que fica com você.' : 'Tudo fica guardado neste aparelho. Baixe um backup de vez em quando: se trocar de celular ou limpar o navegador, é ele que traz tudo de volta.'}</p>
       <div class="botoes"><button class="btn btn-sec" type="button" data-a="backup">${ic('baixar')}Baixar backup</button><label class="btn btn-sec">${ic('subir')}Restaurar backup<input type="file" id="arq-backup" accept=".json,application/json" hidden></label></div>
@@ -1973,7 +1974,133 @@ function pedirModelo3d(id) {
   window.open(whatsPix(txt), '_blank', 'noopener');
   if (!m.pedidoEm && !m.entregueEm) mudar(() => { S.modelos3d[id] = { ...m, pedidoEm: hoje() }; }, 'Pedido aberto no WhatsApp. Mande a planta e as fotos por lá.', false);
 }
-const VIEWS = { inicio: viewInicio, calendario: viewCalendario, reservas: viewReservas, tarefas: viewTarefas, financeiro: viewFinanceiro, modelo3d: viewModelo3d, ajustes: viewAjustes };
+/* ---------- Assistente (conversa com a IA) ----------
+   Fica só na versão de teste por enquanto. Os dados do dono vão do aparelho para o servidor a cada pergunta; o servidor
+   junta o prompt da Chave, chama a IA (e a busca na internet, quando precisa) e devolve texto, números, lista e texto pronto. */
+const AS = { itens: [], hist: [], ocupado: false };
+const AS_PERGUNTAS = ['Quanto vou receber este mês?', 'Qual casa está mais parada?', 'Me ajuda a responder um hóspede'];
+const AS_ID = (() => { let n = 0; return () => 'asg' + (++n); })();
+const asEmb = (girar) => { const i = AS_ID(); return `<svg viewBox="0 0 100 100" class="as-emb" aria-hidden="true"><defs><linearGradient id="${i}a" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#FBE7A8"/><stop offset=".5" stop-color="#E2BD6C"/><stop offset="1" stop-color="#9A7420"/></linearGradient><radialGradient id="${i}b" cx=".5" cy=".3" r=".8"><stop offset="0" stop-color="#26261f"/><stop offset="1" stop-color="#0f0f0d"/></radialGradient></defs><circle cx="50" cy="50" r="47" fill="url(#${i}b)"/><circle cx="50" cy="50" r="46" fill="none" stroke="url(#${i}a)" stroke-width="1.6" opacity=".5"/>${girar ? `<g class="as-rg"><circle cx="50" cy="50" r="46" fill="none" stroke="url(#${i}a)" stroke-width="2.8" stroke-linecap="round" stroke-dasharray="64 226"/></g>` : ''}<path d="M26 48 50 27l24 21v27H26z" fill="url(#${i}a)"/><circle cx="50" cy="52" r="5.2" fill="#14140F"/><path d="M47.4 55h5.2l1.8 13H45.6z" fill="#14140F"/></svg>`; };
+const AS_SETA = '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg>';
+const AS_DIR = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg>';
+const AS_MIC = '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21"/></svg>';
+const asVozOk = () => !!(window.SpeechRecognition || window.webkitSpeechRecognition);
+const asEl = (tag, cls, texto) => { const e = document.createElement(tag); if (cls) e.className = cls; if (texto != null) e.textContent = texto; return e; };
+const asHttps = u => (/^https:\/\/[^\s]+$/i.test(String(u || '')) ? String(u) : '');
+function viewAssistente() {
+  return `<h1 class="as-h1" tabindex="-1">Assistente</h1><section class="as" id="as" aria-label="Assistente"><div class="as-corpo" id="as-corpo" aria-live="polite"></div>
+    <form class="as-barra" id="as-form" autocomplete="off"><button class="as-bt as-mic" type="button" data-a="as-mic" aria-label="Falar a pergunta" ${asVozOk() ? '' : 'hidden'}>${AS_MIC}</button><input id="as-in" type="text" maxlength="1000" enterkeyhint="send" placeholder="Pergunte ou fale…" aria-label="Sua pergunta"><button class="as-bt as-env" type="submit" aria-label="Enviar">${AS_SETA}</button></form></section>`;
+}
+function fatosAssistente() {
+  const t = hoje(), d = parse(t), ym = mesDe(t), m = resumoMes(ym), oc = ocupacao(ym), rs = S.reservas.filter(fechada);
+  const sit = r => (r.saida <= t ? 'saiu' : r.entrada <= t ? 'hospedado agora' : 'futura');
+  const doMes = rs.filter(r => mesDe(r.entrada) === ym);
+  const reserva = r => ({ hospede: primeiroNome(r), imovel: nomeImovel(r.imovel), entrada: r.entrada, saida: r.saida, noites: noites(r), canal: canalDe(r).nome, valor: r.total || 0, ja_recebido: r.recebido || 0, falta_receber: falta(r), ...(r.caucao > 0 ? { caucao: r.caucao, caucao_situacao: r.caucaoSit || 'combinada' } : {}), situacao: sit(r) });
+  const nomes = new Map(S.reservas.map(r => [r.id, r]));
+  const al = alertas().map(a => { const r = nomes.get(a.id); let txt = `${a.titulo} (${a.sub})`; if (r?.hospede) txt = txt.split(r.hospede).join(primeiroNome(r)); return txt; });
+  const mesInfo = off => { const y = addMes(ym, off), x = resumoMes(y), o = ocupacao(y); return { mes: `${MESES[parse(y + '-01').getMonth()]}${off <= -12 ? ' do ano passado' : ''}`, valor_reservas: Math.round(x.bruto), ocupacao_pct: Math.round(o.p * 100), a_receber: Math.round(soma(rs.filter(r => mesDe(r.entrada) === y), falta)) }; };
+  return {
+    hoje: t, dia_da_semana: DIAS[d.getDay()],
+    perfil: { dono: String(S.perfil.nome || '').trim().split(/\s+/)[0] || '', meta_mensal: S.perfil.meta || 0, chave_pix: S.perfil.pix || '' },
+    imoveis: S.imoveis.map(im => ({ nome: im.nome, cidade: im.cidade || '', capacidade: im.capacidade || 0, diaria_padrao: im.diaria || 0, taxa_limpeza: im.limpeza || 0, hora_entrada: im.entradaHora || '', hora_saida: im.saidaHora || '' })),
+    taxas_canais: Object.fromEntries(Object.entries(CANAIS).map(([k, c]) => [c.nome, `${String(S.taxas[k] || 0).replace('.', ',')}%`])),
+    mes_atual: { nome: MESES[d.getMonth()], valor_reservas: Math.round(m.bruto), taxas_das_plataformas: Math.round(m.taxas), despesas: Math.round(m.desp), lucro: Math.round(m.lucro), ocupacao_pct: Math.round(oc.p * 100), noites_ocupadas: oc.noites, noites_no_mes: oc.total, ja_recebido: Math.round(soma(doMes, r => (r.total || 0) - falta(r))), a_receber_neste_mes: Math.round(soma(doMes, falta)), meta: S.perfil.meta || 0 },
+    a_receber_total_todas_as_reservas: Math.round(dinheiroEmAberto().aReceber),
+    meses: [-12, -1, 1].map(mesInfo),
+    reservas: rs.filter(r => r.saida >= addDias(t, -20) || falta(r) > 0).sort((a, b) => (a.entrada < b.entrada ? -1 : 1)).slice(0, 80).map(reserva).concat(S.reservas.filter(ehPre).slice(0, 10).map(r => ({ ...reserva(r), situacao: `pré-reserva esperando o sinal (${rotPrazo(r)})` }))),
+    alertas: al.slice(0, 12),
+    tarefas_pendentes: S.tarefas.filter(x => !x.feita).slice(0, 30).map(x => ({ titulo: x.titulo, data: x.data || '', feita: false })),
+    despesas_do_mes: S.despesas.filter(x => mesDe(x.data) === ym).slice(0, 60).map(x => ({ data: x.data, categoria: catDe(x.cat).nome, descricao: x.desc || '', valor: x.valor })),
+    noites_livres_proximos_45_dias: S.imoveis.map(im => ({ imovel: im.nome, periodos: vaosLivres(im.id, t, 45).slice(0, 8) })),
+    datas_fortes: datasFortes(t, 4).map(f => ({ nome: f.nome, de: f.data, ate: f.fim })),
+    modelos_de_mensagem: S.mensagens.slice(0, 8).map(x => ({ nome: x.nome, texto: x.texto })),
+  };
+}
+function asRepouso() {
+  const t = hoje(), h = new Date().getHours(), saud = h < 12 ? 'Bom dia' : h < 18 ? 'Boa tarde' : 'Boa noite', nome = String(S.perfil.nome || '').trim().split(/\s+/)[0] || '';
+  const rs = S.reservas.filter(fechada), hojeN = rs.filter(r => r.entrada === t || r.saida === t).length, al = alertas()[0];
+  const r = asEl('div', 'as-rep'); const em = asEl('div', 'as-emb-g'); em.innerHTML = asEmb(true); r.append(em);
+  r.append(asEl('h2', 'as-sauda', `${saud}${nome ? ', ' + nome : ''}.`), asEl('p', 'as-sub', 'O que você precisa?'));
+  const f = asEl('div', 'as-faixa'); [[din(dinheiroEmAberto().aReceber), 'A receber'], [Math.round(ocupacao(mesDe(t)).p * 100) + '%', 'Ocupação'], [String(hojeN), 'Hoje']].forEach(([a, b]) => { const c = asEl('div'); c.append(asEl('b', '', a), asEl('small', '', b)); f.append(c); }); r.append(f);
+  if (al) { const c = asEl('div', 'as-hoje'), tx = asEl('div'); tx.append(asEl('small', '', 'Para hoje'), asEl('p', '', `${al.titulo}${al.sub ? ' · ' + al.sub : ''}`)); const b = asEl('button', 'as-btn', 'Resolver'); b.type = 'button'; b.onclick = () => asEnviar(`Me ajuda com este aviso: ${al.titulo}${al.sub ? ' (' + al.sub + ')' : ''}`); c.append(tx, b); r.append(c); }
+  const p = asEl('div', 'as-perg'); AS_PERGUNTAS.forEach(q => { const b = asEl('button'); b.type = 'button'; b.append(asEl('span', '', q)); b.insertAdjacentHTML('beforeend', AS_DIR); b.onclick = () => asEnviar(q); p.append(b); }); r.append(p);
+  return r;
+}
+function asCopiar(texto) { const ok = () => toast('Texto copiado'); if (navigator.clipboard?.writeText) navigator.clipboard.writeText(texto).then(ok, () => toast('Não consegui copiar. Segure o texto e copie.')); else { const ta = document.createElement('textarea'); ta.value = texto; document.body.append(ta); ta.select(); try { document.execCommand('copy'); ok(); } catch (e) { toast('Não consegui copiar.'); } ta.remove(); } }
+function asDesenhaIA(res) {
+  const w = asEl('div', 'as-ia'), q = asEl('div', 'as-quem'); const av = asEl('span', 'as-av'); av.innerHTML = asEmb(false); q.append(av, asEl('b', '', 'Assistente'), asEl('span', '', horaDe(res.em || Date.now()))); w.append(q);
+  const d = res.destaque; if (d && d.valor) { const x = asEl('div', 'as-dest'); x.append(asEl('div', 'as-rot', d.rotulo || ''), asEl('div', 'as-val', d.valor)); if (d.detalhe) x.append(asEl('div', 'as-det', d.detalhe)); w.append(x); }
+  if (res.lista?.length) { const ul = asEl('ul', 'as-lista'); res.lista.slice(0, 6).forEach(it => { const li = asEl('li'), c = asEl('div', 'as-it-t'); const l = asHttps(it.link); const tit = l ? asEl('a', '', it.titulo || l) : asEl('b', '', it.titulo || ''); if (l) { tit.href = l; tit.target = '_blank'; tit.rel = 'noopener noreferrer'; } c.append(tit); if (it.subtitulo) c.append(asEl('span', '', it.subtitulo)); li.append(c); const v = asEl('div', 'as-it-v'); if (it.valor) v.append(asEl('b', '', it.valor)); if (it.quando) v.append(asEl('span', '', it.quando)); li.append(v); ul.append(li); }); w.append(ul); }
+  if (res.texto) w.append(asEl('p', 'as-txt', res.texto));
+  if (res.mensagem) { const m = asEl('div', 'as-msg'); m.append(asEl('small', '', 'Texto pronto'), asEl('p', '', res.mensagem)); const bs = asEl('div', 'as-acoes'); const c = asEl('button', 'as-btn', 'Copiar'); c.type = 'button'; c.onclick = () => asCopiar(res.mensagem); const wa = asEl('a', 'as-btn as-sec', 'Abrir no WhatsApp'); wa.href = 'https://wa.me/?text=' + encodeURIComponent(res.mensagem); wa.target = '_blank'; wa.rel = 'noopener noreferrer'; bs.append(c, wa); m.append(bs); w.append(m); }
+  if (res.mapa) { const a = asEl('a', 'as-btn as-mapa', `Procurar no Google Maps: ${res.mapa}`); a.href = 'https://www.google.com/maps/search/?api=1&query=' + encodeURIComponent(res.mapa); a.target = '_blank'; a.rel = 'noopener noreferrer'; w.append(a); }
+  const fs = (res.fontes || []).map(f => ({ url: asHttps(f.url), titulo: f.titulo || f.title || '' })).filter(f => f.url).slice(0, 5);
+  if (fs.length) { const x = asEl('div', 'as-fontes'); x.append(asEl('small', '', 'Páginas que ela olhou')); fs.forEach(f => { const a = asEl('a', '', f.titulo || f.url); a.href = f.url; a.target = '_blank'; a.rel = 'noopener noreferrer'; x.append(a); }); w.append(x); }
+  if (res.sugestoes?.length) { const x = asEl('div', 'as-sug'); res.sugestoes.slice(0, 3).forEach(s => { const b = asEl('button', '', s); b.type = 'button'; b.onclick = () => asEnviar(s); x.append(b); }); w.append(x); }
+  if (typeof res.restam === 'number' && res.restam <= 10) w.append(asEl('small', 'as-restam', res.restam === 0 ? 'Essa foi a última pergunta deste mês.' : `Restam ${res.restam} ${res.restam === 1 ? 'pergunta' : 'perguntas'} neste mês.`));
+  return w;
+}
+function asRender() {
+  const c = $('#as-corpo'); if (!c) return;
+  c.replaceChildren();
+  if (!AS.itens.length) { c.append(asRepouso()); return; }
+  AS.itens.forEach(it => c.append(it.tipo === 'eu' ? asEl('div', 'as-eu', it.texto) : it.tipo === 'erro' ? asEl('div', 'as-erro', it.texto) : asDesenhaIA(it.res)));
+  if (AS.ocupado) { const p = asEl('div', 'as-pensa'); const o = asEl('span', 'as-pts'); o.append(asEl('i'), asEl('i'), asEl('i')); p.append(o, asEl('span', '', AS.buscando ? 'Pesquisando na internet…' : 'Pensando…')); c.append(p); }
+  const ult = c.lastElementChild; if (ult) ult.scrollIntoView({ block: AS.ocupado ? 'end' : 'start', behavior: 'smooth' });
+}
+function asLigar() {
+  asRender();
+  const f = $('#as-form'); if (!f) return;
+  f.onsubmit = e => { e.preventDefault(); const i = $('#as-in'), t = i.value; i.value = ''; asEnviar(t); };
+}
+async function asEnviar(texto) {
+  texto = String(texto || '').trim().slice(0, 1000); if (!texto || AS.ocupado) return;
+  if (!nuvem) { toast('Entre na sua conta (Ajustes) para usar a Assistente.'); return; }
+  if (infoServidor && !infoServidor.assistente) { toast('A Assistente ainda não está ligada no servidor.'); return; }
+  AS.ocupado = true; AS.buscando = false; AS.itens.push({ tipo: 'eu', texto }); asRender();
+  const busca = setTimeout(() => { AS.buscando = true; if (AS.ocupado) asRender(); }, 9000); // se demorou, é porque está pesquisando
+  try {
+    const k = await chaves();
+    const r = await api('/assistente', { metodo: 'POST', id: k.id, auth: k.auth, espera: 120000, corpo: { pergunta: texto, historico: AS.hist.slice(-10), fatos: fatosAssistente() } });
+    if (!r.texto && !r.mensagem && !r.lista?.length) throw new Error('A Assistente não respondeu. Tente de novo.');
+    AS.hist.push({ papel: 'eu', texto }, { papel: 'ia', texto: String(r.texto || '') + (r.mensagem ? '\n[texto pronto escrito]' : '') });
+    AS.itens.push({ tipo: 'ia', res: { ...r, em: Date.now() } });
+  } catch (e) { AS.itens.push({ tipo: 'erro', texto: e.message || 'Não consegui responder agora.' }); }
+  finally { clearTimeout(busca); AS.ocupado = false; AS.buscando = false; if (ui.aba === 'assistente') asRender(); }
+}
+/* voz: reconhecimento do próprio navegador (nada de áudio vai para o servidor da Chave) */
+let asRec = null, asRaf = 0, asT0 = 0;
+function asOuveEl() {
+  let e = $('#as-ouve'); if (e) return e;
+  e = asEl('div', 'as-ouve'); e.id = 'as-ouve'; e.hidden = true; e.setAttribute('role', 'dialog'); e.setAttribute('aria-label', 'Ouvindo');
+  e.innerHTML = `<button type="button" class="as-x" data-a="as-ouve-x" aria-label="Cancelar">✕</button><div class="as-tp" id="as-tp">0:00</div>
+    <div class="as-emb-g">${asEmb(true)}</div><div class="as-ouvindo">Estou ouvindo</div><p class="as-fala" id="as-fala">Pode falar…</p>
+    <svg class="as-onda" viewBox="0 0 560 120" preserveAspectRatio="none" aria-hidden="true"><defs><linearGradient id="asgo" x1="0" x2="1"><stop offset="0" stop-color="#E2BD6C" stop-opacity="0"/><stop offset=".25" stop-color="#E2BD6C"/><stop offset=".6" stop-color="#F7E3A6"/><stop offset="1" stop-color="#E2BD6C" stop-opacity="0"/></linearGradient></defs><path id="aso1" fill="none" stroke="url(#asgo)" stroke-width="2.4"/><path id="aso2" fill="none" stroke="url(#asgo)" stroke-width="1.6" opacity=".55"/><path id="aso3" fill="none" stroke="url(#asgo)" stroke-width="1.2" opacity=".3"/></svg>
+    <div class="as-ctl"><button type="button" data-a="as-ouve-teclado"><i>⌨</i>Teclado</button><button type="button" class="as-ok" data-a="as-ouve-ok"><i>${AS_SETA}</i>Enviar</button><button type="button" data-a="as-ouve-x"><i>✕</i>Sem som</button></div>`;
+  document.body.append(e); return e;
+}
+function asOnda(t) {
+  const tt = (t - asT0) / 1000, vivo = Math.min(1, tt / .5);
+  ['aso1', 'aso2', 'aso3'].forEach((id, k) => { const p = $('#' + id); if (!p) return; let d = ''; for (let x = 0; x <= 560; x += 8) { const u = x / 560, env = Math.pow(Math.sin(Math.PI * u), 1.6), a = (26 - k * 6) * vivo * env * (.6 + .4 * Math.sin(tt * (1.3 + k * .5) + k)); const y = 60 + a * (Math.sin(u * 9 + tt * (2.1 + k * .7) + k * 1.7) * .6 + Math.sin(u * 4.3 - tt * (1.4 + k * .3)) * .4); d += (x ? 'L' : 'M') + x + ' ' + y.toFixed(1); } p.setAttribute('d', d); });
+  const s = Math.floor(tt), tp = $('#as-tp'); if (tp) tp.textContent = Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0');
+  asRaf = requestAnimationFrame(asOnda);
+}
+function asOuveLiga(on) { const e = asOuveEl(); e.hidden = !on; document.documentElement.classList.toggle('as-escutando', on); cancelAnimationFrame(asRaf); if (on) { asT0 = performance.now(); $('#as-fala').textContent = 'Pode falar…'; asRaf = requestAnimationFrame(asOnda); } }
+function asOuvir() {
+  const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+  if (!SR) { toast('Este aparelho não deixa o painel ouvir. Digite a pergunta.'); return; }
+  if (asRec) return;
+  const r = new SR(); r.lang = 'pt-BR'; r.interimResults = true; r.continuous = true;
+  let modo = 'enviar', texto = '';
+  r.onresult = e => { let f = '', p = ''; for (let i = 0; i < e.results.length; i++) { const x = e.results[i]; if (x.isFinal) f += x[0].transcript + ' '; else p += x[0].transcript; } texto = (f + p).trim(); $('#as-fala').textContent = texto || 'Pode falar…'; };
+  r.onerror = e => { if (e.error === 'not-allowed' || e.error === 'service-not-allowed') toast('Libere o microfone no navegador para falar com a Assistente.'); else if (e.error !== 'no-speech' && e.error !== 'aborted') toast('Não consegui ouvir agora. Tente de novo ou digite.'); modo = 'cancelar'; };
+  r.onend = () => { asRec = null; asOuveLiga(false); if (modo === 'enviar' && texto) asEnviar(texto); else if (modo === 'teclado') { const i = $('#as-in'); if (i) { i.value = texto; i.focus(); } } };
+  r._modo = m => { modo = m; };
+  asRec = r; asOuveLiga(true);
+  try { r.start(); } catch (e) { asRec = null; asOuveLiga(false); toast('Não consegui ligar o microfone.'); }
+}
+const asParar = m => { if (!asRec) return; asRec._modo(m); try { asRec.stop(); } catch (e) { asRec = null; asOuveLiga(false); } };
+const VIEWS = { inicio: viewInicio, calendario: viewCalendario, reservas: viewReservas, assistente: viewAssistente, tarefas: viewTarefas, financeiro: viewFinanceiro, modelo3d: viewModelo3d, ajustes: viewAjustes };
 const FAB = { inicio: ['Nova reserva', 'nova-reserva'], calendario: ['Nova reserva', 'nova-reserva'], reservas: ['Nova reserva', 'nova-reserva'], tarefas: ['Nova tarefa', 'nova-tarefa'], financeiro: ['Anotar despesa', 'nova-despesa'] };
 function aplicarTema(t = S.perfil.tema) {
   const r = document.documentElement;
@@ -2684,6 +2811,8 @@ function render() {
   document.body.classList.toggle('area-v', v);
   document.body.classList.toggle('sem-vendas', !vendasLigada());
   $$('.marca[data-a="ir"]').forEach(a => { a.dataset.aba = v ? 'v-inicio' : 'inicio'; a.setAttribute('href', v ? '#v-inicio' : '#inicio'); });
+  $$('.nav-as').forEach(a => { a.hidden = !MODO_TESTE; });
+  $$('[data-aba="modelo3d"][data-nav]').forEach(a => { a.hidden = MODO_TESTE; }); // na versão de teste o 3D mora em Ajustes
   const inicial = S.perfil.nome.trim().charAt(0).toUpperCase();
   $('#avatar').innerHTML = inicial ? `<span>${esc(inicial)}</span>` : ic('ajustes');
   document.body.classList.toggle('modo-bv', !!S.boasVindas || precisaConta());
@@ -2698,11 +2827,13 @@ function render() {
   fab.hidden = !f || (!ui.aba.startsWith('v-') && !S.imoveis.length);
   if (f) { fab.setAttribute('aria-label', f[0]); $('#fab-txt').textContent = f[0]; fab.dataset.acao = f[1]; }
   if (ui.aba === 'calendario') ajustarCalendario();
+  if (ui.aba === 'assistente') asLigar();
   mostrarTrava(travado());
 }
 function irPara(aba, extra = {}) {
   if (aba === 'vendas') { ligarVendas(); aba = 'v-inicio'; }
   if (!ABAS.includes(aba) || (aba.startsWith('v-') && !vendasLigada())) aba = 'inicio';
+  if (aba === 'assistente' && !MODO_TESTE) aba = 'inicio'; // a Assistente só aparece na versão de teste por enquanto
   const mudou = ui.aba !== aba;
   if (aba === 'ajustes') ui.areaAjustes = extra.areaAjustes || (ui.aba === 'ajustes' ? ui.areaAjustes : areaV() ? 'v' : '');
   ui.aba = aba;
@@ -4070,6 +4201,10 @@ function excluirCom(titulo, texto, fn, msg) {
   confirmar(titulo, texto, 'Excluir', () => { mudar(fn, msg); });
 }
 const ACOES = {
+  'as-mic': () => asOuvir(),
+  'as-ouve-ok': () => asParar('enviar'),
+  'as-ouve-x': () => asParar('cancelar'),
+  'as-ouve-teclado': () => asParar('teclado'),
   fechar,
   ir: b => { fechar(); irPara(b.dataset.aba); },
   area: b => { if (!vendasLigada() || (b.dataset.area === 'v') === areaV()) return; fechar(); irPara(b.dataset.area === 'v' ? 'v-inicio' : 'inicio'); window.scrollTo(0, 0); },

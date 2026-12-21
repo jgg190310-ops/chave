@@ -209,3 +209,16 @@ Sirva o painel (`python3 -m http.server 8765` na raiz do repositório) e, no con
 mentira (um servidor local que responda `/checkout/preferences`, `/v1/payments/...`, `/preapproval_plan`, `/preapproval/...`
 e `/authorized_payments/search`), dá para testar pagamento e assinatura sem gastar um centavo. Para voltar ao servidor
 de verdade: `localStorage.removeItem('painel:servidor')`.
+
+## Assistente (conversa com a IA)
+
+Rota `POST /assistente`: o painel manda a pergunta, a conversa até ali e os dados do dono; o servidor junta o prompt da Chave
+(o texto do João vem do secret `ASSISTENTE_PROMPT`; o complemento do painel está em `conhecimento.js`), chama a Anthropic (com busca na internet quando precisa) e devolve texto, número em destaque, lista,
+texto pronto, botão do Google Maps e páginas consultadas. Usa o mesmo secret `ANTHROPIC_API_KEY` do resumo do dia.
+
+- Modelo: `ASSISTENTE_MODELO` em `wrangler.toml` (hoje `claude-haiku-5-5`; para o Sonnet, `claude-sonnet-5-5`). O Haiku não aceita o
+  "plano B automático", então o código só o liga nos outros modelos.
+- Limites por conta: `ASSISTENTE_LIMITE_CONTA` por dia e `ASSISTENTE_LIMITE_MES` por mês; teto do servidor: `ASSISTENTE_LIMITE_DIA`.
+- `ASSISTENTE_BUSCA = "nao"` desliga a busca na internet.
+- Por enquanto a aba só aparece na versão de teste (`/teste/`). O texto do prompt NÃO fica no repositório (ele é público): crie o secret `ASSISTENTE_PROMPT` em GitHub, Settings, Secrets and variables, Actions. Sem ele a Assistente fica desligada (`assistente: false` no /ping). Para testar no computador, ponha o texto num arquivo `servidor/.dev.vars` (ignorado pelo git): `ASSISTENTE_PROMPT="..."`.
+

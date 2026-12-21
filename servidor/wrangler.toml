@@ -10,6 +10,13 @@ ORIGENS = "https://jgg190310-ops.github.io,https://painelchave.com.br,https://ww
 IA_LIMITE_DIA = "60"
 # Quantos resumos da IA cada conta pode pedir por dia.
 IA_LIMITE_CONTA = "12"
+# A Assistente (conversa com a IA). Cada pergunta custa de verdade: com o modelo mais forte, perto de R$ 0,30 a R$ 0,50 (Haiku: 1 a 2 centavos), e
+# perto de R$ 1 (às vezes mais) quando ela pesquisa na internet. Por isso os limites: por conta por dia e por mês, e o teto do servidor por dia.
+ASSISTENTE_LIMITE_CONTA = "15"
+ASSISTENTE_LIMITE_MES = "30"
+ASSISTENTE_LIMITE_DIA = "200"
+ASSISTENTE_MODELO = "claude-haiku-5-5"   # o mais barato (1 a 2 centavos por pergunta); para o Sonnet, troque por "claude-sonnet-5-5"
+# ASSISTENTE_BUSCA = "nao"                  (desliga a busca na internet)
 # Pagamento automático (Mercado Pago). Precisa do secret MP_ACCESS_TOKEN. Com ele guardado:
 #   PAGAMENTO_ABERTO = "sim"  abre o pagamento automático para todos os painéis;
 #   PID_TESTE = número de um painel de teste (8 letras e números, sem o tracinho). Esse painel enxerga o pagamento mesmo

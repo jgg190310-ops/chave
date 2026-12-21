@@ -6,6 +6,7 @@ name: Servidor do painel (Cloudflare)
 # As chaves ficam nos secrets do repositório (Settings → Secrets and variables → Actions):
 #   CLOUDFLARE_API_TOKEN   token da Cloudflare com o modelo "Edit Cloudflare Workers" (obrigatório)
 #   ANTHROPIC_API_KEY      chave da API da Anthropic, para o resumo com IA (sem ela, o resto funciona)
+#   ASSISTENTE_PROMPT      o texto do prompt da Assistente (fica só aqui, nunca no repositório, que é público)
 #   EMAIL_API_KEY          chave do serviço de e-mail (Brevo ou Resend), para entrar com o código do e-mail
 #   CHAVE_CONTAS           segredo que fecha a chave das contas no servidor (qualquer texto longo e sorteado; nunca mude depois de ligado)
 #   MP_ACCESS_TOKEN        Access Token de produção do Mercado Pago, para o pagamento com liberação automática
@@ -36,6 +37,7 @@ jobs:
       CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
       ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
       MP_ACCESS_TOKEN: ${{ secrets.MP_ACCESS_TOKEN }}
+      ASSISTENTE_PROMPT: ${{ secrets.ASSISTENTE_PROMPT }}
       EMAIL_API_KEY: ${{ secrets.EMAIL_API_KEY }}
       CHAVE_CONTAS: ${{ secrets.CHAVE_CONTAS }}
     steps:
@@ -82,6 +84,11 @@ jobs:
         if: steps.chaves.outputs.pronto == 'sim' && env.ANTHROPIC_API_KEY != ''
         working-directory: servidor
         run: printf '%s' "$ANTHROPIC_API_KEY" | npx wrangler secret put ANTHROPIC_API_KEY
+
+      - name: Guarda o prompt da Assistente no worker
+        if: steps.chaves.outputs.pronto == 'sim' && env.ASSISTENTE_PROMPT != ''
+        working-directory: servidor
+        run: printf '%s' "$ASSISTENTE_PROMPT" | npx wrangler secret put ASSISTENTE_PROMPT
 
       - name: Guarda o token do Mercado Pago no worker
         if: steps.chaves.outputs.pronto == 'sim' && env.MP_ACCESS_TOKEN != ''

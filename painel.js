@@ -537,7 +537,7 @@ async function api(caminho, { metodo = 'GET', auth, id, corpo, aceitar = [] } = 
   let d = {};
   try { d = await res.json(); } catch (e) { /* sem corpo */ }
   if (res.ok || aceitar.includes(res.status)) return { ...d, status: res.status };
-  throw Object.assign(new Error(d.erro || `O servidor respondeu com erro ${res.status}.`), { status: res.status });
+  throw Object.assign(new Error(d.erro || `O servidor respondeu com erro ${res.status}.`), { status: res.status, ...(d.gratisUsado ? { gratisUsado: true } : {}) });
 }
 async function conferirServidor() {
   // pagamento: só vale se o servidor assina com uma chave que este painel conhece (senão o código dele não abriria nada)
@@ -625,11 +625,24 @@ function mesclarLista(b, l, r) {
   const B = new Map(b.map(x => [x.id, x])), L = new Map(l.map(x => [x.id, x])), R = new Map(r.map(x => [x.id, x])), out = [];
   for (const id of [...L.keys(), ...[...R.keys()].filter(k => !L.has(k))]) {
     const bx = B.get(id), lx = L.get(id), rx = R.get(id);
-    if (lx && rx) { out.push(mesclar(bx, lx, rx)); continue; }
+    if (lx && rx) { out.push(venceuDeUmLado(bx, lx, rx, mesclar(bx, lx, rx))); continue; }
     const so = lx || rx;
     if (bx && mesmo(bx, so)) continue; // apagado num aparelho e não mexido no outro
     out.push(so); // novo, ou mudado num lado e apagado no outro: guarda
   }
+  return out;
+}
+/* Uma pré-reserva vence sozinha quando o prazo acaba, em cada aparelho. Se o outro aparelho fez alguma coisa com ela
+   (confirmou porque o sinal caiu, cancelou, mudou o prazo), vale o que a pessoa fez, não o vencimento automático.
+   Sem isso, o aparelho que ficou dias fechado desfaz a confirmação e libera as datas de uma reserva já paga. */
+function venceuDeUmLado(b, l, r, junto) {
+  if (!ehObj(b) || !ehObj(l) || !ehObj(r) || !ehObj(junto) || b.status !== 'pre') return junto;
+  const auto = x => x.status === 'expirada' && !!x.expirouEm, mexeu = x => !mesmo(b, x);
+  const humano = auto(l) && !auto(r) && mexeu(r) ? r : auto(r) && !auto(l) && mexeu(l) ? l : null;
+  if (!humano) return junto;
+  const out = { ...junto, status: humano.status, prazo: humano.prazo };
+  if ('expirouEm' in humano) out.expirouEm = humano.expirouEm; else delete out.expirouEm;
+  if (humano.prazo === undefined) delete out.prazo;
   return out;
 }
 /* a mesma reserva do Airbnb trazida por dois aparelhos ao mesmo tempo vira uma só */
@@ -984,7 +997,7 @@ async function buscarRespostas({ forcar = false, avisar = true } = {}) {
           if (!lim) { criarLimpeza(res); lim = limpezaDa(res); }
           if (!lim || !(f.em > (lim.fRespEm || 0))) continue;
           lim.fRespEm = f.em; lim.fObs = f.obs || ''; lim.fFotos = f.fotos || 0; lim.fToken = token;
-          if (!lim.feita) { lim.feita = true; lim.feitaEm = iso(new Date(f.em)); if (lim.custo > 0 && !S.despesas.some(d => d.tarefa === lim.id)) S.despesas.push({ id: uid(), imovel: lim.imovel || '', cat: 'limpeza', desc: lim.titulo, valor: lim.custo, data: lim.feitaEm, tarefa: lim.id }); }
+          if (!lim.feita) { lim.feita = true; lim.feitaEm = iso(new Date(f.em)); if (lim.custo > 0 && !S.despesas.some(d => d.tarefa === lim.id)) S.despesas.push({ id: uid(), imovel: lim.imovel || '', cat: 'limpeza', desc: lim.titulo, valor: lim.custo, data: diaDaDespesa(lim, lim.feitaEm), tarefa: lim.id }); }
           avisos.push(`Limpeza depois de ${comoChamar(res.hospede)}: feita pela faxineira${f.fotos ? ` (${plural(f.fotos, 'foto', 'fotos')})` : ''}`); mudou = true;
         }
       }
@@ -1239,7 +1252,9 @@ const ehPre = r => r.status === 'pre';
 const ehReserva = r => ativa(r) && !r.bloqueio;
 const fechada = r => ehReserva(r) && !ehPre(r);
 const liquido = r => r2((r.total || 0) - (r.taxa || 0));
-const falta = r => Math.max(0, r2((r.total || 0) - (r.recebido || 0)));
+/* Airbnb e Booking cobram o hóspede e repassam ao dono: nessas reservas não existe sinal nem saldo a cobrar do hóspede */
+const plataforma = r => r.canal === 'airbnb' || r.canal === 'booking';
+const falta = r => (plataforma(r) ? 0 : Math.max(0, r2((r.total || 0) - (r.recebido || 0))));
 /* ---------- pré-reserva: o prazo do sinal ---------- */
 const PRAZOS_PRE = [['24', '24 horas'], ['48', '48 horas']];
 const msPrazo = r => (r.prazo ? r.prazo - Date.now() : 0);
@@ -1265,7 +1280,7 @@ function expirarPreReservas() {
 }
 /* caução: o que está com o dono e ainda não voltou para o hóspede */
 const caucaoEmMaos = r => !!(r.caucao > 0 && r.caucaoSit === 'em-maos');
-const sinalDe = r => (r.sinal > 0 ? r.sinal : r.recebido > 0 && r.recebido < (r.total || 0) ? r.recebido : 0);
+const sinalDe = r => (plataforma(r) ? 0 : r.sinal > 0 ? r.sinal : r.recebido > 0 && r.recebido < (r.total || 0) ? r.recebido : 0);
 const emCasa = (r, d) => r.entrada <= d && d < r.saida;
 const limpezaDa = r => S.tarefas.find(x => x.reserva === r.id && x.tipo === 'limpeza');
 function noitesNoMes(r, ym) {
@@ -1285,13 +1300,15 @@ function resumoMes(ym, imovel) {
   const despesas = S.despesas.filter(d => mesDe(d.data) === ym && (imovel === undefined || (d.imovel || '') === imovel));
   const retidas = S.reservas.filter(r => !r.bloqueio && r.caucaoSit === 'retida' && r.caucao > 0 && mesDe(r.caucaoEm || r.saida) === ym && (imovel === undefined || r.imovel === imovel));
   const caucoes = r2(soma(retidas, r => r.caucao));
-  const bruto = r2(soma(reservas, r => r.total) + caucoes), taxas = r2(soma(reservas, r => r.taxa)), desp = r2(soma(despesas, d => d.valor));
-  return { reservas, despesas, bruto, taxas, liquido: r2(bruto - taxas), desp, lucro: r2(bruto - taxas - desp), caucoes, retidas };
+  const canceladas = S.reservas.filter(r => r.status === 'cancelada' && r.retido > 0 && mesDe(r.canceladaEm || r.entrada) === ym && (imovel === undefined || r.imovel === imovel));
+  const sinaisRetidos = r2(soma(canceladas, r => r.retido)); // o sinal que ficou com o dono quando a reserva foi cancelada
+  const bruto = r2(soma(reservas, r => r.total) + caucoes + sinaisRetidos), taxas = r2(soma(reservas, r => r.taxa)), desp = r2(soma(despesas, d => d.valor));
+  return { reservas, despesas, bruto, taxas, liquido: r2(bruto - taxas), desp, lucro: r2(bruto - taxas - desp), caucoes, retidas, sinaisRetidos, canceladas };
 }
 /* sinais, saldos e cauções em aberto, para o financeiro e os avisos */
 function dinheiroEmAberto() {
   const t = hoje(), rs = S.reservas.filter(fechada);
-  const saldos = rs.filter(r => falta(r) > 0 && r.saida >= t), emMaos = S.reservas.filter(r => ehReserva(r) && caucaoEmMaos(r));
+  const saldos = rs.filter(r => falta(r) > 0), emMaos = S.reservas.filter(r => ehReserva(r) && caucaoEmMaos(r));
   return { saldos, aReceber: r2(soma(saldos, falta)), emMaos, caucoes: r2(soma(emMaos, r => r.caucao)), aDevolver: emMaos.filter(r => r.saida < t) };
 }
 function resumoAno(ano) {
@@ -1340,7 +1357,7 @@ function alertas() {
   }
   for (const r of S.reservas) {
     if (!fechada(r)) continue;
-    const f = falta(r), d = difDias(r.entrada, t), direto = ['direto', 'outro'].includes(r.canal) || r.sinal > 0;
+    const f = falta(r), d = difDias(r.entrada, t), direto = !plataforma(r);
     if (f > 0 && r.saida < t) out.push({ nivel: 'serio', titulo: `Falta receber ${din0(f)} de ${r.hospede}`, sub: `${nomeImovel(r.imovel)} · saiu ${rotDia(r.saida).toLowerCase()}`, acao: 'pagamento', id: r.id, botao: 'Registrar' });
     else if (f > 0 && direto && d >= 0 && d <= 3) out.push({ nivel: 'serio', titulo: `Saldo pendente: ${din0(f)} de ${r.hospede}`, sub: `${nomeImovel(r.imovel)} · entra ${rotDia(r.entrada).toLowerCase()} · ${r.recebido > 0 ? `sinal de ${din0(r.recebido)} pago, falta o restante` : 'nada recebido ainda'}`, acao: 'pagamento', id: r.id, botao: 'Registrar' });
     else if (f > 0 && direto && d < 0 && r.saida >= t) out.push({ nivel: 'serio', titulo: `Saldo pendente: ${din0(f)} de ${r.hospede}`, sub: `${nomeImovel(r.imovel)} · já está na casa`, acao: 'pagamento', id: r.id, botao: 'Registrar' });
@@ -1470,6 +1487,7 @@ function tagPagamento(r) {
   if (r.status === 'expirada') return `<span class="tag">${ic('relogio')}Pré-reserva vencida</span>`;
   if (!ativa(r)) return `<span class="tag">Cancelada</span>`;
   if (ehPre(r)) return `<span class="tag tag-pre">${ic('relogio')}Pré-reserva · ${rotPrazo(r)}</span>`;
+  if (plataforma(r)) return `<span class="tag tag-ok">${ic('check')}Pago pelo ${canalDe(r).nome}</span>`;
   if (!r.total) return `<span class="tag">${ic('info')}Sem valor</span>`;
   const f = falta(r), caucao = caucaoEmMaos(r) ? `<span class="tag">${ic('cadeado')}Caução ${din0(r.caucao)}</span>` : '';
   if (f <= 0) return `<span class="tag tag-ok">${ic('check')}Pago</span>${caucao}`;
@@ -1848,7 +1866,7 @@ function viewFinanceiro() {
   </tbody></table></div>` : `<p class="calmo">Sem reservas com entrada neste mês.</p>`;
   // sinais, saldos e cauções: o dinheiro que ainda vai entrar e o que está com você, mas não é seu
   const ab = dinheiroEmAberto(), t = hoje();
-  const saldosHtml = ab.saldos.length ? `<ul class="lista">${ab.saldos.sort((x, y) => x.entrada.localeCompare(y.entrada)).slice(0, 8).map(r => `<li><button class="item" type="button" data-a="pagamento" data-id="${r.id}"><span class="item-ic">${ic('relogio')}</span><span class="item-txt"><span class="item-t">${esc(r.hospede)}</span><span class="item-s">${esc(nomeImovel(r.imovel))} · entra ${rotDia(r.entrada).toLowerCase()} · ${r.recebido > 0 ? `sinal de ${din0(r.recebido)} pago` : 'nada recebido'}${difDias(r.entrada, t) <= 3 && r.entrada >= t ? ' · <b>falta pouco para a entrada</b>' : ''}</span></span><span class="item-v">${din0(falta(r))}</span></button></li>`).join('')}</ul>${ab.saldos.length > 8 ? `<p class="dica">E mais ${ab.saldos.length - 8}. Veja em Reservas.</p>` : ''}` : '<p class="calmo">Nenhum saldo pendente nas próximas reservas.</p>';
+  const saldosHtml = ab.saldos.length ? `<ul class="lista">${ab.saldos.sort((x, y) => x.entrada.localeCompare(y.entrada)).slice(0, 8).map(r => `<li><button class="item" type="button" data-a="pagamento" data-id="${r.id}"><span class="item-ic">${ic('relogio')}</span><span class="item-txt"><span class="item-t">${esc(r.hospede)}</span><span class="item-s">${esc(nomeImovel(r.imovel))} · ${r.saida < t ? `<b>já saiu ${rotDia(r.saida).toLowerCase()}</b>` : `entra ${rotDia(r.entrada).toLowerCase()}`} · ${r.recebido > 0 ? `sinal de ${din0(r.recebido)} pago` : 'nada recebido'}${difDias(r.entrada, t) <= 3 && r.entrada >= t ? ' · <b>falta pouco para a entrada</b>' : ''}</span></span><span class="item-v">${din0(falta(r))}</span></button></li>`).join('')}</ul>${ab.saldos.length > 8 ? `<p class="dica">E mais ${ab.saldos.length - 8}. Veja em Reservas.</p>` : ''}` : '<p class="calmo">Nenhum saldo pendente.</p>';
   const caucoesHtml = ab.emMaos.length ? `<ul class="lista">${ab.emMaos.sort((x, y) => x.saida.localeCompare(y.saida)).map(r => `<li><button class="item" type="button" data-a="pagamento" data-id="${r.id}"><span class="item-ic">${ic('cadeado')}</span><span class="item-txt"><span class="item-t">${esc(r.hospede)}</span><span class="item-s">${esc(nomeImovel(r.imovel))} · ${r.saida < t ? `<b>saiu ${rotDia(r.saida).toLowerCase()}: devolver</b>` : `sai ${rotDia(r.saida).toLowerCase()}`}</span></span><span class="item-v">${din0(r.caucao)}</span></button></li>`).join('')}</ul>` : '<p class="calmo">Nenhuma caução em mãos. Quando um hóspede deixar uma, anote em Pagamento, na reserva.</p>';
   const emAberto = `<div class="duas">${bloco('A receber', `<p class="calmo">${ab.saldos.length ? `<b>${din0(ab.aReceber)}</b> em ${plural(ab.saldos.length, 'reserva confirmada', 'reservas confirmadas')}, entre sinais e saldos.` : 'Tudo o que foi reservado já está recebido.'}</p>${saldosHtml}`)}${bloco('Cauções em mãos', `<p class="calmo">${ab.emMaos.length ? `<b>${din0(ab.caucoes)}</b> de ${plural(ab.emMaos.length, 'hóspede', 'hóspedes')}${ab.aDevolver.length ? `, sendo ${ab.aDevolver.length === 1 ? 'uma para devolver (o hóspede já saiu)' : `${ab.aDevolver.length} para devolver (os hóspedes já saíram)`}` : ''}. Não entra no lucro: só se ficar com você.` : 'Garantia que o hóspede deixa e recebe de volta na saída.'}${m.caucoes ? ` Em ${mesNome}, ${din0(m.caucoes)} de caução ${m.retidas.length === 1 ? 'ficou' : 'ficaram'} com você e ${m.retidas.length === 1 ? 'entrou' : 'entraram'} na receita.` : ''}</p>${caucoesHtml}`)}</div>`;
   return cab + painel
@@ -1998,7 +2016,7 @@ const centavos = v => Math.round(v * 100);
 const dinP = v => (centavos(v) % 100 ? din(v) : din0(v)); // preço: "R$ 150" quando é redondo, "R$ 49,90" quando tem centavos
 const numP = v => dinP(v).replace(/^R\$\s*/, '');        // o mesmo, sem o R$
 const porCasas = () => true; // desde 19/12 o Chave vende só os planos por casas (sem o servidor, o pagamento cai no Pix de 1 mês)
-const diasGratis = () => (infoServidor && infoServidor.ok ? infoServidor.diasGratis || 0 : PIX.diasGratis);
+const diasGratis = () => (ui.semGratis ? 0 : infoServidor && infoServidor.ok ? infoServidor.diasGratis || 0 : PIX.diasGratis); // semGratis: esse e-mail já usou os dias grátis
 const planoCasas = id => PIX.casas.find(x => x.id === id) || null;
 const casasMinimo = () => PIX.casas.find(x => x.n >= Math.max(1, S.imoveis.length)) || PIX.casas[PIX.casas.length - 1];
 const plurCasas = n => (n >= 255 ? 'quantas casas quiser' : `${n} ${n === 1 ? 'casa' : 'casas'}`);
@@ -2838,7 +2856,8 @@ function formReserva(id, pre = {}) {
       ${campo('Quem reservou', `<input name="hospede" maxlength="80" placeholder="Nome do hóspede" value="${r && !r.bloqueio ? esc(v.hospede) : ''}" ${r ? '' : 'autofocus'}>`)}
       <div class="linha2">${campo('WhatsApp', `<input name="fone" type="tel" inputmode="tel" maxlength="20" placeholder="(11) 90000-0000" value="${esc(v.fone)}">`)}${campo('Pessoas', `<input name="pessoas" type="number" inputmode="numeric" min="1" max="99" value="${esc(v.pessoas || '')}">`)}</div>
       <fieldset class="campo"><legend>Por onde veio</legend>${chipsCanal(CANAIS[v.canal] ? v.canal : 'direto')}</fieldset>
-      <div class="linha2">${campo('Valor total (R$)', inputValor('total', v.total, `data-auto="${auto}"`))}<label class="campo ${v.taxa > 0 ? '' : 'so-plataforma'}"><span>Taxa da plataforma (R$)</span>${inputValor('taxa', v.taxa, `data-auto="${auto}"`)}</label><label class="campo ${v.sinal > 0 ? '' : 'so-sinal'}"><span>Sinal (R$)</span>${inputValor('sinal', v.sinal, `data-auto="${v.sinal ? '' : auto}"`)}<small>vai na mensagem de cobrança</small></label>${campo('Já recebido (R$)', inputValor('recebido', v.recebido), 'sinal ou pagamento inteiro')}</div>
+      <div class="linha2">${campo('Valor total (R$)', inputValor('total', v.total, `data-auto="${auto}"`))}<label class="campo ${v.taxa > 0 ? '' : 'so-plataforma'}"><span>Taxa da plataforma (R$)</span>${inputValor('taxa', v.taxa, `data-auto="${auto}"`)}</label><label class="campo so-direto ${v.sinal > 0 ? '' : 'so-sinal'}"><span>Sinal (R$)</span>${inputValor('sinal', v.sinal, `data-auto="${v.sinal ? '' : auto}"`)}<small>vai na mensagem de cobrança</small></label><label class="campo so-direto"><span>Já recebido (R$)</span>${inputValor('recebido', v.recebido)}<small>sinal ou pagamento inteiro</small></label></div>
+      <p class="dica so-plat-dica">${ic('check')}Nas reservas do Airbnb e do Booking o hóspede paga pela plataforma: não tem sinal nem saldo para cobrar.</p>
     </div>
     <div class="so-bloqueio">${campo('Motivo', `<input name="motivo" maxlength="80" placeholder="Ex.: uso da família, reforma" value="${r && r.bloqueio ? esc(v.hospede) : ''}">`)}</div>
     ${campo('Observações', `<textarea name="obs" rows="2" maxlength="500" placeholder="Pedidos, combinados, horário de chegada">${esc(v.obs)}</textarea>`)}
@@ -2852,7 +2871,8 @@ function formReserva(id, pre = {}) {
     if (!hospede) { erro('Escreva o nome de quem reservou.'); return false; }
     // um campo de dinheiro escondido pelo canal (taxa numa reserva direta, sinal no Airbnb) não entra na reserva, mesmo que o painel tenha sugerido um valor nele
     const escondido = n => { const c = f.elements[n]?.closest('.campo'); return !c || getComputedStyle(c).display === 'none'; };
-    const total = bloqueio ? 0 : valorOu0(fd.get('total')), recebido = bloqueio ? 0 : valorOu0(fd.get('recebido')), taxa = bloqueio || escondido('taxa') ? 0 : valorOu0(fd.get('taxa')), sinal = bloqueio || escondido('sinal') ? 0 : valorOu0(fd.get('sinal'));
+    const plat = !bloqueio && ['airbnb', 'booking'].includes(fd.get('canal')); // pago pela plataforma: sem sinal, e o valor conta como recebido
+    const total = bloqueio ? 0 : valorOu0(fd.get('total')), recebido = bloqueio ? 0 : plat ? total : valorOu0(fd.get('recebido')), taxa = bloqueio || escondido('taxa') ? 0 : valorOu0(fd.get('taxa')), sinal = bloqueio || plat || escondido('sinal') ? 0 : valorOu0(fd.get('sinal'));
     if (total && recebido > total) { erro('O valor recebido está maior que o total da reserva.'); return false; }
     if (total && sinal > total) { erro('O sinal está maior que o total da reserva.'); return false; }
     if (taxa > total) { erro('A taxa da plataforma está maior que o total da reserva.'); return false; }
@@ -2889,6 +2909,7 @@ function mostrarConflito(f, conf) {
 function atualizarFormReserva(f, alvo) {
   const el = f.elements, tipo = el.tipo.value, dica = $('#dica-res', f), cx = $('#res-conflito', f);
   f.dataset.tipo = tipo; f.dataset.canal = el.canal.value; // o canal decide os campos de dinheiro: sem taxa na reserva direta, sem sinal no Airbnb (quem recebe é a plataforma)
+  const plat = el.canal && ['airbnb', 'booking'].includes(el.canal.value); f.dataset.plat = plat ? '1' : ''; // Airbnb e Booking: sem sinal nem "já recebido"
   if (alvo && alvo === el.total) el.total.dataset.auto = '';
   if (alvo && alvo === el.taxa) el.taxa.dataset.auto = '';
   if (alvo && el.sinal && alvo === el.sinal) el.sinal.dataset.auto = '';
@@ -2909,7 +2930,7 @@ function atualizarFormReserva(f, alvo) {
   dica.textContent = txt; dica.classList.toggle('erro', ruim); dica.hidden = !txt;
   if (cx && !cx.hidden && !conf) cx.hidden = true; // mudou as datas e o conflito sumiu: a caixa some junto
   if (el.taxa.dataset.auto === '1') { const t = valorOu0(el.total.value), p = S.taxas[el.canal.value] || 0; el.taxa.value = t && p ? num2(t * p / 100) : ''; }
-  if (el.sinal && el.sinal.dataset.auto === '1') { const t = valorOu0(el.total.value); el.sinal.value = t ? num2(sinalSugerido(t)) : ''; }
+  if (el.sinal && el.sinal.dataset.auto === '1') { const t = valorOu0(el.total.value); el.sinal.value = t && !plat ? num2(sinalSugerido(t)) : ''; }
 }
 
 /* ---------- uma reserva por dentro ---------- */
@@ -2941,7 +2962,7 @@ function verReserva(id) {
       ${r.taxa ? `<div><dt>Taxa da plataforma</dt><dd>− ${din(r.taxa)}</dd></div><div class="forte"><dt>Você recebe</dt><dd>${din(liquido(r))}</dd></div>` : ''}
       ${sinal ? `<div><dt>Sinal${r.sinalEm ? `<small>recebido em ${rotDataBR(r.sinalEm)}</small>` : r.recebido >= sinal && r.recebido > 0 ? '<small>recebido</small>' : ehPre(r) ? '<small>esperando</small>' : '<small>ainda não recebido</small>'}</dt><dd>${din(sinal)}</dd></div>` : ''}
       ${sinal && r.total > sinal ? `<div><dt>Restante${r.saldoEm ? `<small>recebido em ${rotDataBR(r.saldoEm)}</small>` : f > 0 ? `<small>${r.entrada > hoje() ? `até a entrada, ${rotDia(r.entrada).toLowerCase()}` : 'pendente'}</small>` : '<small>recebido</small>'}</dt><dd>${din(r2(r.total - sinal))}</dd></div>` : ''}
-      <div><dt>Já recebido</dt><dd>${din(r.recebido)}</dd></div>
+      ${plataforma(r) ? `<div><dt>Pagamento<small>o hóspede paga pelo ${canalDe(r).nome}, que repassa para você</small></dt><dd>${ic('check')}</dd></div>` : `<div><dt>Já recebido</dt><dd>${din(r.recebido)}</dd></div>`}
       ${f > 0 ? `<div class="forte"><dt>Falta receber</dt><dd>${din(f)}</dd></div>` : ''}
       ${r.caucao > 0 ? `<div><dt>Caução<small>${caucaoTxt || 'combinada, ainda não recebida'}</small></dt><dd>${din(r.caucao)}</dd></div>` : ''}
     </dl>`;
@@ -2951,7 +2972,7 @@ function verReserva(id) {
       <div class="det-acoes"><button class="btn" type="button" data-a="cobrar-pre" data-id="${r.id}">${ic('balao')}Cobrar o sinal</button><button class="btn btn-sec" type="button" data-a="confirmar-pre" data-id="${r.id}">${ic('check')}Confirmar reserva</button></div>
     </div>`;
   const acoes = r.bloqueio ? `<div class="det-acoes"><button class="btn btn-sec" type="button" data-a="editar-reserva" data-id="${r.id}">${ic('lapis')}Editar</button></div>`
-    : `<div class="det-acoes">${ehPre(r) ? '' : `<button class="btn" type="button" data-a="mensagem" data-id="${r.id}">${ic('balao')}Mensagem</button>`}<button class="btn btn-sec" type="button" data-a="pagamento" data-id="${r.id}">${ic('notas')}Pagamento</button><button class="btn btn-sec" type="button" data-a="editar-reserva" data-id="${r.id}">${ic('lapis')}Editar</button></div>
+    : `<div class="det-acoes">${ehPre(r) ? '' : `<button class="btn" type="button" data-a="mensagem" data-id="${r.id}">${ic('balao')}Mensagem</button>`}${plataforma(r) && !(r.caucao > 0) ? '' : `<button class="btn btn-sec" type="button" data-a="pagamento" data-id="${r.id}">${ic('notas')}Pagamento</button>`}<button class="btn btn-sec" type="button" data-a="editar-reserva" data-id="${r.id}">${ic('lapis')}Editar</button></div>
       <div class="det-acoes det-acoes-2"><button class="btn btn-sec" type="button" data-a="hospedes-doc" data-id="${r.id}">${ic('pessoas')}Hóspedes e documentos${(r.acompanhantes || []).length || r.doc ? ` (${1 + (r.acompanhantes || []).length})` : ''}</button><button class="btn btn-sec" type="button" data-a="portaria" data-id="${r.id}">${ic('imprimir')}Lista da portaria</button>${ehPre(r) ? '' : `<button class="btn btn-sec" type="button" data-a="link-hospede" data-id="${r.id}">${ic('link')}Link do hóspede${r.hRespEm ? ` ${ic('check')}` : ''}</button>`}</div>`;
   const limpeza = r.bloqueio || ehPre(r) ? '' : lim
     ? `<p class="det-linha">${ic('brilho')}<span>Limpeza ${lim.feita ? (lim.fRespEm ? `feita pela faxineira em ${rotData(lim.feitaEm)}${lim.fFotos ? `, ${plural(lim.fFotos, 'foto', 'fotos')}` : ''}${lim.fObs ? `: "${esc(lim.fObs)}"` : ''}` : 'feita') : `marcada para ${rotDia(lim.data).toLowerCase()}`}${lim.quem && !lim.fRespEm ? `, com ${esc(lim.quem)}` : ''}.</span>${lim.fFotos ? `<button type="button" class="btn-mini" data-a="ver-fotos" data-id="${lim.id}">${ic('notas')}Fotos</button>` : ''}<button type="button" class="btn-mini" data-a="editar-tarefa" data-id="${lim.id}">Abrir</button></p>`
@@ -2976,6 +2997,27 @@ function verReserva(id) {
     ${msgs}
     ${r.obs ? `<div class="det-obs"><p class="rot">Observações</p><p>${esc(r.obs).replace(/\n/g, '<br>')}</p></div>` : ''}`,
   { refazer: () => verReserva(id), rodape: `<footer class="folha-pe duplo">${r.bloqueio ? '' : `<button class="btn btn-sec" type="button" data-a="cancelar-reserva" data-id="${r.id}">${ativa(r) ? (ehPre(r) ? 'Cancelar pré-reserva' : 'Cancelar reserva') : r.status === 'expirada' ? 'Reabrir como reserva' : 'Reativar reserva'}</button>`}<button class="btn btn-sec perigo" type="button" data-a="excluir-reserva" data-id="${r.id}">${ic('lixo')}Excluir</button></footer>` });
+}
+/* Cancelar: pergunta antes. Se o hóspede já tinha pago alguma coisa (sinal), a pessoa diz se ficou com ele ou devolveu:
+   o que ficou com ela continua no financeiro, no mês em que cancelou. */
+function cancelarReserva(r) {
+  const eraPre = ehPre(r), pago = !plataforma(r) && r.recebido > 0 ? r.recebido : 0, id = r.id;
+  const fazer = retido => {
+    mudar(() => { r.status = 'cancelada'; r.canceladaEm = hoje(); if (retido > 0) r.retido = retido; else delete r.retido; S.tarefas = S.tarefas.filter(x => !(x.reserva === r.id && !x.feita)); },
+      `${eraPre ? 'Pré-reserva cancelada' : 'Reserva cancelada'}. As datas ficaram livres.${retido > 0 ? ` ${din0(retido)} continuam no financeiro.` : ''}`);
+    fechar(); setTimeout(() => verReserva(id), 0);
+  };
+  if (!pago) { confirmar(eraPre ? 'Cancelar a pré-reserva?' : 'Cancelar a reserva?', `${esc(r.hospede)}, ${rotPeriodo(r.entrada, r.saida)}. As datas ficam livres para outra reserva. Dá para reativar depois, se as datas continuarem livres.`, eraPre ? 'Cancelar pré-reserva' : 'Cancelar reserva', () => fazer(0)); return; }
+  folha(eraPre ? 'Cancelar a pré-reserva?' : 'Cancelar a reserva?', `
+    <p class="calmo">${esc(r.hospede)}, ${rotPeriodo(r.entrada, r.saida)}. As datas ficam livres para outra reserva.</p>
+    <fieldset class="campo"><legend>O hóspede já pagou ${din(pago)}. O que aconteceu com esse dinheiro?</legend><div class="opcs">${radios('destino', [['ficou', `Fiquei com ele (${din(pago)})`], ['parte', 'Fiquei com uma parte'], ['devolvi', 'Devolvi tudo ao hóspede']], 'ficou')}</div></fieldset>
+    <div class="so-parte">${campo('Quanto ficou com você (R$)', inputValor('retido', ''), `até ${din(pago)}`)}</div>
+    <p class="dica">O que ficou com você continua no financeiro, no mês de hoje.</p>`,
+  { botao: eraPre ? 'Cancelar pré-reserva' : 'Cancelar reserva', enviar: fd => {
+    const dest = fd.get('destino'), v = dest === 'ficou' ? pago : dest === 'parte' ? valorOu0(fd.get('retido')) : 0;
+    if (dest === 'parte' && !(v > 0 && v <= pago)) { erro(`Escreva quanto ficou com você (até ${din(pago)}).`); return false; }
+    fazer(r2(v)); return false;
+  } });
 }
 /* o sinal caiu: a pré-reserva vira reserva confirmada (e a limpeza da saída entra, se foi pedida) */
 function confirmarPre(id) {
@@ -3178,18 +3220,20 @@ function formTarefa(id, pre = {}) {
     if (data && !ehData(data)) { erro('Essa data não existe.'); return false; }
     const dados = { titulo, tipo: TIPOS_TAREFA[fd.get('tipo')] ? fd.get('tipo') : 'outro', imovel: imovelPor(fd.get('imovel')) ? fd.get('imovel') : '', data, quem: String(fd.get('quem') || '').trim(), custo: valorOu0(fd.get('custo')) };
     mudar(() => {
-      if (x) { Object.assign(x, dados); const d = S.despesas.find(y => y.tarefa === x.id); if (d) Object.assign(d, { valor: dados.custo, desc: titulo, imovel: dados.imovel, cat: tipoTarefa(dados.tipo).cat }); S.despesas = S.despesas.filter(y => !(y.tarefa === x.id && !y.valor)); }
+      if (x) { Object.assign(x, dados); const d = S.despesas.find(y => y.tarefa === x.id); if (d) Object.assign(d, { valor: dados.custo, desc: titulo, imovel: dados.imovel, cat: tipoTarefa(dados.tipo).cat, data: diaDaDespesa(x, d.data) }); S.despesas = S.despesas.filter(y => !(y.tarefa === x.id && !y.valor)); }
       else S.tarefas.push({ id: uid(), ...dados, feita: false, feitaEm: null, reserva: '', criada: hoje() });
     }, x ? 'Tarefa atualizada' : 'Tarefa anotada');
   } });
 }
+/* o dia em que o gasto da tarefa aconteceu: o dia marcado para ela, se já chegou; senão, o dia em que foi feita */
+const diaDaDespesa = (x, feita = hoje()) => (ehData(x.data) && x.data <= hoje() ? x.data : ehData(feita) ? feita : hoje());
 function alternarTarefa(id) {
   const x = S.tarefas.find(t => t.id === id); if (!x) return;
   const vaiFazer = !x.feita;
   mudar(() => {
     x.feita = vaiFazer; x.feitaEm = vaiFazer ? hoje() : null;
     S.despesas = S.despesas.filter(d => d.tarefa !== x.id);
-    if (vaiFazer && x.custo > 0) S.despesas.push({ id: uid(), imovel: x.imovel || '', cat: tipoTarefa(x.tipo).cat, desc: x.titulo, valor: x.custo, data: hoje(), tarefa: x.id });
+    if (vaiFazer && x.custo > 0) S.despesas.push({ id: uid(), imovel: x.imovel || '', cat: tipoTarefa(x.tipo).cat, desc: x.titulo, valor: x.custo, data: diaDaDespesa(x), tarefa: x.id });
   }, vaiFazer ? (x.custo > 0 ? `Feita. ${din0(x.custo)} entrou nas despesas.` : 'Tarefa feita') : null);
 }
 
@@ -3236,7 +3280,9 @@ function pagarConta(id, ym = mesDe(hoje())) {
     const valor = valorOu0(fd.get('valor')), data = fd.get('data');
     if (!valor) { erro('Escreva o valor pago.'); return false; }
     if (!ehData(data)) { erro('Escolha a data do pagamento.'); return false; }
-    mudar(() => { const d = { id: uid(), imovel: c.imovel || '', cat: c.cat, desc: c.nome, valor, data, conta: c.id }; S.despesas.push(d); c.pagos[ym] = d.id; }, `${c.nome} paga. Entrou nas despesas.`);
+    // a despesa conta no mês da conta, mesmo paga antes ou depois: a conta de novembro paga em dezembro é despesa de novembro
+    const noMes = mesDe(data) === ym ? data : vencimento(c, ym);
+    mudar(() => { const d = { id: uid(), imovel: c.imovel || '', cat: c.cat, desc: c.nome, valor, data: noMes, conta: c.id, ...(noMes !== data ? { pagoEm: data } : {}) }; S.despesas.push(d); c.pagos[ym] = d.id; }, `${c.nome} paga. Entrou nas despesas de ${rotMes(ym)}.`);
   } });
 }
 function formMeta() {
@@ -3745,13 +3791,12 @@ function iniciarNuvem() {
   }, 60 * 1000);
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState !== 'visible' || !pronto) return;
-    expirarPreReservas();
-    if (!nuvem) { atualizarCalendarios().catch(() => {}); return; }
-    sincronizar().then(() => { atualizarCalendarios().catch(() => {}); pedirResumoIA(); });
+    if (!nuvem) { expirarPreReservas(); atualizarCalendarios().catch(() => {}); return; }
+    sincronizar().finally(() => expirarPreReservas()).then(() => { atualizarCalendarios().catch(() => {}); pedirResumoIA(); });
   });
   window.addEventListener('online', () => { if (!pronto) return; if (nuvem) sincronizar(); else atualizarCalendarios().catch(() => {}); });
   if (!nuvem) { atualizarCalendarios().catch(() => {}); return; }
-  Promise.all([conferirServidor(), sincronizar()]).then(() => {
+  Promise.all([conferirServidor(), sincronizar().finally(() => expirarPreReservas())]).then(() => {
     render();
     atualizarCalendarios().catch(() => {});
     pedirResumoIA();
@@ -3759,26 +3804,29 @@ function iniciarNuvem() {
 }
 
 /* ---------- relatório do mês ---------- */
-function relatorio(ym) {
-  const m = resumoMes(ym), oc = ocupacao(ym), titulo = `Relatório de ${rotMes(ym)}`, noitesMes = oc.noites;
-  const ims = S.imoveis.map(im => ({ im, r: resumoMes(ym, im.id), oc: ocupacao(ym, im.id) })), geral = resumoMes(ym, '');
+/* imovel: o id de uma casa (relatório só dela, para mandar ao dono) ou vazio (todas as casas) */
+function relatorio(ym, imovel = '') {
+  const so = imovel && imovelPor(imovel) ? imovel : '';
+  const m = resumoMes(ym, so || undefined), oc = ocupacao(ym, so || undefined), titulo = `Relatório de ${rotMes(ym)}`, noitesMes = oc.noites;
+  const lista = so ? S.imoveis.filter(i => i.id === so) : S.imoveis;
+  const ims = so ? [] : S.imoveis.map(im => ({ im, r: resumoMes(ym, im.id), oc: ocupacao(ym, im.id) })), geral = so ? { desp: 0 } : resumoMes(ym, '');
   const porCat = new Map(); for (const d of m.despesas) porCat.set(d.cat, (porCat.get(d.cat) || 0) + d.valor);
   const cats = [...porCat].sort((a, b) => b[1] - a[1]);
   const canais = Object.keys(CANAIS).map(k => { const rs = m.reservas.filter(r => r.canal === k); return { k, n: rs.length, bruto: r2(soma(rs, r => r.total)), taxas: r2(soma(rs, r => r.taxa)) }; }).filter(c => c.n);
   const texto = [
-    `*${titulo}*`, S.imoveis.map(i => i.nome).join(', '), '',
+    `*${titulo}*`, lista.map(i => i.nome).join(', '), '',
     `Reservas com entrada no mês: ${m.reservas.length}`, `Noites ocupadas: ${noitesMes} de ${oc.total} (${pct(oc.p)})`, '',
-    `Valor das reservas: ${din(m.bruto)}${m.caucoes ? ` (com ${din(m.caucoes)} de caução que ficou com você)` : ''}`, `Taxas das plataformas: ${din(m.taxas)}`, `Despesas: ${din(m.desp)}`, `*Lucro do mês: ${din(m.lucro)}*`,
+    `Valor das reservas: ${din(m.bruto)}${m.caucoes ? ` (com ${din(m.caucoes)} de caução que ficou com você)` : ''}${m.sinaisRetidos ? ` (com ${din(m.sinaisRetidos)} de sinal de reserva cancelada)` : ''}`, `Taxas das plataformas: ${din(m.taxas)}`, `Despesas: ${din(m.desp)}`, `*Lucro do mês: ${din(m.lucro)}*`,
     ...(ims.length > 1 ? ['', ...ims.map(x => `${x.im.nome}: ${din(x.r.lucro)} de lucro, ${pct(x.oc.p)} de ocupação`)] : []),
     ...(canais.length > 1 ? ['', 'Por canal:', ...canais.map(c => `- ${CANAIS[c.k].nome}: ${c.n} ${c.n === 1 ? 'reserva' : 'reservas'}, ${din(c.bruto)}, você recebe ${din(c.bruto - c.taxas)}`)] : []),
     ...(cats.length ? ['', 'Despesas por categoria:', ...cats.map(([k, v]) => `- ${catDe(k).nome}: ${din(v)}`)] : []),
   ].join('\n');
   const linha = (a, b, cls = '') => `<tr class="${cls}"><th scope="row">${a}</th><td>${b}</td></tr>`;
   const html = `<article class="rel">
-    <header><p class="rel-olho">${esc(S.imoveis.map(i => i.nome).join(' · '))}</p><h3>${maiuscula(titulo)}</h3><p class="rel-data">Feito em ${rotDataLonga(hoje())}${S.perfil.nome ? ` por ${esc(S.perfil.nome)}` : ''}</p></header>
+    <header><p class="rel-olho">${esc(lista.map(i => i.nome).join(' · '))}</p><h3>${maiuscula(titulo)}</h3><p class="rel-data">Feito em ${rotDataLonga(hoje())}${S.perfil.nome ? ` por ${esc(S.perfil.nome)}` : ''}</p></header>
     <table class="rel-t"><tbody>
       ${linha('Reservas com entrada no mês', m.reservas.length)}${linha('Noites ocupadas', `${noitesMes} de ${oc.total} (${pct(oc.p)})`)}
-      ${linha('Valor das reservas', din(m.bruto))}${m.caucoes ? linha('Sendo caução que ficou com você', din(m.caucoes)) : ''}${linha('Taxas das plataformas', `− ${din(m.taxas)}`)}${linha('Despesas', `− ${din(m.desp)}`)}${linha('Lucro do mês', din(m.lucro), 'forte')}
+      ${linha('Valor das reservas', din(m.bruto))}${m.caucoes ? linha('Sendo caução que ficou com você', din(m.caucoes)) : ''}${m.sinaisRetidos ? linha('Sendo sinal de reserva cancelada', din(m.sinaisRetidos)) : ''}${linha('Taxas das plataformas', `− ${din(m.taxas)}`)}${linha('Despesas', `− ${din(m.desp)}`)}${linha('Lucro do mês', din(m.lucro), 'forte')}
     </tbody></table>
     ${ims.length > 1 || geral.desp ? `<h4>Por imóvel</h4><table class="rel-t cols empilha"><thead><tr><th>Imóvel</th><th>Reservas</th><th>Taxas</th><th>Despesas</th><th>Lucro</th><th>Ocupação</th></tr></thead><tbody>
       ${ims.map(x => `<tr><th scope="row">${esc(x.im.nome)}</th>${td('Reservas', din(x.r.bruto))}${td('Taxas', din(x.r.taxas))}${td('Despesas', din(x.r.desp))}${td('Lucro', din(x.r.lucro))}${td('Ocupação', pct(x.oc.p))}</tr>`).join('')}
@@ -3793,11 +3841,13 @@ function relatorio(ym) {
   </article>`;
   return { titulo, texto, html };
 }
-function verRelatorio(ym) {
-  const rel = relatorio(ym);
-  folha(maiuscula(rel.titulo), `<div class="rel-previa">${rel.html}</div>`, {
-    cls: 'larga', attrs: `data-mes="${ym}"`,
-    rodape: `<footer class="folha-pe triplo"><button class="btn btn-sec" type="button" data-a="rel-copiar" data-mes="${ym}">${ic('copiar')}Copiar resumo</button><button class="btn btn-sec" type="button" data-a="rel-whats" data-mes="${ym}">${ic('balao')}WhatsApp</button><button class="btn" type="button" data-a="rel-imprimir" data-mes="${ym}">${ic('imprimir')}Imprimir ou PDF</button></footer>`,
+function verRelatorio(ym, imovel = '') {
+  const so = imovel && imovelPor(imovel) ? imovel : '', rel = relatorio(ym, so), dt = `data-mes="${ym}" data-im="${so}"`;
+  // com mais de uma casa, escolhe de qual é o relatório: quem administra casas de donos diferentes manda a cada um só a dele
+  const escolha = S.imoveis.length > 1 ? `<div class="chips rel-casas" role="group" aria-label="De qual casa é o relatório">${[['', 'Todas as casas'], ...S.imoveis.map(i => [i.id, i.nome])].map(([id, nome]) => `<button type="button" class="chip-b" aria-pressed="${id === so ? 'true' : 'false'}" data-a="rel-casa" data-mes="${ym}" data-im="${id}">${esc(nome)}</button>`).join('')}</div>${so ? '' : '<p class="dica">Vai mandar para o dono de uma casa? Escolha a casa dele: o relatório mostra só ela.</p>'}` : '';
+  folha(maiuscula(rel.titulo), `${escolha}<div class="rel-previa">${rel.html}</div>`, {
+    cls: 'larga', attrs: dt, refazer: () => verRelatorio(ym, so),
+    rodape: `<footer class="folha-pe triplo"><button class="btn btn-sec" type="button" data-a="rel-copiar" ${dt}>${ic('copiar')}Copiar resumo</button><button class="btn btn-sec" type="button" data-a="rel-whats" ${dt}>${ic('balao')}WhatsApp</button><button class="btn" type="button" data-a="rel-imprimir" ${dt}>${ic('imprimir')}Imprimir ou PDF</button></footer>`,
   });
 }
 async function copiar(texto, msg = 'Copiado') {
@@ -3876,7 +3926,8 @@ const ACOES = {
       if (conf) { toast(`Não dá para reativar: as datas já estão com ${quemOcupa(conf)}.`); return; }
     }
     const eraPre = ehPre(r);
-    mudar(() => { r.status = cancelar ? 'cancelada' : 'confirmada'; if (cancelar) S.tarefas = S.tarefas.filter(x => !(x.reserva === r.id && !x.feita)); else if (r.limpezaDepois) { delete r.limpezaDepois; if (!limpezaDa(r)) criarLimpeza(r); } }, cancelar ? (eraPre ? 'Pré-reserva cancelada. As datas ficaram livres.' : 'Reserva cancelada. As datas ficaram livres.') : 'Reserva reativada');
+    if (cancelar) { cancelarReserva(r); return; } // cancelar pergunta antes (e o que fazer com o que já foi pago)
+    mudar(() => { r.status = 'confirmada'; delete r.retido; delete r.canceladaEm; if (r.limpezaDepois) { delete r.limpezaDepois; if (!limpezaDa(r)) criarLimpeza(r); } }, eraPre ? 'Reserva reativada' : 'Reserva reativada');
     refazerFolha();
   },
   'cobrar-pre': b => abrirDentro(() => formMensagem(idDe(b), 'pre')),
@@ -4036,18 +4087,21 @@ const ACOES = {
     atualizarCalendarios({ forcar: true }).catch(() => {});
   },
   'desligar-nuvem': () => confirmar('Desligar este aparelho da nuvem?', 'Os dados continuam neste aparelho, mas param de sincronizar. Para religar, use o código.', 'Desligar', () => { desligarNuvem(); render(); toast('Aparelho desligado da nuvem'); }),
-  'apagar-nuvem': () => confirmar(nuvem?.email ? 'Apagar a conta?' : 'Apagar a conta da nuvem?', `A cópia ${nuvem?.email ? 'guardada na conta' : 'na nuvem'} e os links de agenda somem${nuvem?.email ? ', e esse e-mail deixa de entrar' : ''}. Este e os outros aparelhos ficam com o que já têm, mas param de sincronizar. Não dá para desfazer.`, nuvem?.email ? 'Apagar a conta' : 'Apagar da nuvem', async () => {
-    try { const k = await chaves(), comEmail = !!nuvem.email; if (S.indicacao?.codigo && S.pid) await api(`/cofre/${k.id}/indicacao`, { metodo: 'DELETE', auth: k.auth, corpo: { codigo: S.indicacao.codigo, pid: S.pid } }).catch(() => {}); await api(`/cofre/${k.id}`, { metodo: 'DELETE', auth: k.auth }); desligarNuvem(); render(); toast(comEmail ? 'Conta apagada. O painel continua neste aparelho.' : 'Conta apagada da nuvem'); }
+  'apagar-nuvem': () => { const asn = assinaturaAuto(); confirmar(nuvem?.email ? 'Apagar a conta?' : 'Apagar a conta da nuvem?', `${asn ? '<b>A renovação no cartão é cancelada junto: nenhuma cobrança nova.</b> ' : ''}A cópia ${nuvem?.email ? 'guardada na conta' : 'na nuvem'} e os links de agenda somem${nuvem?.email ? ', e esse e-mail deixa de entrar' : ''}. Este e os outros aparelhos ficam com o que já têm, mas param de sincronizar. Não dá para desfazer.`, nuvem?.email ? 'Apagar a conta' : 'Apagar da nuvem', async () => {
+    try { const k = await chaves(), comEmail = !!nuvem.email;
+      // primeiro para a cobrança no cartão; se o Mercado Pago não confirmar, nada é apagado
+      if (asn) { try { await api('/assinatura/cancelar', { metodo: 'POST', corpo: { id: asn.id, pid: asn.pid } }); } catch (e) { if (e.status !== 404) throw new Error(`Não consegui cancelar a renovação no cartão agora. Nada foi apagado. ${e.status === 502 ? 'Tente de novo em instantes.' : 'Tente de novo ou chame no WhatsApp.'}`); } guardarAssinatura(null); } if (S.indicacao?.codigo && S.pid) await api(`/cofre/${k.id}/indicacao`, { metodo: 'DELETE', auth: k.auth, corpo: { codigo: S.indicacao.codigo, pid: S.pid } }).catch(() => {}); await api(`/cofre/${k.id}`, { metodo: 'DELETE', auth: k.auth }); desligarNuvem(); render(); toast(comEmail ? (asn ? 'Conta apagada e renovação no cartão cancelada. O painel continua neste aparelho.' : 'Conta apagada. O painel continua neste aparelho.') : 'Conta apagada da nuvem'); }
     catch (e) { toast(e.message); }
-  }),
+  }); },
   'ia-config': formIA,
   'ia-atualizar': () => { pedirResumoIA({ forcar: true }); },
 
   relatorio: b => verRelatorio(b.dataset.mes || ui.finMes),
-  'rel-copiar': b => copiar(relatorio(b.dataset.mes).texto.replace(/\*/g, ''), 'Resumo copiado'),
-  'rel-whats': b => { window.open(linkWhats('', relatorio(b.dataset.mes).texto), '_blank', 'noopener'); },
+  'rel-casa': b => verRelatorio(b.dataset.mes, b.dataset.im || ''),
+  'rel-copiar': b => copiar(relatorio(b.dataset.mes, b.dataset.im || '').texto.replace(/\*/g, ''), 'Resumo copiado'),
+  'rel-whats': b => { window.open(linkWhats('', relatorio(b.dataset.mes, b.dataset.im || '').texto), '_blank', 'noopener'); },
   'rel-imprimir': b => {
-    $('#impressao').innerHTML = relatorio(b.dataset.mes).html;
+    $('#impressao').innerHTML = relatorio(b.dataset.mes, b.dataset.im || '').html;
     fechar();
     setTimeout(() => window.print(), 60);
   },
@@ -4059,7 +4113,7 @@ const ACOES = {
     const raiz = b.closest('.pg-corpo'), c = contaPagar(raiz.dataset.modo);
     b.disabled = true; b.textContent = 'Abrindo o pagamento…';
     try {
-      const r = await api('/pagar', { metodo: 'POST', corpo: c.casas ? { pid: S.pid, modo: c.modo === 'mais' ? 'plano' : 'novo', casas: true, plano: c.plano.id, licenca: S.licenca || '', anterior: assinaturaAuto()?.id || '', volta: location.origin + location.pathname, ...(S.indicadoPor ? { ind: S.indicadoPor } : {}) }
+      const r = await api('/pagar', { metodo: 'POST', corpo: c.casas ? { pid: S.pid, modo: c.modo === 'mais' ? 'plano' : 'novo', casas: true, plano: c.plano.id, licenca: S.licenca || '', anterior: assinaturaAuto()?.id || '', volta: location.origin + location.pathname, ...(S.indicadoPor ? { ind: S.indicadoPor } : {}), ...(nuvem?.email ? { email: nuvem.email } : {}), ...(ui.semGratis ? { semGratis: true } : {}) }
         : { pid: S.pid, modo: c.modo, q: c.q, plano: c.plano ? c.plano.id : '', ...(c.gratis ? { gratis: true } : {}), licenca: liberado() ? S.licenca : '', volta: location.origin + location.pathname } });
       if (!r.pedido || (!r.semPagamento && !/^https?:\/\//.test(r.url || ''))) throw new Error('O pagamento não abriu agora.');
       lsGravar(K_PEDIDO, JSON.stringify({ id: r.pedido, url: r.url || '', valor: r.valor, pid: S.pid, criado: Date.now(), ...(r.gratis ? { gratis: true } : {}), ...(c.casas ? { casas: true, plano: c.plano.id, modo: c.modo === 'mais' ? 'plano' : 'novo' } : {}) }));
@@ -4071,6 +4125,7 @@ const ACOES = {
       }
       location.href = r.url;
     } catch (e) {
+      if (e.gratisUsado && !ui.semGratis) { ui.semGratis = true; repintarPagar(raiz, null, { estado: true }); const el = raiz.querySelector('#pg-erro'); if (el) { el.textContent = e.message; el.hidden = false; } return; } // a tela passa a mostrar a cobrança de hoje
       repintarPagar(raiz);
       const el = raiz.querySelector('#pg-erro');
       if (el) { el.textContent = `${e.message} Se preferir, use uma das outras formas, logo abaixo.`; el.hidden = false; raiz.querySelector('.pg-manual')?.setAttribute('open', ''); }
@@ -4243,7 +4298,7 @@ if (document.fonts?.ready) document.fonts.ready.then(() => { if (ui.aba === 'cal
   if (planoCasas(planoQ)) ui.casas = planoQ;
   if (/^[A-Za-z0-9]{6,10}$/.test(q.get('ind') || '')) lsGravar(K_IND, q.get('ind').toUpperCase()); // chegou pelo link de indicação de alguém
   render();
-  expirarPreReservas(); // uma pré-reserva pode ter vencido com o painel fechado
+  if (!nuvem) expirarPreReservas(); // uma pré-reserva pode ter vencido com o painel fechado (com conta, vence depois de sincronizar: iniciarNuvem)
   if (['criar', 'entrar', 'plano', 'email', 'ind'].some(k => q.has(k))) { for (const k of ['criar', 'entrar', 'plano', 'email', 'ind']) q.delete(k); history.replaceState(null, '', location.pathname + (q.toString() ? '?' + q : '') + location.hash); }
   if (!nuvem) conferirServidor().then(() => { // sem conta neste aparelho: a tela inicial precisa saber se o servidor entra por código
     if (abrirCriar && S.boasVindas) (codigoLigado() ? formEntrar({ inicio: true }) : formCriarConta({ inicio: true }));

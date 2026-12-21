@@ -1253,3 +1253,11 @@ body:not(.area-v) .nav-v, body.area-v .nav-t { display: none; }
 .btn-mini[disabled] { opacity: .45; cursor: not-allowed; }
 .duas-campos { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
 @media (max-width: 380px) { .abas a span { font-size: 10.5px; } }
+
+/* reserva do Airbnb ou do Booking: o hóspede paga pela plataforma, então sinal e "já recebido" saem do formulário */
+.folha[data-plat="1"] .so-direto { display: none; }
+.folha:not([data-plat="1"]) .so-plat-dica, .folha[data-tipo="bloqueio"] .so-plat-dica { display: none; }
+.so-plat-dica { display: flex; gap: 8px; align-items: flex-start; }
+.rel-casas { margin-bottom: 8px; }
+.so-parte { display: none; }
+.folha:has(input[name="destino"][value="parte"]:checked) .so-parte { display: block; }

@@ -35,6 +35,7 @@
  *   GET    /ping?p=NÚMERO-DO-PAINEL  →  { ..., mp, pagamento, assinatura, teste }: se o pagamento automático vale para aquele painel
  *   POST   /assinar                  { pid, plano, licenca, volta }  →  { assinatura, url }: renovação sozinha no cartão
  *   GET    /assinatura?id=ID         →  { situacao: 'aberta' | 'ativa' | 'pausada' | 'cancelada', proxima, ate, codigo }
+ *   POST   /assinatura/cancelar      { id, pid }  →  { ok, canceladas }: a conta vai ser apagada, a renovação no cartão para
  *
  * Variáveis (wrangler.toml): ORIGENS, IA_LIMITE_DIA, IA_LIMITE_CONTA.
  * Secrets: ANTHROPIC_API_KEY, MP_ACCESS_TOKEN.
@@ -56,7 +57,7 @@ const HOSTS_ICS = [
 ];
 
 class Falha extends Error {
-  constructor(status, msg) { super(msg); this.status = status; }
+  constructor(status, msg, extra = null) { super(msg); this.status = status; this.extra = extra; }
 }
 
 const hex = buf => [...new Uint8Array(buf)].map(b => b.toString(16).padStart(2, '0')).join('');
@@ -684,7 +685,12 @@ async function checkoutLP(req, env) {
   if (!/^[A-Za-z0-9-]{10,100}$/.test(token)) throw new Falha(400, 'Os dados do cartão não chegaram. Tente de novo.');
   if (!(await instancia(env, 'geral').contar(`checkout:${hoje()}`, 1000)) || !(await instancia(env, `painel:${pid}`).contar(`assinar:${hoje()}`, 10))) throw new Falha(429, 'Muitas tentativas hoje. Chame no WhatsApp.');
   const painel = await instancia(env, `painel:${pid}`).campos();
-  const teste = ehTeste(env, pid), dias = teste ? 1 : painel.codigo ? 0 : diasGratis(env); // quem já teve liberação não ganha os dias grátis de novo
+  const teste = ehTeste(env, pid);
+  let dias = teste ? 1 : painel.codigo ? 0 : diasGratis(env); // quem já teve liberação não ganha os dias grátis de novo
+  if (!teste && dias > 0 && (await gratisJaUsado(env, email))) { // conta apagada e criada de novo com o mesmo e-mail
+    if (c.semGratis !== true) throw new Falha(409, GRATIS_USADO, { gratisUsado: true, valor: plano.valor });
+    dias = 0;
+  }
   const ate = somaDias(hoje(), dias), valor = teste ? VALOR_TESTE : plano.valor, n = teste ? 1 : plano.n, id = novoId();
   const inicio = dias > 0 ? `${ate}T12:00:00.000-03:00` : new Date(Date.now() + 5 * 60 * 1000).toISOString();
   const base = String(env.MP_API_BASE || 'https://api.mercadopago.com').replace(/\/+$/, '');
@@ -711,9 +717,26 @@ async function checkoutLP(req, env) {
   const ind = await indicacaoValida(env, c.ind, pid); // veio pelo link de alguém: fica anotado, e o bônus sai na 1ª mensalidade paga
   await instancia(env, `assinatura:${id}`).guardar({ pid, plano: c.plano, valor, meses: 1, n, ate, codigoAte: ate, codigo, mpAssinatura: String(mp.id), status: mp.status === 'authorized' ? 'ativa' : 'aberta', criado: Date.now(), casas: true, origem: 'lp', oferta: c.oferta === '3d' ? '3d' : 'base', ...(teste ? { teste: true } : {}), ...(ind ? { indicadoPor: ind } : {}) });
   await instancia(env, `painel:${pid}`).guardar({ codigo, n, ate, em: Date.now(), assinatura: id });
+  if (!teste && dias > 0) await anotarGratis(env, email, pid);
   if (ind) await instancia(env, `indicacao:${ind}`).anotarIndicado(pid, 'teste');
   return { assinatura: id, codigo, ate, dias, plano: c.plano, valor };
 }
+
+/* ---------- dias grátis: uma vez por pessoa ----------
+   Quando os dias grátis são dados, fica anotado o hash do e-mail (nunca o e-mail). Apagar a conta e criar outra com o mesmo
+   e-mail não dá os dias de novo: a pessoa pode assinar, mas a 1ª mensalidade é cobrada na hora, e só se ela disser que quer
+   (semGratis: true). O e-mail é normalizado: maiúsculas, o "+" do Gmail e os pontos do Gmail não fazem dele outro e-mail. */
+function emailNormal(e) {
+  let [u, d] = String(e || '').trim().toLowerCase().split('@');
+  if (!u || !d) return '';
+  u = u.split('+')[0];
+  if (d === 'gmail.com' || d === 'googlemail.com') { u = u.replace(/\./g, ''); d = 'gmail.com'; }
+  return u ? `${u}@${d}` : '';
+}
+async function caixaEmail(env, email) { const n = emailNormal(email); return n ? instancia(env, `email:${await sha('chave-gratis:' + n)}`) : null; }
+async function gratisJaUsado(env, email) { const cx = await caixaEmail(env, email); return cx ? !!(await cx.campos()).gratisEm : false; }
+async function anotarGratis(env, email, pid) { const cx = await caixaEmail(env, email); if (cx) await cx.guardar({ gratisEm: Date.now(), pid }); }
+const GRATIS_USADO = 'Esse e-mail já usou os dias grátis. Dá para assinar mesmo assim: a 1ª mensalidade é cobrada hoje.';
 
 /* ---------- indicação: o código de quem indicou vale se existe e não é o do próprio painel ---------- */
 const ehCodigoInd = s => /^[A-Z0-9]{6,10}$/.test(s || '');
@@ -808,10 +831,15 @@ async function pedidoPorCasas(req, env, c, pid, modo) {
   const plano = PLANOS_CASAS[c.plano];
   if (!plano) throw new Falha(400, 'Plano inválido.');
   const teste = ehTeste(env, pid), painel = await instancia(env, `painel:${pid}`).campos();
-  let ate, anterior = '';
+  let ate, anterior = '', gratisPara = '';
   if (modo === 'novo') {
     const jaTeve = !!painel.codigo || (c.licenca ? !!(await licencaVale(env, pid, c.licenca)) : false); // quem já teve liberação (mesmo vencida) não ganha os dias grátis de novo
-    const dias = teste ? 1 : jaTeve ? 0 : diasGratis(env);
+    let dias = teste ? 1 : jaTeve ? 0 : diasGratis(env);
+    if (!teste && dias > 0 && (await gratisJaUsado(env, c.email))) { // conta apagada e criada de novo com o mesmo e-mail
+      if (c.semGratis !== true) throw new Falha(409, GRATIS_USADO, { gratisUsado: true, valor: plano.valor });
+      dias = 0;
+    }
+    if (!teste && dias > 0) gratisPara = c.email;
     ate = somaDias(hoje(), dias);
   } else { // troca de plano: o plano novo começa quando o período já pago acabar; até lá vale o atual
     const atual = c.licenca ? await licencaVale(env, pid, c.licenca) : null;
@@ -824,6 +852,7 @@ async function pedidoPorCasas(req, env, c, pid, modo) {
   const ind = modo === 'novo' ? await indicacaoValida(env, c.ind, pid) : '';
   await instancia(env, `pedido:${id}`).guardar({ pid, modo, n, valor: 0, meses: 1, status: 'pago', criado: Date.now(), pagoEm: Date.now(), codigo, ate, gratis: true, casas: true, plano: c.plano, ...(anterior ? { anterior } : {}), ...(teste ? { teste: true } : {}), ...(ind ? { indicadoPor: ind } : {}) });
   if (ind) await instancia(env, `indicacao:${ind}`).anotarIndicado(pid, 'teste');
+  if (gratisPara) await anotarGratis(env, gratisPara, pid);
   return { pedido: id, valor: 0, gratis: true, semPagamento: true, casas: true, plano: c.plano, ate, dias: diasEntre(ate, hoje()) };
 }
 async function fecharPedido(env, pag) {
@@ -939,6 +968,42 @@ async function conferirAssinatura(env, id, a) {
   return caixa.campos();
 }
 
+/* ---------- cancelar a renovação no cartão (a conta vai ser apagada) ----------
+   Pede o id da assinatura, que só a conta conhece, e o número do painel, que tem de ser o dela. Cancela essa assinatura e a
+   que o servidor tem como a atual do painel. Se o Mercado Pago não confirmar, devolve erro e o painel não apaga a conta. */
+async function cancelarUma(env, id, pid) {
+  if (!ehPedido(id)) return false;
+  const cx = instancia(env, `assinatura:${id}`), a = await cx.campos();
+  if (a.pid !== pid || a.status === 'cancelada') return false;
+  let sub = a.mpAssinatura || '';
+  if (!sub && a.mpPlano) { // assinatura pela página do Mercado Pago: acha pelo plano, que é só deste pedido
+    const r = await mercadoPago(env, 'GET', `/preapproval/search?preapproval_plan_id=${encodeURIComponent(a.mpPlano)}`);
+    const achada = ((r && r.results) || []).find(x => x && x.id && x.status !== 'cancelled');
+    if (achada) sub = String(achada.id);
+  }
+  if (sub) {
+    try { await mercadoPago(env, 'PUT', `/preapproval/${encodeURIComponent(sub)}`, { status: 'cancelled' }); }
+    catch (e) { // o Mercado Pago recusa cancelar o que já está cancelado: confere antes de dar erro
+      const atual = await mercadoPago(env, 'GET', `/preapproval/${encodeURIComponent(sub)}`).catch(() => null);
+      if (!atual || atual.status !== 'cancelled') throw new Falha(502, 'O Mercado Pago não confirmou o cancelamento agora. Nada foi apagado. Tente de novo em instantes.');
+    }
+  }
+  await cx.guardar({ status: 'cancelada', canceladaEm: Date.now(), ...(sub ? { mpAssinatura: sub } : {}) });
+  return true;
+}
+async function cancelarAssinaturas(req, env) {
+  const c = await corpoJSON(req, 4096), pid = String(c.pid || '').toUpperCase(), id = String(c.id || '');
+  if (!ehPid(pid) || !ehPedido(id)) throw new Falha(400, 'Pedido em formato errado.');
+  if (!(await instancia(env, `painel:${pid}`).contar(`cancelar:${hoje()}`, 20))) throw new Falha(429, 'Muitas tentativas hoje. Chame no WhatsApp.');
+  const a = await instancia(env, `assinatura:${id}`).campos();
+  if (a.pid !== pid) throw new Falha(404, 'Não achei essa assinatura.');
+  if (!env.MP_ACCESS_TOKEN) throw new Falha(503, DESLIGADO);
+  const painel = await instancia(env, `painel:${pid}`).campos(), ids = [...new Set([id, painel.assinatura].filter(Boolean))];
+  let canceladas = 0;
+  for (const x of ids) if (await cancelarUma(env, x, pid)) canceladas++;
+  return { ok: true, canceladas };
+}
+
 /* ---------- rotas ---------- */
 async function rota(req, env) {
   const url = new URL(req.url), p = url.pathname.replace(/\/+$/, '') || '/', m = req.method;
@@ -992,6 +1057,7 @@ async function rota(req, env) {
     return json(req, env, await abrirAssinatura(req, env));
   }
 
+  if (p === '/assinatura/cancelar' && m === 'POST') return json(req, env, await cancelarAssinaturas(req, env));
   if (p === '/assinatura' && m === 'GET') {
     const id = url.searchParams.get('id');
     if (!ehPedido(id)) throw new Falha(400, 'Pedido inválido.');
@@ -1260,7 +1326,7 @@ export default {
     catch (e) {
       const status = e instanceof Falha ? e.status : 500;
       if (!(e instanceof Falha)) console.error(e);
-      return json(req, env, { erro: e instanceof Falha ? e.message : 'Erro no servidor.' }, status);
+      return json(req, env, { erro: e instanceof Falha ? e.message : 'Erro no servidor.', ...(e instanceof Falha && e.extra ? e.extra : {}) }, status);
     }
   },
 };

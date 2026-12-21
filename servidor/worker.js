@@ -666,7 +666,8 @@ async function pedirAssistente(env, { pergunta, historico, fatos }) {
   const fontesOrdenadas = [...fontes.filter(f => usadas.has(normUrl(f.url))), ...fontes.filter(f => !usadas.has(normUrl(f.url)))];
   return {
     texto: limpoA(o.texto, 2500),
-    destaque: { rotulo: limpoA(d.rotulo, 60), valor: limpoA(d.valor, 40), detalhe: limpoA(d.detalhe, 140) },
+    destaque: { rotulo: limpoA(d.rotulo, 60), valor: limpoA(d.valor, 40), detalhe: limpoA(d.detalhe, 140), percentual: (() => { const n = Number(String(d.percentual ?? '').replace('%', '').replace(',', '.')); return d.percentual !== '' && d.percentual != null && Number.isFinite(n) && n >= 0 && n <= 100 ? Math.round(n) : null; })(), percentual_rotulo: limpoA(d.percentual_rotulo, 30) },
+    lista_titulo: limpoA(o.lista_titulo, 40),
     lista,
     mensagem: limpoA(o.mensagem, 9000),
     mapa: limpoA(o.mapa, 80).replace(/\s+/g, ' '),

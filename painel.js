@@ -1899,7 +1899,6 @@ function viewAjustes() {
     + (!S.exemplo && liberado() ? bloco('Sua liberação', `${blocoLiberacao()}${blocoAssinatura()}<p class="dica">${linkTermos('Termos e condições')}${aceitou() ? `, aceitos em ${dataBR(S.termos.em)}.` : ''}</p>`) : '')
     + blocoIndicacao()
     + bloco('Ajuda', `<p class="calmo">Ficou com dúvida? Veja o passo a passo de novo ou chame a gente no WhatsApp.</p><div class="botoes"><button class="btn btn-sec" type="button" data-a="tour">${ic('info')}Ver o tutorial</button><a class="btn btn-sec" href="${esc(whatsPix('Oi! Estou usando o Chave e preciso de ajuda.'))}" target="_blank" rel="noopener">${ic('balao')}Chamar no WhatsApp</a></div>`)
-    + (MODO_TESTE ? bloco('Modelo 3D', `<ul class="lista"><li><button class="item" type="button" data-a="ir" data-aba="modelo3d"><span class="item-ic">${ic('casa')}</span><span class="item-txt"><span class="item-t">Modelo 3D da casa</span><span class="item-s">Veja e peça o modelo 3D do seu imóvel</span></span>${ic('dir', 'seta')}</button></li></ul>`) : '')
     + bloco('Você', `<ul class="lista"><li><button class="item" type="button" data-a="perfil"><span class="item-ic">${ic('usuario')}</span><span class="item-txt"><span class="item-t">${esc(S.perfil.nome || 'Sem nome')}</span><span class="item-s">${S.perfil.pix ? `Pix: ${esc(S.perfil.pix)}` : 'Sem chave Pix'} · tema ${temas[S.perfil.tema] || temas.sistema}</span></span>${ic('dir', 'seta')}</button></li></ul>`)
     + bloco('Seus dados', `<p class="calmo">${nuvem ? 'Fica guardado neste aparelho e, cifrado, na sua conta. Um backup de vez em quando não faz mal: é um arquivo que fica com você.' : 'Tudo fica guardado neste aparelho. Baixe um backup de vez em quando: se trocar de celular ou limpar o navegador, é ele que traz tudo de volta.'}</p>
       <div class="botoes"><button class="btn btn-sec" type="button" data-a="backup">${ic('baixar')}Baixar backup</button><label class="btn btn-sec">${ic('subir')}Restaurar backup<input type="file" id="arq-backup" accept=".json,application/json" hidden></label></div>
@@ -1978,18 +1977,38 @@ function pedirModelo3d(id) {
    Fica só na versão de teste por enquanto. Os dados do dono vão do aparelho para o servidor a cada pergunta; o servidor
    junta o prompt da Chave, chama a IA (e a busca na internet, quando precisa) e devolve texto, números, lista e texto pronto. */
 const AS = { itens: [], hist: [], ocupado: false };
-const AS_PERGUNTAS = ['Quanto vou receber este mês?', 'Qual casa está mais parada?', 'Me ajuda a responder um hóspede'];
 const AS_ID = (() => { let n = 0; return () => 'asg' + (++n); })();
-const asEmb = (girar) => { const i = AS_ID(); return `<svg viewBox="0 0 100 100" class="as-emb" aria-hidden="true"><defs><linearGradient id="${i}a" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#FBE7A8"/><stop offset=".5" stop-color="#E2BD6C"/><stop offset="1" stop-color="#9A7420"/></linearGradient><radialGradient id="${i}b" cx=".5" cy=".3" r=".8"><stop offset="0" stop-color="#26261f"/><stop offset="1" stop-color="#0f0f0d"/></radialGradient></defs><circle cx="50" cy="50" r="47" fill="url(#${i}b)"/><circle cx="50" cy="50" r="46" fill="none" stroke="url(#${i}a)" stroke-width="1.6" opacity=".5"/>${girar ? `<g class="as-rg"><circle cx="50" cy="50" r="46" fill="none" stroke="url(#${i}a)" stroke-width="2.8" stroke-linecap="round" stroke-dasharray="64 226"/></g>` : ''}<path d="M26 48 50 27l24 21v27H26z" fill="url(#${i}a)"/><circle cx="50" cy="52" r="5.2" fill="#14140F"/><path d="M47.4 55h5.2l1.8 13H45.6z" fill="#14140F"/></svg>`; };
-const AS_SETA = '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg>';
-const AS_DIR = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg>';
-const AS_MIC = '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21"/></svg>';
+const asSvg = (d, w = 20, sw = 1.9) => `<svg width="${w}" height="${w}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="${sw}" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
+const AS_I = {
+  seta: asSvg('<path d="M5 12h14M13 6l6 6-6 6"/>', 22, 2.3), dir: asSvg('<path d="M9 6l6 6-6 6"/>', 16, 2.2), mais: asSvg('<path d="M12 5v14M5 12h14"/>', 20, 2),
+  menu: asSvg('<path d="M4 8h16M4 12h16M4 16h10"/>', 19, 1.9), x: asSvg('<path d="M6 6l12 12M18 6 6 18"/>', 20, 2),
+  mic: asSvg('<rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21"/>', 20, 1.9),
+  teclado: asSvg('<rect x="3" y="6.5" width="18" height="11" rx="2.5"/><path d="M7 10.5h.01M10 10.5h.01M13 10.5h.01M16 10.5h.01M7.5 14h9"/>', 24, 1.7),
+  carteira: asSvg('<path d="M4 8.5A2.5 2.5 0 0 1 6.5 6H19v3"/><path d="M4 8.5V17a2 2 0 0 0 2 2h13a1 1 0 0 0 1-1v-8a1 1 0 0 0-1-1H6.5"/><circle cx="16.5" cy="13.5" r="1"/>', 19, 1.7),
+  agenda: asSvg('<rect x="3.5" y="5" width="17" height="15.5" rx="3"/><path d="M3.5 10h17M8 3v4M16 3v4"/>', 19, 1.7),
+  chat: asSvg('<path d="M5 5.5h14a1.5 1.5 0 0 1 1.5 1.5v8a1.5 1.5 0 0 1-1.5 1.5h-7l-4 3v-3H5A1.5 1.5 0 0 1 3.5 15V7A1.5 1.5 0 0 1 5 5.5z"/>', 19, 1.7),
+  copiar: asSvg('<rect x="8.5" y="8.5" width="11" height="11" rx="2.5"/><path d="M15.5 8.5v-2a2 2 0 0 0-2-2h-7a2 2 0 0 0-2 2v7a2 2 0 0 0 2 2h2"/>', 18, 1.7),
+  gostei: asSvg('<path d="M8 11v8H5.5A1.5 1.5 0 0 1 4 17.5v-5A1.5 1.5 0 0 1 5.5 11zM8 11l3.2-6.2a1.7 1.7 0 0 1 3.1 1.2L13.7 9h4.6a2 2 0 0 1 2 2.4l-1.2 6.4a2 2 0 0 1-2 1.6H8"/>', 18, 1.7),
+  enviar: asSvg('<path d="M12 4v11M7.5 8.5 12 4l4.5 4.5M5 14v4.5A1.5 1.5 0 0 0 6.5 20h11a1.5 1.5 0 0 0 1.5-1.5V14"/>', 18, 1.7),
+};
+const asEmb = (girar = false, halo = false) => { const i = AS_ID(); return `<svg viewBox="0 0 100 100" class="as-emb" aria-hidden="true"><defs><linearGradient id="${i}a" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#FBE7A8"/><stop offset=".5" stop-color="#E2BD6C"/><stop offset="1" stop-color="#9A7420"/></linearGradient><radialGradient id="${i}b" cx=".5" cy=".3" r=".8"><stop offset="0" stop-color="#26261f"/><stop offset="1" stop-color="#0f0f0d"/></radialGradient></defs><circle cx="50" cy="50" r="47" fill="url(#${i}b)"/><circle cx="50" cy="50" r="46" fill="none" stroke="url(#${i}a)" stroke-width="2.2" opacity=".75"/>${girar ? `<g class="as-rg"><circle cx="50" cy="50" r="46" fill="none" stroke="url(#${i}a)" stroke-width="3.4" stroke-linecap="round" stroke-dasharray="58 231"/></g>` : ''}<path d="M25 47.5 50 25.5l25 22V76H25z" fill="url(#${i}a)"/><circle cx="50" cy="50" r="6.4" fill="#14140F"/><circle cx="50" cy="49.2" r="2.5" fill="#E2BD6C"/><path d="M48.4 55.5h3.2V70h-3.2zM51.6 61.5h4.6v2.8h-4.6zM51.6 66.2h3.6V69h-3.6z" fill="#14140F"/></svg>`; };
+const asEmbG = (girar = false) => { const d = document.createElement('div'); d.className = 'as-halo'; d.innerHTML = asEmb(girar); return d; };
 const asVozOk = () => !!(window.SpeechRecognition || window.webkitSpeechRecognition);
 const asEl = (tag, cls, texto) => { const e = document.createElement(tag); if (cls) e.className = cls; if (texto != null) e.textContent = texto; return e; };
 const asHttps = u => (/^https:\/\/[^\s]+$/i.test(String(u || '')) ? String(u) : '');
+/* texto com os valores em reais (e nomes que o chamador pedir) em negrito, sem nunca montar HTML com o que veio da IA */
+function asRico(el, texto, nomes = []) {
+  const alvos = nomes.filter(n => n && String(n).length > 2).map(n => String(n).replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
+  const re = new RegExp('(R\\$\\s?[\\d.]+(?:,\\d{2})?' + (alvos.length ? '|' + alvos.join('|') : '') + ')', 'g');
+  String(texto || '').split(re).forEach((parte, i) => { if (i % 2) el.append(asEl('b', '', parte)); else if (parte) el.append(document.createTextNode(parte)); });
+  return el;
+}
+const asBotao = (cls, html, aria) => { const b = asEl('button', cls); b.type = 'button'; b.innerHTML = html; if (aria) b.setAttribute('aria-label', aria); return b; };
 function viewAssistente() {
-  return `<h1 class="as-h1" tabindex="-1">Assistente</h1><section class="as" id="as" aria-label="Assistente"><div class="as-corpo" id="as-corpo" aria-live="polite"></div>
-    <form class="as-barra" id="as-form" autocomplete="off"><button class="as-bt as-mic" type="button" data-a="as-mic" aria-label="Falar a pergunta" ${asVozOk() ? '' : 'hidden'}>${AS_MIC}</button><input id="as-in" type="text" maxlength="1000" enterkeyhint="send" placeholder="Pergunte ou fale…" aria-label="Sua pergunta"><button class="as-bt as-env" type="submit" aria-label="Enviar">${AS_SETA}</button></form></section>`;
+  return `<h1 class="as-h1" tabindex="-1">Assistente</h1><section class="as" id="as" aria-label="Assistente">
+    <div class="as-topo"><button class="as-circ" type="button" data-a="ir" data-aba="ajustes" aria-label="Ajustes">${AS_I.menu}</button><b>Assistente</b><button class="as-circ" type="button" data-a="as-nova" aria-label="Nova conversa">${AS_I.mais}</button></div>
+    <div class="as-corpo" id="as-corpo" aria-live="polite"></div>
+    <form class="as-barra" id="as-form" autocomplete="off"><label class="as-campo"><button class="as-mic" type="button" data-a="as-mic" aria-label="Falar a pergunta" ${asVozOk() ? '' : 'hidden'}>${AS_I.mic}</button><input id="as-in" type="text" maxlength="1000" enterkeyhint="send" placeholder="Pergunte ou fale…" aria-label="Sua pergunta"></label><button class="as-env" type="submit" aria-label="Enviar">${AS_I.seta}</button></form></section>`;
 }
 function fatosAssistente() {
   const t = hoje(), d = parse(t), ym = mesDe(t), m = resumoMes(ym), oc = ocupacao(ym), rs = S.reservas.filter(fechada);
@@ -2016,27 +2035,53 @@ function fatosAssistente() {
     modelos_de_mensagem: S.mensagens.slice(0, 8).map(x => ({ nome: x.nome, texto: x.texto })),
   };
 }
+const AS_PERGUNTAS = [[AS_I.carteira, 'Quanto vou receber este mês?', 'Quanto vou receber este mês?'], [AS_I.agenda, 'Qual casa está parada?', 'Qual casa está mais parada?'], [AS_I.chat, 'Responder um hóspede', 'Me ajuda a responder um hóspede']];
 function asRepouso() {
   const t = hoje(), h = new Date().getHours(), saud = h < 12 ? 'Bom dia' : h < 18 ? 'Boa tarde' : 'Boa noite', nome = String(S.perfil.nome || '').trim().split(/\s+/)[0] || '';
-  const rs = S.reservas.filter(fechada), hojeN = rs.filter(r => r.entrada === t || r.saida === t).length, al = alertas()[0];
-  const r = asEl('div', 'as-rep'); const em = asEl('div', 'as-emb-g'); em.innerHTML = asEmb(true); r.append(em);
+  const rs = S.reservas.filter(fechada), ab = dinheiroEmAberto(), entram = rs.filter(r => r.entrada === t).length, al = alertas()[0];
+  const r = asEl('div', 'as-rep'); r.append(asEmbG(true));
   r.append(asEl('h2', 'as-sauda', `${saud}${nome ? ', ' + nome : ''}.`), asEl('p', 'as-sub', 'O que você precisa?'));
-  const f = asEl('div', 'as-faixa'); [[din(dinheiroEmAberto().aReceber), 'A receber'], [Math.round(ocupacao(mesDe(t)).p * 100) + '%', 'Ocupação'], [String(hojeN), 'Hoje']].forEach(([a, b]) => { const c = asEl('div'); c.append(asEl('b', '', a), asEl('small', '', b)); f.append(c); }); r.append(f);
-  if (al) { const c = asEl('div', 'as-hoje'), tx = asEl('div'); tx.append(asEl('small', '', 'Para hoje'), asEl('p', '', `${al.titulo}${al.sub ? ' · ' + al.sub : ''}`)); const b = asEl('button', 'as-btn', 'Resolver'); b.type = 'button'; b.onclick = () => asEnviar(`Me ajuda com este aviso: ${al.titulo}${al.sub ? ' (' + al.sub + ')' : ''}`); c.append(tx, b); r.append(c); }
-  const p = asEl('div', 'as-perg'); AS_PERGUNTAS.forEach(q => { const b = asEl('button'); b.type = 'button'; b.append(asEl('span', '', q)); b.insertAdjacentHTML('beforeend', AS_DIR); b.onclick = () => asEnviar(q); p.append(b); }); r.append(p);
+  const f = asEl('div', 'as-faixa');
+  [[din(ab.aReceber), 'A receber', `${ab.saldos.length} ${ab.saldos.length === 1 ? 'reserva' : 'reservas'}`], [Math.round(ocupacao(mesDe(t)).p * 100) + '%', 'Ocupação', MESES[parse(t).getMonth()]], [String(entram), 'Hoje', entram === 1 ? 'entrada' : 'entradas']].forEach(([v, a, b]) => { const c = asEl('div'); const val = asEl('b'); if (/^R\$/.test(v)) { val.append(asEl('i', '', 'R$'), document.createTextNode(v.replace(/^R\$\s?/, ''))); } else val.textContent = v; c.append(asEl('small', '', a), val, asEl('span', '', b)); f.append(c); }); r.append(f);
+  if (al) { const c = asEl('div', 'as-hoje'), tx = asEl('div'); const frase = `${al.titulo}${al.sub ? ', ' + al.sub : ''}`; tx.append(asEl('small', '', 'Para hoje'), asRico(asEl('p'), frase)); const cobr = /saldo|vence|cobr|sinal/i.test(frase); c.append(tx, (() => { const b = asEl('button', 'as-btn', cobr ? 'Escrever' : 'Resolver'); b.type = 'button'; b.onclick = () => asEnviar(cobr ? `Escreve a cobrança: ${frase}` : `Me ajuda com este aviso: ${frase}`); return b; })()); r.append(c); }
+  const p = asEl('div', 'as-perg'); AS_PERGUNTAS.forEach(([ic, rot, q]) => { const b = asEl('button'); b.type = 'button'; b.append(asEl('span', 'as-pi')); b.firstChild.innerHTML = ic; b.append(asEl('span', 'as-pt', rot)); b.insertAdjacentHTML('beforeend', AS_I.dir); b.onclick = () => asEnviar(q); p.append(b); }); r.append(p);
   return r;
 }
 function asCopiar(texto) { const ok = () => toast('Texto copiado'); if (navigator.clipboard?.writeText) navigator.clipboard.writeText(texto).then(ok, () => toast('Não consegui copiar. Segure o texto e copie.')); else { const ta = document.createElement('textarea'); ta.value = texto; document.body.append(ta); ta.select(); try { document.execCommand('copy'); ok(); } catch (e) { toast('Não consegui copiar.'); } ta.remove(); } }
+function asAnel(pct, rotulo) {
+  const C = 2 * Math.PI * 40, w = asEl('div', 'as-anel'); const i = AS_ID();
+  w.innerHTML = `<svg viewBox="0 0 100 100" aria-hidden="true"><defs><linearGradient id="${i}" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#F7E3A6"/><stop offset="1" stop-color="#C79A3C"/></linearGradient></defs><circle cx="50" cy="50" r="40" fill="none" stroke="#2C2C27" stroke-width="9"/><circle cx="50" cy="50" r="40" fill="none" stroke="url(#${i})" stroke-width="9" stroke-linecap="round" stroke-dasharray="${(C * pct / 100).toFixed(1)} ${C.toFixed(1)}" transform="rotate(-90 50 50)"/></svg>`;
+  const c = asEl('div', 'as-anel-t'); c.append(asEl('b', '', pct + '%'), asEl('small', '', rotulo || '')); w.append(c); return w;
+}
 function asDesenhaIA(res) {
-  const w = asEl('div', 'as-ia'), q = asEl('div', 'as-quem'); const av = asEl('span', 'as-av'); av.innerHTML = asEmb(false); q.append(av, asEl('b', '', 'Assistente'), asEl('span', '', horaDe(res.em || Date.now()))); w.append(q);
-  const d = res.destaque; if (d && d.valor) { const x = asEl('div', 'as-dest'); x.append(asEl('div', 'as-rot', d.rotulo || ''), asEl('div', 'as-val', d.valor)); if (d.detalhe) x.append(asEl('div', 'as-det', d.detalhe)); w.append(x); }
-  if (res.lista?.length) { const ul = asEl('ul', 'as-lista'); res.lista.slice(0, 6).forEach(it => { const li = asEl('li'), c = asEl('div', 'as-it-t'); const l = asHttps(it.link); const tit = l ? asEl('a', '', it.titulo || l) : asEl('b', '', it.titulo || ''); if (l) { tit.href = l; tit.target = '_blank'; tit.rel = 'noopener noreferrer'; } c.append(tit); if (it.subtitulo) c.append(asEl('span', '', it.subtitulo)); li.append(c); const v = asEl('div', 'as-it-v'); if (it.valor) v.append(asEl('b', '', it.valor)); if (it.quando) v.append(asEl('span', '', it.quando)); li.append(v); ul.append(li); }); w.append(ul); }
-  if (res.texto) w.append(asEl('p', 'as-txt', res.texto));
+  const w = asEl('div', 'as-ia'), q = asEl('div', 'as-quem'); const av = asEl('span', 'as-av'); av.innerHTML = asEmb(false); q.append(av, asEl('b', '', 'Assistente'), asEl('span', 'as-hora', horaDe(res.em || Date.now())));
+  const cp = asEl('div', 'as-ferr'), tudo = [res.texto, res.mensagem].filter(Boolean).join('\n\n');
+  const bC = asBotao('', AS_I.copiar, 'Copiar a resposta'); bC.onclick = () => asCopiar(tudo);
+  const bG = asBotao('', AS_I.gostei, 'Gostei'); bG.onclick = () => { bG.classList.toggle('on'); if (bG.classList.contains('on')) toast('Obrigado! Anotei que gostou.'); };
+  const bS = asBotao('', AS_I.enviar, 'Compartilhar'); bS.onclick = () => { if (navigator.share) navigator.share({ text: tudo }).catch(() => {}); else asCopiar(tudo); };
+  cp.append(bC, bG, bS); q.append(cp); w.append(q);
+  const d = res.destaque;
+  if (d && d.valor) {
+    const x = asEl('div', 'as-dest'), e = asEl('div', 'as-dest-e');
+    const val = asEl('div', 'as-val'); const m = /^(R\$)\s?(.+)$/.exec(d.valor); if (m) val.append(asEl('i', '', m[1]), document.createTextNode(m[2])); else val.textContent = d.valor;
+    e.append(asEl('div', 'as-rot', d.rotulo || ''), val); if (d.detalhe) e.append(asRico(asEl('div', 'as-det'), d.detalhe)); x.append(e);
+    if (typeof d.percentual === 'number') x.append(asAnel(d.percentual, d.percentual_rotulo)); w.append(x);
+  }
+  if (res.lista?.length) {
+    const itens = res.lista.slice(0, 6), tempo = itens.some(i => i.quando);
+    if (res.lista_titulo) w.append(asEl('div', 'as-lt', res.lista_titulo));
+    const ul = asEl('ul', 'as-lista' + (tempo ? ' com-tempo' : ''));
+    itens.forEach((it, k) => { const li = asEl('li', k === 0 ? 'prim' : ''); if (tempo) li.append(asEl('span', 'as-qd', it.quando || ''));
+      const c = asEl('div', 'as-it-t'); const l = asHttps(it.link); const tit = l ? asEl('a', '', it.titulo || l) : asEl('b', '', it.titulo || ''); if (l) { tit.href = l; tit.target = '_blank'; tit.rel = 'noopener noreferrer'; } c.append(tit); if (it.subtitulo) c.append(asEl('span', '', it.subtitulo)); li.append(c);
+      if (it.valor) li.append(asEl('b', 'as-it-v', it.valor)); ul.append(li); });
+    w.append(ul);
+  }
+  if (res.texto) w.append(asRico(asEl('p', 'as-txt'), res.texto, (res.lista || []).map(i => i.titulo)));
   if (res.mensagem) { const m = asEl('div', 'as-msg'); m.append(asEl('small', '', 'Texto pronto'), asEl('p', '', res.mensagem)); const bs = asEl('div', 'as-acoes'); const c = asEl('button', 'as-btn', 'Copiar'); c.type = 'button'; c.onclick = () => asCopiar(res.mensagem); const wa = asEl('a', 'as-btn as-sec', 'Abrir no WhatsApp'); wa.href = 'https://wa.me/?text=' + encodeURIComponent(res.mensagem); wa.target = '_blank'; wa.rel = 'noopener noreferrer'; bs.append(c, wa); m.append(bs); w.append(m); }
   if (res.mapa) { const a = asEl('a', 'as-btn as-mapa', `Procurar no Google Maps: ${res.mapa}`); a.href = 'https://www.google.com/maps/search/?api=1&query=' + encodeURIComponent(res.mapa); a.target = '_blank'; a.rel = 'noopener noreferrer'; w.append(a); }
   const fs = (res.fontes || []).map(f => ({ url: asHttps(f.url), titulo: f.titulo || f.title || '' })).filter(f => f.url).slice(0, 5);
   if (fs.length) { const x = asEl('div', 'as-fontes'); x.append(asEl('small', '', 'Páginas que ela olhou')); fs.forEach(f => { const a = asEl('a', '', f.titulo || f.url); a.href = f.url; a.target = '_blank'; a.rel = 'noopener noreferrer'; x.append(a); }); w.append(x); }
-  if (res.sugestoes?.length) { const x = asEl('div', 'as-sug'); res.sugestoes.slice(0, 3).forEach(s => { const b = asEl('button', '', s); b.type = 'button'; b.onclick = () => asEnviar(s); x.append(b); }); w.append(x); }
+  if (res.sugestoes?.length) { const x = asEl('div', 'as-sug'); res.sugestoes.slice(0, 3).forEach((s, k) => { const b = asEl('button', k === 0 ? 'as-btn' : 'as-pill', s); b.type = 'button'; b.onclick = () => asEnviar(s); x.append(b); }); w.append(x); }
   if (typeof res.restam === 'number' && res.restam <= 10) w.append(asEl('small', 'as-restam', res.restam === 0 ? 'Essa foi a última pergunta deste mês.' : `Restam ${res.restam} ${res.restam === 1 ? 'pergunta' : 'perguntas'} neste mês.`));
   return w;
 }
@@ -2073,26 +2118,37 @@ let asRec = null, asRaf = 0, asT0 = 0;
 function asOuveEl() {
   let e = $('#as-ouve'); if (e) return e;
   e = asEl('div', 'as-ouve'); e.id = 'as-ouve'; e.hidden = true; e.setAttribute('role', 'dialog'); e.setAttribute('aria-label', 'Ouvindo');
-  e.innerHTML = `<button type="button" class="as-x" data-a="as-ouve-x" aria-label="Cancelar">✕</button><div class="as-tp" id="as-tp">0:00</div>
-    <div class="as-emb-g">${asEmb(true)}</div><div class="as-ouvindo">Estou ouvindo</div><p class="as-fala" id="as-fala">Pode falar…</p>
-    <svg class="as-onda" viewBox="0 0 560 120" preserveAspectRatio="none" aria-hidden="true"><defs><linearGradient id="asgo" x1="0" x2="1"><stop offset="0" stop-color="#E2BD6C" stop-opacity="0"/><stop offset=".25" stop-color="#E2BD6C"/><stop offset=".6" stop-color="#F7E3A6"/><stop offset="1" stop-color="#E2BD6C" stop-opacity="0"/></linearGradient></defs><path id="aso1" fill="none" stroke="url(#asgo)" stroke-width="2.4"/><path id="aso2" fill="none" stroke="url(#asgo)" stroke-width="1.6" opacity=".55"/><path id="aso3" fill="none" stroke="url(#asgo)" stroke-width="1.2" opacity=".3"/></svg>
-    <div class="as-ctl"><button type="button" data-a="as-ouve-teclado"><i>⌨</i>Teclado</button><button type="button" class="as-ok" data-a="as-ouve-ok"><i>${AS_SETA}</i>Enviar</button><button type="button" data-a="as-ouve-x"><i>✕</i>Sem som</button></div>`;
+  e.innerHTML = `<div class="as-molde"><div class="as-o-topo"><button type="button" class="as-circ" data-a="as-ouve-x" aria-label="Cancelar">${AS_I.x}</button><div class="as-tp"><i></i><span id="as-tp">00:00</span></div><span class="as-circ-vazio"></span></div>
+    <div class="as-o-emb"></div><div class="as-ouvindo">Estou ouvindo</div><p class="as-fala" id="as-fala" aria-live="polite"></p>
+    <svg class="as-onda" viewBox="0 0 560 120" preserveAspectRatio="none" aria-hidden="true"><defs><linearGradient id="asgo" x1="0" x2="1"><stop offset="0" stop-color="#E2BD6C" stop-opacity="0"/><stop offset=".22" stop-color="#E2BD6C"/><stop offset=".6" stop-color="#FFF1C2"/><stop offset="1" stop-color="#E2BD6C" stop-opacity="0"/></linearGradient><filter id="asbl" x="-10%" y="-60%" width="120%" height="220%"><feGaussianBlur stdDeviation="5"/></filter></defs>
+      <g filter="url(#asbl)" opacity=".85"><path id="asg1" fill="none" stroke="url(#asgo)" stroke-width="9"/><path id="asg2" fill="none" stroke="url(#asgo)" stroke-width="6"/></g>
+      <path id="aso1" fill="none" stroke="url(#asgo)" stroke-width="2.6"/><path id="aso2" fill="none" stroke="url(#asgo)" stroke-width="1.7" opacity=".7"/><path id="aso3" fill="none" stroke="url(#asgo)" stroke-width="1.1" opacity=".45"/></svg>
+    <p class="as-dica">Fale normalmente. Toque no botão dourado quando terminar.</p>
+    <div class="as-ctl"><button type="button" data-a="as-ouve-teclado"><i>${AS_I.teclado}</i>Teclado</button><button type="button" class="as-ok" data-a="as-ouve-ok"><i>${AS_I.seta}</i>Enviar</button><button type="button" data-a="as-ouve-x"><i>${AS_I.mic}</i>Sem som</button></div></div>`;
+  e.querySelector('.as-o-emb').append(asEmbG(true));
   document.body.append(e); return e;
+}
+function asFala(texto) {
+  const f = $('#as-fala'); if (!f) return; f.replaceChildren();
+  const ps = String(texto || '').trim().split(/\s+/).filter(Boolean);
+  if (!ps.length) { f.append(asEl('span', 'as-dim', 'Pode falar…')); return; }
+  const k = Math.max(0, ps.length - 2); if (k) f.append(document.createTextNode(ps.slice(0, k).join(' ') + ' '));
+  f.append(asEl('span', 'as-dim', ps.slice(k).join(' ')), asEl('span', 'as-cur'));
 }
 function asOnda(t) {
   const tt = (t - asT0) / 1000, vivo = Math.min(1, tt / .5);
-  ['aso1', 'aso2', 'aso3'].forEach((id, k) => { const p = $('#' + id); if (!p) return; let d = ''; for (let x = 0; x <= 560; x += 8) { const u = x / 560, env = Math.pow(Math.sin(Math.PI * u), 1.6), a = (26 - k * 6) * vivo * env * (.6 + .4 * Math.sin(tt * (1.3 + k * .5) + k)); const y = 60 + a * (Math.sin(u * 9 + tt * (2.1 + k * .7) + k * 1.7) * .6 + Math.sin(u * 4.3 - tt * (1.4 + k * .3)) * .4); d += (x ? 'L' : 'M') + x + ' ' + y.toFixed(1); } p.setAttribute('d', d); });
-  const s = Math.floor(tt), tp = $('#as-tp'); if (tp) tp.textContent = Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0');
+  [['aso1', 'asg1'], ['aso2', 'asg2'], ['aso3']].forEach(([id, g], k) => { const p = $('#' + id); if (!p) return; let d = ''; for (let x = 0; x <= 560; x += 6) { const u = x / 560, env = Math.pow(Math.sin(Math.PI * u), 1.5) * (1 + .45 * Math.exp(-Math.pow((u - .28) / .16, 2))), a = (30 - k * 7) * vivo * env * (.6 + .4 * Math.sin(tt * (1.3 + k * .5) + k)); const y = 60 + a * (Math.sin(u * 8.4 + tt * (2.1 + k * .7) + k * 1.9) * .6 + Math.sin(u * 3.7 - tt * (1.4 + k * .3) + k) * .4); d += (x ? 'L' : 'M') + x + ' ' + y.toFixed(1); } p.setAttribute('d', d); if (g) $('#' + g)?.setAttribute('d', d); });
+  const s = Math.floor(tt), tp = $('#as-tp'); if (tp) tp.textContent = String(Math.floor(s / 60)).padStart(2, '0') + ':' + String(s % 60).padStart(2, '0');
   asRaf = requestAnimationFrame(asOnda);
 }
-function asOuveLiga(on) { const e = asOuveEl(); e.hidden = !on; document.documentElement.classList.toggle('as-escutando', on); cancelAnimationFrame(asRaf); if (on) { asT0 = performance.now(); $('#as-fala').textContent = 'Pode falar…'; asRaf = requestAnimationFrame(asOnda); } }
+function asOuveLiga(on) { const e = asOuveEl(); e.hidden = !on; document.documentElement.classList.toggle('as-escutando', on); cancelAnimationFrame(asRaf); if (on) { asT0 = performance.now(); asFala(''); asRaf = requestAnimationFrame(asOnda); } }
 function asOuvir() {
   const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
   if (!SR) { toast('Este aparelho não deixa o painel ouvir. Digite a pergunta.'); return; }
   if (asRec) return;
   const r = new SR(); r.lang = 'pt-BR'; r.interimResults = true; r.continuous = true;
   let modo = 'enviar', texto = '';
-  r.onresult = e => { let f = '', p = ''; for (let i = 0; i < e.results.length; i++) { const x = e.results[i]; if (x.isFinal) f += x[0].transcript + ' '; else p += x[0].transcript; } texto = (f + p).trim(); $('#as-fala').textContent = texto || 'Pode falar…'; };
+  r.onresult = e => { let f = '', p = ''; for (let i = 0; i < e.results.length; i++) { const x = e.results[i]; if (x.isFinal) f += x[0].transcript + ' '; else p += x[0].transcript; } texto = (f + p).trim(); asFala(texto); };
   r.onerror = e => { if (e.error === 'not-allowed' || e.error === 'service-not-allowed') toast('Libere o microfone no navegador para falar com a Assistente.'); else if (e.error !== 'no-speech' && e.error !== 'aborted') toast('Não consegui ouvir agora. Tente de novo ou digite.'); modo = 'cancelar'; };
   r.onend = () => { asRec = null; asOuveLiga(false); if (modo === 'enviar' && texto) asEnviar(texto); else if (modo === 'teclado') { const i = $('#as-in'); if (i) { i.value = texto; i.focus(); } } };
   r._modo = m => { modo = m; };
@@ -2812,7 +2868,8 @@ function render() {
   document.body.classList.toggle('sem-vendas', !vendasLigada());
   $$('.marca[data-a="ir"]').forEach(a => { a.dataset.aba = v ? 'v-inicio' : 'inicio'; a.setAttribute('href', v ? '#v-inicio' : '#inicio'); });
   $$('.nav-as').forEach(a => { a.hidden = !MODO_TESTE; });
-  $$('[data-aba="modelo3d"][data-nav]').forEach(a => { a.hidden = MODO_TESTE; }); // na versão de teste o 3D mora em Ajustes
+  if (MODO_TESTE) { const rot = { calendario: 'Agenda', financeiro: 'Dinheiro' }; $$('[data-nav]').forEach(a => { const n = rot[a.dataset.aba]; const s = n && a.querySelector('span'); if (s && s.textContent !== n) s.textContent = n; }); } // nomes do modelo da Assistente
+  document.body.classList.toggle('as-tela', MODO_TESTE && ui.aba === 'assistente' && !S.boasVindas && !precisaConta());
   const inicial = S.perfil.nome.trim().charAt(0).toUpperCase();
   $('#avatar').innerHTML = inicial ? `<span>${esc(inicial)}</span>` : ic('ajustes');
   document.body.classList.toggle('modo-bv', !!S.boasVindas || precisaConta());
@@ -2822,7 +2879,7 @@ function render() {
   if (S.boasVindas) { mostrarTrava(false); $('#v').innerHTML = avisoArmazenamento() + bannerTeste() + viewBoasVindas(); fab.hidden = true; return; }
   if (precisaConta()) { mostrarTrava(false); $('#v').innerHTML = avisoArmazenamento() + bannerTeste() + viewPrecisaConta(); fab.hidden = true; return; }
   if (!S.exemplo && LIC.k !== chaveLic()) { conferirLicenca().then(() => render()); return; } // confere em milissegundos e volta
-  $('#v').innerHTML = avisoArmazenamento() + bannerTeste() + (S.exemplo ? bannerExemplo() : '') + VIEWS[ui.aba]();
+  $('#v').innerHTML = (ui.aba === 'assistente' ? '' : avisoArmazenamento() + bannerTeste() + (S.exemplo ? bannerExemplo() : '')) + VIEWS[ui.aba]();
   const f = ui.aba.startsWith('v-') ? CV.fabDe(ui.aba) : FAB[ui.aba];
   fab.hidden = !f || (!ui.aba.startsWith('v-') && !S.imoveis.length);
   if (f) { fab.setAttribute('aria-label', f[0]); $('#fab-txt').textContent = f[0]; fab.dataset.acao = f[1]; }
@@ -4202,6 +4259,7 @@ function excluirCom(titulo, texto, fn, msg) {
 }
 const ACOES = {
   'as-mic': () => asOuvir(),
+  'as-nova': () => { AS.itens = []; AS.hist = []; AS.ocupado = false; asRender(); },
   'as-ouve-ok': () => asParar('enviar'),
   'as-ouve-x': () => asParar('cancelar'),
   'as-ouve-teclado': () => asParar('teclado'),

@@ -1,30 +1,24 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="-12 0 224 236" role="img" aria-label="Chavinha, o mascote do Chave">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 224" role="img" aria-label="Chavinha, o mascote do Chave">
   <defs>
-    <linearGradient id="ouro" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#F7DE94"/><stop offset=".55" stop-color="#E2BD6C"/><stop offset="1" stop-color="#C99A3B"/></linearGradient>
+    <radialGradient id="ouro" cx=".38" cy=".3" r=".85"><stop offset="0" stop-color="#FBE7A8"/><stop offset=".5" stop-color="#E9C676"/><stop offset="1" stop-color="#C99A3F"/></radialGradient>
+    <radialGradient id="ouro2" cx=".4" cy=".25" r=".9"><stop offset="0" stop-color="#F3D98F"/><stop offset="1" stop-color="#C9993E"/></radialGradient>
+    <filter id="mole" x="-30%" y="-30%" width="160%" height="160%"><feGaussianBlur stdDeviation="3.2"/></filter>
   </defs>
-  <g stroke="#191813" stroke-width="8" stroke-linejoin="round" stroke-linecap="round">
-    <!-- pés -->
-    <ellipse cx="85" cy="218" rx="13" ry="8" fill="url(#ouro)"/><ellipse cx="115" cy="218" rx="13" ry="8" fill="url(#ouro)"/>
-    <!-- dentes e haste -->
-    <rect x="108" y="160" width="40" height="19" rx="9.5" fill="url(#ouro)"/>
-    <rect x="108" y="188" width="30" height="17" rx="8.5" fill="url(#ouro)"/>
-    <rect x="84" y="124" width="32" height="88" rx="16" fill="url(#ouro)"/>
-    <!-- bracinhos -->
-    <path d="M46 112c-22 2-34-6-38-24" fill="none" stroke-width="16"/><path d="M46 112c-22 2-34-6-38-24" fill="none" stroke="#E2BD6C" stroke-width="6"/>
-    <path d="M154 112c22-2 32-14 34-32" fill="none" stroke-width="16"/><path d="M154 112c22-2 32-14 34-32" fill="none" stroke="#E2BD6C" stroke-width="6"/>
-    <circle cx="8" cy="86" r="10" fill="url(#ouro)"/><circle cx="188" cy="78" r="10" fill="url(#ouro)"/>
-    <!-- cabeça (a argola da chave) -->
-    <circle cx="100" cy="78" r="60" fill="url(#ouro)"/>
-  </g>
-  <circle cx="100" cy="33" r="9" fill="#191813"/>
-  <path d="M52 62c5-20 22-32 40-36" fill="none" stroke="#fff" stroke-width="7" stroke-linecap="round" opacity=".6"/>
-  <!-- rosto -->
-  <g stroke="#191813" stroke-width="5">
-    <ellipse cx="80" cy="76" rx="14" ry="17" fill="#fff"/><ellipse cx="120" cy="76" rx="14" ry="17" fill="#fff"/>
-  </g>
-  <ellipse cx="82" cy="79" rx="8" ry="10.5" fill="#191813"/><ellipse cx="122" cy="79" rx="8" ry="10.5" fill="#191813"/>
-  <circle cx="85" cy="74" r="3.6" fill="#fff"/><circle cx="125" cy="74" r="3.6" fill="#fff"/>
-  <ellipse cx="58" cy="100" rx="9" ry="6" fill="#F47230" opacity=".55"/><ellipse cx="142" cy="100" rx="9" ry="6" fill="#F47230" opacity=".55"/>
-  <path d="M82 102c10 20 26 20 36 0z" fill="#191813" stroke="#191813" stroke-width="5" stroke-linejoin="round"/>
-  <path d="M92 114c5-5 11-5 16 0-5 5-11 5-16 0z" fill="#F0707A"/>
+  <ellipse cx="100" cy="212" rx="46" ry="6" fill="#000" opacity=".22" filter="url(#mole)"/>
+  <!-- dentes, haste, pés, braços: tudo fofo e sem contorno -->
+  <rect x="106" y="152" width="46" height="22" rx="11" fill="url(#ouro2)"/>
+  <rect x="106" y="182" width="34" height="20" rx="10" fill="url(#ouro2)"/>
+  <rect x="78" y="118" width="44" height="86" rx="22" fill="url(#ouro2)"/>
+  <ellipse cx="86" cy="205" rx="16" ry="8" fill="#C9993E"/><ellipse cx="114" cy="205" rx="16" ry="8" fill="#C9993E"/>
+  <ellipse cx="38" cy="124" rx="13" ry="20" transform="rotate(28 38 124)" fill="url(#ouro2)"/>
+  <ellipse cx="162" cy="124" rx="13" ry="20" transform="rotate(-28 162 124)" fill="url(#ouro2)"/>
+  <!-- cabeça: a argola da chave -->
+  <circle cx="100" cy="80" r="64" fill="url(#ouro)"/>
+  <circle cx="100" cy="30" r="9" fill="#A97E2A" opacity=".75"/><circle cx="100" cy="28.5" r="5.5" fill="#7A5A1A" opacity=".55"/>
+  <!-- rosto: olhinhos pretos, bochechas rosadas, sorriso -->
+  <ellipse cx="68" cy="100" rx="13" ry="8" fill="#F28B7C" opacity=".6" filter="url(#mole)"/>
+  <ellipse cx="132" cy="100" rx="13" ry="8" fill="#F28B7C" opacity=".6" filter="url(#mole)"/>
+  <circle cx="80" cy="84" r="6.5" fill="#2A1E08"/><circle cx="120" cy="84" r="6.5" fill="#2A1E08"/>
+  <circle cx="82" cy="81.8" r="2" fill="#fff"/><circle cx="122" cy="81.8" r="2" fill="#fff"/>
+  <path d="M86 100c8 9 20 9 28 0" fill="none" stroke="#2A1E08" stroke-width="4.2" stroke-linecap="round"/>
 </svg>

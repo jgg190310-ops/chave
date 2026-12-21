@@ -178,6 +178,7 @@ const CHK_ENTRADA = ['Casa limpa e arejada', 'Roupa de cama e banho no lugar', '
 const CHK_SAIDA = ['Chaves devolvidas', 'Vistoria: nada quebrado ou faltando', 'Lixo retirado', 'Portas e janelas trancadas', 'Gás e luzes desligados'];
 const MENSAGENS_PADRAO = [
   { id: 'confirma', nome: 'Confirmação da reserva', texto: 'Olá, {nome}! Sua reserva está confirmada.\n\n{imovel}\nEntrada: {entrada}, a partir das {hora_entrada}\nSaída: {saida}, até as {hora_saida}\nTotal: {total}\n\nQualquer dúvida, é só chamar por aqui.' },
+  { id: 'pre', nome: 'Cobrança do sinal (pré-reserva)', texto: 'Oi, {nome}! Guardei as datas para você.\n\n{imovel}\nEntrada: {entrada}\nSaída: {saida}\nTotal: {total}\n\nPara confirmar, é só fazer o sinal de {sinal} até {prazo}.\nChave Pix: {pix}\n\nDepois desse prazo as datas liberam. Me manda o comprovante por aqui, combinado?' },
   { id: 'chegada', nome: 'Instruções de chegada', texto: 'Oi, {nome}! Está chegando o dia.\n\n{imovel}\nEntrada: {entrada}, a partir das {hora_entrada}\nEndereço: {endereco}\n\nMe avise quando estiver a caminho, combinado?' },
   { id: 'saldo', nome: 'Cobrança do restante', texto: 'Oi, {nome}! Passando para lembrar do restante da sua reserva ({imovel}): {falta}.\n\nChave Pix: {pix}\n\nAssim que fizer, me manda o comprovante por aqui. Obrigado!' },
   { id: 'saida', nome: 'Lembrete de saída', texto: 'Bom dia, {nome}! Só lembrando que a saída é hoje, até as {hora_saida}.\n\nAntes de sair, é só fechar portas e janelas e deixar as chaves no lugar combinado. Boa viagem de volta!' },
@@ -292,6 +293,8 @@ function migrar(s) {
   if (!out.hospedes || typeof out.hospedes !== 'object') out.hospedes = {};
   if (!out.modelos3d || typeof out.modelos3d !== 'object' || Array.isArray(out.modelos3d)) out.modelos3d = {};
   for (const r of out.reservas) { r.chkE ||= {}; r.chkS ||= {}; r.msgs ||= []; r.status ||= 'confirmada'; }
+  // a mensagem de cobrança da pré-reserva entra uma vez nas contas antigas (quem apagar depois não a vê voltar)
+  if (!out.mensagens.some(m => m.id === 'pre') && !out.perfil.msgPreOk) { const i = out.mensagens.findIndex(m => m.id === 'confirma'); out.mensagens.splice(i + 1, 0, { ...MENSAGENS_PADRAO.find(m => m.id === 'pre') }); out.perfil.msgPreOk = true; }
   for (const c of out.contas) c.pagos ||= {};
   for (const im of out.imoveis) if (!Array.isArray(im.calendarios)) im.calendarios = [];
   // versão 1 sugeria 3% para o Airbnb (taxa dividida). No Brasil, em 2026, o padrão virou a taxa única de 16%.
@@ -841,9 +844,13 @@ const linkConvite = () => `${location.origin}${location.pathname}#entrar=${fmtCo
 /* --- agendas: o painel vira um calendário (.ics) que o Airbnb e o Booking leem --- */
 async function publicarAgendas() {
   if (!nuvem || S.exemplo) return;
+  // cada casa ganha o link sozinha, assim que a conta existe: o dono só copia e cola nas plataformas
+  const semLink = S.imoveis.filter(im => !im.agenda);
+  if (semLink.length) { for (const im of semLink) im.agenda = novoToken(); salvar(); if (!dlg.open) render(); }
   const k = await chaves(), corte = addDias(hoje(), -1), agendas = {};
   for (const im of S.imoveis) {
     if (!im.agenda) continue;
+    // reservas, bloqueios e pré-reservas dentro do prazo: tudo o que ocupa a casa fecha as datas lá fora
     const eventos = S.reservas.filter(r => ativa(r) && r.imovel === im.id && r.saida >= corte && r.saida > r.entrada)
       .sort((a, b) => a.entrada.localeCompare(b.entrada)).slice(0, 2000).map(r => [r.entrada, r.saida, r.canal || 'outro']);
     agendas[im.agenda] = { nome: 'Painel do imóvel', eventos };
@@ -961,8 +968,8 @@ function vaosLivres(imId, de, dias) {
 }
 function fatosIA() {
   const t = hoje(), amanha = addDias(t, 1), ym = mesDe(t), d = parse(t);
-  const rs = S.reservas.filter(ehReserva);
-  const ev = r => ({ hospede: primeiroNome(r), imovel: nomeImovel(r.imovel), entrada: r.entrada, saida: r.saida, noites: noites(r), pessoas: r.pessoas || 0, canal: canalDe(r).nome, valor: r.total || 0, falta_receber: falta(r), limpeza_marcada: !!limpezaDa(r) });
+  const rs = S.reservas.filter(fechada);
+  const ev = r => ({ hospede: primeiroNome(r), imovel: nomeImovel(r.imovel), entrada: r.entrada, saida: r.saida, noites: noites(r), pessoas: r.pessoas || 0, canal: canalDe(r).nome, valor: r.total || 0, falta_receber: falta(r), limpeza_marcada: !!limpezaDa(r), ...(caucaoEmMaos(r) ? { caucao_em_maos: r.caucao } : {}) });
   const m = resumoMes(ym), oc = ocupacao(ym), ant = resumoMes(addMes(ym, -1)), passado = resumoMes(addMes(ym, -12));
   const nomes = new Map(S.reservas.map(r => [r.id, r]));
   const al = alertas().map(a => { const r = nomes.get(a.id); let txt = `${a.titulo} (${a.sub})`; if (r?.hospede) txt = txt.split(r.hospede).join(primeiroNome(r)); return txt; });
@@ -977,6 +984,7 @@ function fatosIA() {
     entram_amanha: rs.filter(r => r.entrada === amanha).map(ev),
     saem_amanha: rs.filter(r => r.saida === amanha).map(ev),
     entradas_proximos_7_dias: rs.filter(r => r.entrada > amanha && r.entrada <= addDias(t, 7)).map(ev),
+    pre_reservas_esperando_sinal: S.reservas.filter(ehPre).map(r => ({ hospede: primeiroNome(r), imovel: nomeImovel(r.imovel), entrada: r.entrada, saida: r.saida, sinal: r.sinal || 0, prazo: rotPrazo(r) })),
     alertas: al.slice(0, 12),
     tarefas_de_hoje: S.tarefas.filter(x => !x.feita && x.data === t).map(x => x.titulo),
     tarefas_atrasadas: S.tarefas.filter(x => !x.feita && x.data && x.data < t).length,
@@ -1025,10 +1033,40 @@ const imovelPor = id => S.imoveis.find(i => i.id === id);
 const nomeImovel = id => imovelPor(id)?.nome || (id ? 'Imóvel apagado' : 'Geral');
 const reservaPor = id => S.reservas.find(r => r.id === id);
 const noites = r => Math.max(0, difDias(r.saida, r.entrada));
-const ativa = r => r.status !== 'cancelada';
+/* status: confirmada, pre (pré-reserva, segura as datas até o prazo), expirada (pré-reserva que venceu) e cancelada.
+   "ativa" ocupa o calendário e fecha as datas (pré-reserva inclusa); "fechada" é a reserva confirmada, a que conta no financeiro. */
+const ativa = r => r.status !== 'cancelada' && r.status !== 'expirada';
+const ehPre = r => r.status === 'pre';
 const ehReserva = r => ativa(r) && !r.bloqueio;
+const fechada = r => ehReserva(r) && !ehPre(r);
 const liquido = r => r2((r.total || 0) - (r.taxa || 0));
 const falta = r => Math.max(0, r2((r.total || 0) - (r.recebido || 0)));
+/* ---------- pré-reserva: o prazo do sinal ---------- */
+const PRAZOS_PRE = [['24', '24 horas'], ['48', '48 horas']];
+const msPrazo = r => (r.prazo ? r.prazo - Date.now() : 0);
+function rotPrazo(r) {
+  const ms = msPrazo(r);
+  if (ms <= 0) return 'venceu';
+  const h = Math.floor(ms / 36e5), m = Math.floor((ms % 36e5) / 6e4);
+  if (h >= 48) return `vence em ${Math.round(h / 24)} dias`;
+  if (h >= 1) return `vence em ${h}h${m ? ` ${pad(m)}min` : ''}`;
+  return `vence em ${Math.max(1, m)} min`;
+}
+const prazoFalado = r => { if (!r.prazo) return ''; const d = new Date(r.prazo), dia = iso(d); return `${dia === hoje() ? 'hoje' : dia === addDias(hoje(), 1) ? 'amanhã' : `${DIA_C[d.getDay()]}, ${d.getDate()} de ${MESES[d.getMonth()]}`} às ${pad(d.getHours())}:${pad(d.getMinutes())}`; };
+/* venceu o prazo e o sinal não veio: a pré-reserva sai do calendário sozinha e as datas liberam (fica no histórico como vencida) */
+function expirarPreReservas() {
+  if (!pronto || S.boasVindas) return false;
+  const agora = Date.now(), vencidas = S.reservas.filter(r => ehPre(r) && r.prazo && r.prazo <= agora);
+  if (!vencidas.length) return false;
+  for (const r of vencidas) { r.status = 'expirada'; r.expirouEm = agora; S.tarefas = S.tarefas.filter(x => !(x.reserva === r.id && !x.feita)); }
+  salvar();
+  if (dlg.open) refazerFolha(); else render();
+  toast(vencidas.length === 1 ? `A pré-reserva de ${vencidas[0].hospede} venceu: as datas liberaram.` : `${vencidas.length} pré-reservas venceram: as datas liberaram.`);
+  return true;
+}
+/* caução: o que está com o dono e ainda não voltou para o hóspede */
+const caucaoEmMaos = r => !!(r.caucao > 0 && r.caucaoSit === 'em-maos');
+const sinalDe = r => (r.sinal > 0 ? r.sinal : r.recebido > 0 && r.recebido < (r.total || 0) ? r.recebido : 0);
 const emCasa = (r, d) => r.entrada <= d && d < r.saida;
 const limpezaDa = r => S.tarefas.find(x => x.reserva === r.id && x.tipo === 'limpeza');
 function noitesNoMes(r, ym) {
@@ -1039,15 +1077,23 @@ function noitesNoMes(r, ym) {
 function ocupacao(ym, imovel) {
   const ims = imovel ? [imovel] : S.imoveis.map(i => i.id);
   const total = diasNoMes(ym) * ims.length;
-  const n = soma(S.reservas.filter(r => ehReserva(r) && ims.includes(r.imovel)), r => noitesNoMes(r, ym));
+  const n = soma(S.reservas.filter(r => fechada(r) && ims.includes(r.imovel)), r => noitesNoMes(r, ym));
   return { noites: n, total, p: total ? Math.min(1, n / total) : 0 };
 }
-/* A receita de uma reserva conta inteira no mês da entrada. */
+/* A receita de uma reserva conta inteira no mês da entrada. A caução que ficou com o dono entra como receita no mês em que ficou. */
 function resumoMes(ym, imovel) {
-  const reservas = S.reservas.filter(r => ehReserva(r) && mesDe(r.entrada) === ym && (imovel === undefined || r.imovel === imovel));
+  const reservas = S.reservas.filter(r => fechada(r) && mesDe(r.entrada) === ym && (imovel === undefined || r.imovel === imovel));
   const despesas = S.despesas.filter(d => mesDe(d.data) === ym && (imovel === undefined || (d.imovel || '') === imovel));
-  const bruto = r2(soma(reservas, r => r.total)), taxas = r2(soma(reservas, r => r.taxa)), desp = r2(soma(despesas, d => d.valor));
-  return { reservas, despesas, bruto, taxas, liquido: r2(bruto - taxas), desp, lucro: r2(bruto - taxas - desp) };
+  const retidas = S.reservas.filter(r => !r.bloqueio && r.caucaoSit === 'retida' && r.caucao > 0 && mesDe(r.caucaoEm || r.saida) === ym && (imovel === undefined || r.imovel === imovel));
+  const caucoes = r2(soma(retidas, r => r.caucao));
+  const bruto = r2(soma(reservas, r => r.total) + caucoes), taxas = r2(soma(reservas, r => r.taxa)), desp = r2(soma(despesas, d => d.valor));
+  return { reservas, despesas, bruto, taxas, liquido: r2(bruto - taxas), desp, lucro: r2(bruto - taxas - desp), caucoes, retidas };
+}
+/* sinais, saldos e cauções em aberto, para o financeiro e os avisos */
+function dinheiroEmAberto() {
+  const t = hoje(), rs = S.reservas.filter(fechada);
+  const saldos = rs.filter(r => falta(r) > 0 && r.saida >= t), emMaos = S.reservas.filter(r => ehReserva(r) && caucaoEmMaos(r));
+  return { saldos, aReceber: r2(soma(saldos, falta)), emMaos, caucoes: r2(soma(emMaos, r => r.caucao)), aDevolver: emMaos.filter(r => r.saida < t) };
 }
 function resumoAno(ano) {
   let bruto = 0, taxas = 0, desp = 0;
@@ -1087,14 +1133,20 @@ function alertas() {
       out.push({ nivel: 'critico', titulo: `Datas em conflito na ${nomeImovel(r.imovel)}`, sub: `${r.hospede} (${rotPeriodo(r.entrada, r.saida)}) e ${o.hospede} (${rotPeriodo(o.entrada, o.saida)})`, acao: 'ver-reserva', id: r.id, botao: 'Ver' });
     }
   }
+  for (const r of S.reservas) { // pré-reservas: o prazo do sinal está acabando
+    if (!ehPre(r) || !r.prazo) continue;
+    const ms = msPrazo(r);
+    out.push(ms <= 6 * 36e5 ? { nivel: 'serio', titulo: `Pré-reserva de ${r.hospede} ${rotPrazo(r)}`, sub: `${nomeImovel(r.imovel)} · ${rotPeriodo(r.entrada, r.saida)} · confirme ou cobre o sinal antes de o prazo acabar`, acao: 'ver-reserva', id: r.id, botao: 'Ver' }
+      : { nivel: 'aviso', titulo: `Pré-reserva: ${r.hospede} (${rotPrazo(r)})`, sub: `${nomeImovel(r.imovel)} · ${rotPeriodo(r.entrada, r.saida)}${r.sinal ? ` · sinal de ${din0(r.sinal)}` : ''}`, acao: 'ver-reserva', id: r.id, botao: 'Ver' });
+  }
   for (const r of S.reservas) {
-    if (!ehReserva(r)) continue;
-    const f = falta(r);
+    if (!fechada(r)) continue;
+    const f = falta(r), d = difDias(r.entrada, t), direto = ['direto', 'outro'].includes(r.canal) || r.sinal > 0;
     if (f > 0 && r.saida < t) out.push({ nivel: 'serio', titulo: `Falta receber ${din0(f)} de ${r.hospede}`, sub: `${nomeImovel(r.imovel)} · saiu ${rotDia(r.saida).toLowerCase()}`, acao: 'pagamento', id: r.id, botao: 'Registrar' });
-    else if (f > 0 && !(r.recebido > 0) && ['direto', 'outro'].includes(r.canal) && difDias(r.entrada, t) <= 7) {
-      const d = difDias(r.entrada, t);
-      out.push({ nivel: d <= 2 ? 'serio' : 'aviso', titulo: `Reserva sem pagamento: ${r.hospede}`, sub: `${nomeImovel(r.imovel)} · ${d <= 0 ? 'já entrou' : `entra ${rotDia(r.entrada).toLowerCase()}`} · ${din0(r.total)}`, acao: 'pagamento', id: r.id, botao: 'Registrar' });
-    }
+    else if (f > 0 && direto && d >= 0 && d <= 3) out.push({ nivel: 'serio', titulo: `Saldo pendente: ${din0(f)} de ${r.hospede}`, sub: `${nomeImovel(r.imovel)} · entra ${rotDia(r.entrada).toLowerCase()} · ${r.recebido > 0 ? `sinal de ${din0(r.recebido)} pago, falta o restante` : 'nada recebido ainda'}`, acao: 'pagamento', id: r.id, botao: 'Registrar' });
+    else if (f > 0 && direto && d < 0 && r.saida >= t) out.push({ nivel: 'serio', titulo: `Saldo pendente: ${din0(f)} de ${r.hospede}`, sub: `${nomeImovel(r.imovel)} · já está na casa`, acao: 'pagamento', id: r.id, botao: 'Registrar' });
+    else if (f > 0 && !(r.recebido > 0) && ['direto', 'outro'].includes(r.canal) && d <= 7) out.push({ nivel: 'aviso', titulo: `Reserva sem pagamento: ${r.hospede}`, sub: `${nomeImovel(r.imovel)} · entra ${rotDia(r.entrada).toLowerCase()} · ${din0(r.total)}`, acao: 'pagamento', id: r.id, botao: 'Registrar' });
+    if (caucaoEmMaos(r) && r.saida < t) out.push({ nivel: 'aviso', titulo: `Caução de ${din0(r.caucao)} ainda não devolvida: ${r.hospede}`, sub: `${nomeImovel(r.imovel)} · saiu ${rotDia(r.saida).toLowerCase()} · devolva ou marque que ficou com você`, acao: 'pagamento', id: r.id, botao: 'Resolver' });
     if (r.saida >= t && difDias(r.saida, t) <= 30 && !limpezaDa(r)) out.push({ nivel: difDias(r.saida, t) <= 2 ? 'serio' : 'aviso', titulo: `Sem limpeza marcada: saída de ${r.hospede}`, sub: `${nomeImovel(r.imovel)} · ${rotDia(r.saida).toLowerCase()}`, acao: 'marcar-limpeza', id: r.id, botao: 'Marcar' });
   }
   const ym = mesDe(t);
@@ -1127,7 +1179,7 @@ function alertas() {
 const lista = xs => xs.length <= 1 ? xs.join('') : `${xs.slice(0, -1).join(', ')} e ${xs[xs.length - 1]}`;
 function resumoDia() {
   const t = hoje(), ym = mesDe(t), frases = [];
-  const rs = S.reservas.filter(ehReserva);
+  const rs = S.reservas.filter(fechada);
   const entram = rs.filter(r => r.entrada === t), saem = rs.filter(r => r.saida === t), ficam = rs.filter(r => r.entrada < t && t < r.saida);
   const comHora = (r, campo) => { const h = imovelPor(r.imovel)?.[campo]; return `${r.hospede} (${nomeImovel(r.imovel)}${h ? `, ${h}` : ''})`; };
   if (entram.length) frases.push(`Hoje ${entram.length === 1 ? 'entra' : 'entram'} ${lista(entram.map(r => comHora(r, 'entradaHora')))}.`);
@@ -1156,11 +1208,19 @@ function listaHospedes() {
   }
   return [...m.values()].map(h => {
     h.reservas.sort((a, b) => b.entrada.localeCompare(a.entrada));
-    const validas = h.reservas.filter(ativa);
+    const validas = h.reservas.filter(fechada);
     h.nome = h.reservas[0].hospede; h.fone = h.reservas.find(r => r.fone)?.fone || '';
-    h.estadias = validas.length; h.total = soma(validas, r => r.total); h.noites = soma(validas, noites); h.ultima = h.reservas[0];
+    h.estadias = validas.length; h.total = soma(validas, r => r.total); h.pago = soma(validas, r => r.recebido); h.noites = soma(validas, noites); h.ultima = h.reservas[0];
+    h.voltou = validas.length >= 2; // já se hospedou mais de uma vez: vale oferecer datas antes de todo mundo
+    h.imovel = (validas[0] || h.reservas[0]).imovel;
     return h;
-  }).sort((a, b) => b.ultima.entrada.localeCompare(a.ultima.entrada));
+  }).filter(h => h.estadias > 0 || h.reservas.some(ehPre)).sort((a, b) => b.ultima.entrada.localeCompare(a.ultima.entrada)); // quem só cancelou não vira hóspede
+}
+/* as noites livres de uma casa nos próximos dias, escritas para mandar no WhatsApp */
+function datasLivresTxt(imId, dias = 60, max = 4) {
+  const im = imovelPor(imId); if (!im) return '';
+  const vaos = vaosLivres(imId, addDias(hoje(), 1), dias).filter(v => v.noites >= 2).slice(0, max);
+  return vaos.map(v => `${rotPeriodo(v.de, v.ate)} (${plural(v.noites, 'noite', 'noites')})`).join(', ');
 }
 
 /* ---------- mensagens prontas ---------- */
@@ -1180,6 +1240,8 @@ function preencher(texto, r) {
     nome: comoChamar(r.hospede), imovel: im.nome || 'casa', entrada: dataFalada(r.entrada), saida: dataFalada(r.saida),
     hora_entrada: im.entradaHora || '15:00', hora_saida: im.saidaHora || '11:00', noites: String(noites(r)),
     total: din(r.total), recebido: din(r.recebido), falta: din(falta(r)),
+    sinal: din(sinalDe(r) || r.sinal || 0), prazo: r.prazo ? prazoFalado(r) : '(defina o prazo da pré-reserva)', caucao: din(r.caucao || 0),
+    datas_livres: datasLivresTxt(r.imovel) || 'poucas datas livres nos próximos dois meses',
     endereco: im.endereco || '(preencha o endereço do imóvel em Ajustes)', pix: S.perfil.pix || '(preencha a sua chave Pix em Ajustes)',
   };
   return String(texto || '').replace(/\{(\w+)\}/g, (m, k) => (k in mapa ? mapa[k] : m));
@@ -1205,11 +1267,13 @@ const medidor = (p, rotulo) => `<div class="medidor" role="meter" aria-label="${
 const pillCanal = r => r.bloqueio ? `<span class="canal">${ic('cadeado')}Bloqueado</span>` : `<span class="canal"><i class="ponto c-${esc(r.canal)}"></i>${canalDe(r).nome}</span>`;
 function tagPagamento(r) {
   if (r.bloqueio) return '';
+  if (r.status === 'expirada') return `<span class="tag">${ic('relogio')}Pré-reserva vencida</span>`;
   if (!ativa(r)) return `<span class="tag">Cancelada</span>`;
+  if (ehPre(r)) return `<span class="tag tag-pre">${ic('relogio')}Pré-reserva · ${rotPrazo(r)}</span>`;
   if (!r.total) return `<span class="tag">${ic('info')}Sem valor</span>`;
-  const f = falta(r);
-  if (f <= 0) return `<span class="tag tag-ok">${ic('check')}Pago</span>`;
-  return `<span class="tag tag-aviso">${ic('relogio')}${r.recebido > 0 ? `Falta ${din0(f)}` : 'A receber'}</span>`;
+  const f = falta(r), caucao = caucaoEmMaos(r) ? `<span class="tag">${ic('cadeado')}Caução ${din0(r.caucao)}</span>` : '';
+  if (f <= 0) return `<span class="tag tag-ok">${ic('check')}Pago</span>${caucao}`;
+  return `<span class="tag tag-aviso">${ic('relogio')}${r.recebido > 0 ? `Sinal pago · falta ${din0(f)}` : 'A receber'}</span>${caucao}`;
 }
 const vazioBox = (titulo, texto, botao, acao) => `<div class="vazio"><p class="vazio-t">${titulo}</p><p>${texto}</p>${botao ? `<button class="btn btn-sec" type="button" data-a="${acao}">${ic('mais')}${botao}</button>` : ''}</div>`;
 const cabeca = (titulo, sub = '', extra = '') => `<header class="cabeca"><div class="cabeca-txt"><h1 tabindex="-1">${titulo}</h1>${sub ? `<p class="sub">${sub}</p>` : ''}</div>${extra}</header>`;
@@ -1361,7 +1425,7 @@ function viewInicio() {
   const cab = `<header class="cabeca"><div class="cabeca-txt"><p class="olho">${maiuscula(DIAS[d.getDay()])}, ${d.getDate()} de ${mesNome}</p><h1 tabindex="-1">${saudacao()}${S.perfil.nome ? `, ${esc(S.perfil.nome.trim().split(/\s+/)[0])}` : ''}</h1></div></header>`;
   if (!S.imoveis.length) return cab + primeiroPasso();
   const m = resumoMes(ym), oc = ocupacao(ym), meta = S.perfil.meta || 0;
-  const abertas = S.reservas.filter(r => ehReserva(r) && falta(r) > 0), aReceber = soma(abertas, falta);
+  const abertas = S.reservas.filter(r => fechada(r) && falta(r) > 0), aReceber = soma(abertas, falta);
   const painel = `<section class="painel-mes" aria-label="${maiuscula(mesNome)} em números">
     <div class="pm-heroi">
       <p class="rot">Reservas de ${mesNome}</p>
@@ -1378,7 +1442,7 @@ function viewInicio() {
   </section>`;
   const ag = agenda(7);
   const agendaHtml = ag.length ? ag.map(g => `<div class="ag-dia"><h3>${rotDia(g.d)}${feriado(g.d) ? ` <span class="fer">${ic('estrela')}${feriado(g.d)}</span>` : ''}</h3><ul class="lista">
-      ${g.ev.map(e => `<li><button class="item" type="button" data-a="ver-reserva" data-id="${e.r.id}"><span class="item-ic k-${e.k}">${ic(e.k)}</span><span class="item-txt"><span class="item-t">${e.k === 'entra' ? 'Entra' : 'Sai'} ${esc(e.r.hospede)}</span><span class="item-s">${esc(nomeImovel(e.r.imovel))}${e.hora ? ` · ${e.k === 'entra' ? 'a partir das' : 'até as'} ${e.hora}` : ''}${e.k === 'entra' && e.r.pessoas ? ` · ${plural(e.r.pessoas, 'pessoa', 'pessoas')}` : ''}</span></span>${ic('dir', 'seta')}</button></li>`).join('')}
+      ${g.ev.map(e => `<li><button class="item" type="button" data-a="ver-reserva" data-id="${e.r.id}"><span class="item-ic k-${e.k}">${ic(e.k)}</span><span class="item-txt"><span class="item-t">${e.k === 'entra' ? 'Entra' : 'Sai'} ${esc(e.r.hospede)}${ehPre(e.r) ? ' <small class="pre-mini">pré-reserva</small>' : ''}</span><span class="item-s">${esc(nomeImovel(e.r.imovel))}${e.hora ? ` · ${e.k === 'entra' ? 'a partir das' : 'até as'} ${e.hora}` : ''}${e.k === 'entra' && e.r.pessoas ? ` · ${plural(e.r.pessoas, 'pessoa', 'pessoas')}` : ''}${ehPre(e.r) ? ` · ${rotPrazo(e.r)}` : ''}</span></span>${ic('dir', 'seta')}</button></li>`).join('')}
       ${g.tars.map(x => itemTarefa(x, false)).join('')}
     </ul></div>`).join('') : `<p class="calmo">Nada marcado para os próximos 7 dias.</p>`;
   const proximas = S.reservas.filter(r => ativa(r) && r.entrada > t).sort((a, b) => a.entrada.localeCompare(b.entrada)).slice(0, 5);
@@ -1408,15 +1472,15 @@ function viewCalendario() {
     const cels = dias.map(d => `<button type="button" class="cal-cel ${clsDia(d)}" data-a="nova-reserva" data-imovel="${im.id}" data-dia="${d}" aria-label="${esc(im.nome)}, ${rotDataLonga(d)}: anotar reserva"></button>`).join('');
     const barras = S.reservas.filter(r => ativa(r) && r.imovel === im.id && r.entrada < fimEx && r.saida >= ini).sort((a, b) => a.entrada.localeCompare(b.entrada)).map(r => {
       const a = Math.max(0, difDias(r.entrada, ini) + 0.5), b = Math.min(n, difDias(r.saida, ini) + 0.5);
-      const cls = [r.bloqueio ? 'c-bloqueio' : `c-${r.canal}`, r.entrada < ini ? 'corta-ini' : '', difDias(r.saida, ini) + 0.5 > n ? 'corta-fim' : '', conflitoDe(r) ? 'conflito' : ''].join(' ');
-      const rot = `${r.hospede}${r.bloqueio ? ' (bloqueado)' : `, ${canalDe(r).nome}`}, ${rotPeriodo(r.entrada, r.saida)}, ${plural(noites(r), 'noite', 'noites')}${conflitoDe(r) ? ', em conflito com outra reserva' : ''}`;
+      const cls = [r.bloqueio ? 'c-bloqueio' : `c-${r.canal}`, ehPre(r) ? 'pre' : '', r.entrada < ini ? 'corta-ini' : '', difDias(r.saida, ini) + 0.5 > n ? 'corta-fim' : '', conflitoDe(r) ? 'conflito' : ''].join(' ');
+      const rot = `${r.hospede}${r.bloqueio ? ' (bloqueado)' : ehPre(r) ? ` (pré-reserva, ${rotPrazo(r)})` : `, ${canalDe(r).nome}`}, ${rotPeriodo(r.entrada, r.saida)}, ${plural(noites(r), 'noite', 'noites')}${conflitoDe(r) ? ', em conflito com outra reserva' : ''}`;
       return `<button type="button" class="cal-res ${cls}" style="left:calc(${(a / n * 100).toFixed(3)}% + 1px);width:calc(${((b - a) / n * 100).toFixed(3)}% - 2px)" data-a="ver-reserva" data-id="${r.id}" data-rot="${esc(JSON.stringify(rotulosBarra(r)))}" title="${esc(rot)}" aria-label="${esc(rot)}"><span></span></button>`;
     }).join('');
     return `<div class="cal-nome"><span class="cal-nome-t">${esc(im.nome)}</span><span class="cal-nome-s">${pct(oc.p)} ocupado</span></div><div class="cal-faixa"><div class="cal-cels" style="--n:${n}">${cels}</div>${barras}</div>`;
   }).join('');
   const doMes = S.reservas.filter(r => ativa(r) && r.entrada < fimEx && r.saida > ini).sort((a, b) => a.entrada.localeCompare(b.entrada));
   const fortes = dias.filter(feriado).map(d => `${Number(d.slice(8))} (${feriado(d)})`);
-  const legenda = `<ul class="legenda" aria-label="Legenda">${Object.entries(CANAIS).map(([k, c]) => `<li><i class="quad c-${k}"></i>${c.nome}</li>`).join('')}<li><i class="quad c-bloqueio"></i>Bloqueado</li></ul>`;
+  const legenda = `<ul class="legenda" aria-label="Legenda">${Object.entries(CANAIS).map(([k, c]) => `<li><i class="quad c-${k}"></i>${c.nome}</li>`).join('')}<li><i class="quad c-bloqueio"></i>Bloqueado</li><li><i class="quad c-direto pre"></i>Pré-reserva</li></ul>`;
   return cab
     + `<section class="bloco cal-bloco"><div class="cal-rolo" id="cal-rolo" tabindex="0" role="group" aria-label="Calendário de ${rotMes(ym)}. Role para o lado para ver o mês inteiro.">
         <div class="cal-grade" style="--n:${n}"><div class="cal-canto"></div><div class="cal-dias" style="--n:${n}">${topo}</div>${linhas}</div>
@@ -1452,11 +1516,13 @@ function viewReservas() {
 function listaReservas() {
   const t = hoje(), q = norm(ui.busca);
   if (ui.resSeg === 'hospedes') {
-    const hs = listaHospedes().filter(h => !q || norm(h.nome).includes(q));
-    if (!hs.length) return vazioBox(q ? 'Ninguém com esse nome' : 'Ainda sem hóspedes', q ? 'Confira como o nome foi anotado na reserva.' : 'Cada pessoa que reserva aparece aqui, com o histórico de estadias.');
-    return `<section class="bloco"><ul class="lista">${hs.map(h => `<li><button class="item" type="button" data-a="ver-hospede" data-chave="${esc(h.chave)}">
-      <span class="item-ic">${ic('usuario')}</span>
-      <span class="item-txt"><span class="item-t">${esc(h.nome)}</span><span class="item-s">${plural(h.estadias, 'estadia', 'estadias')} · ${plural(h.noites, 'noite', 'noites')} · última em ${rotData(h.ultima.entrada)} ${h.ultima.entrada.slice(0, 4)}</span>${S.hospedes[h.chave]?.nota ? `<span class="item-s nota">${esc(S.hospedes[h.chave].nota)}</span>` : ''}</span>
+    const todos = listaHospedes(), volt = todos.filter(h => h.voltou);
+    const hs = todos.filter(h => (!q || norm(h.nome).includes(q)) && (!ui.hospSo || h.voltou));
+    const topo = volt.length ? `<section class="bloco hosp-topo"><div class="bloco-topo"><h2>${ic('estrela')}${plural(volt.length, 'hóspede já voltou', 'hóspedes já voltaram')}</h2><button class="btn-mini" type="button" data-a="recorrentes">Oferecer datas livres</button></div><p class="calmo">Quem já voltou costuma voltar de novo: mande as datas vazias para eles antes de todo mundo.</p><div class="botoes"><button class="btn-mini ${ui.hospSo ? 'btn-forte' : ''}" type="button" data-a="hosp-so" aria-pressed="${ui.hospSo ? 'true' : 'false'}">${ui.hospSo ? 'Mostrando só quem já voltou' : 'Mostrar só quem já voltou'}</button></div></section>` : '';
+    if (!hs.length) return topo + vazioBox(q ? 'Ninguém com esse nome' : 'Ainda sem hóspedes', q ? 'Confira como o nome foi anotado na reserva.' : 'Cada pessoa que reserva aparece aqui, com o histórico de estadias.');
+    return topo + `<section class="bloco"><ul class="lista">${hs.map(h => `<li><button class="item" type="button" data-a="ver-hospede" data-chave="${esc(h.chave)}">
+      <span class="item-ic ${h.voltou ? 'k-entra' : ''}">${ic(h.voltou ? 'estrela' : 'usuario')}</span>
+      <span class="item-txt"><span class="item-t">${esc(h.nome)}</span><span class="item-s">${plural(h.estadias, 'estadia', 'estadias')} · ${plural(h.noites, 'noite', 'noites')} · última em ${rotData(h.ultima.entrada)} ${h.ultima.entrada.slice(0, 4)}</span><span class="item-m">${h.voltou ? `<span class="tag tag-ok">${ic('estrela')}Já voltou</span>` : ''}${h.total > h.pago ? `<span class="tag tag-aviso">${ic('relogio')}Falta ${din0(h.total - h.pago)}</span>` : h.total ? `<span class="tag">${ic('check')}Pagou ${din0(h.pago)}</span>` : ''}</span>${S.hospedes[h.chave]?.nota ? `<span class="item-s nota">${esc(S.hospedes[h.chave].nota)}</span>` : ''}</span>
       <span class="item-v">${din0(h.total)}</span></button></li>`).join('')}</ul></section>`;
   }
   const casa = r => !q || norm(`${r.hospede} ${nomeImovel(r.imovel)}`).includes(q);
@@ -1470,9 +1536,11 @@ function listaReservas() {
   const rs = S.reservas.filter(r => r.saida >= t && casa(r)).sort((a, b) => a.entrada.localeCompare(b.entrada));
   if (!rs.length) return vazioBox(q ? 'Nada encontrado' : 'Nenhuma reserva por vir', q ? 'Tente outro nome.' : 'Anote a próxima reserva e ela entra no calendário e nos alertas.', q ? '' : 'Nova reserva', 'nova-reserva');
   const agora = rs.filter(r => r.entrada <= t && ativa(r)), vem = rs.filter(r => r.entrada > t && ativa(r)), canc = rs.filter(r => !ativa(r));
-  return (agora.length ? bloco('Na casa agora', `<ul class="lista">${agora.map(r => itemReserva(r)).join('')}</ul>`) : '')
-    + (vem.length ? bloco('Chegando', `<ul class="lista">${vem.map(r => itemReserva(r)).join('')}</ul>`, `<span class="conta-n neutra">${vem.length}</span>`) : '')
-    + (canc.length ? bloco('Canceladas', `<ul class="lista">${canc.map(r => itemReserva(r)).join('')}</ul>`) : '');
+  const pres = rs.filter(ehPre);
+  return (pres.length ? bloco('Esperando o sinal', `<p class="calmo">${pres.length === 1 ? 'Esta pré-reserva segura as datas' : 'Estas pré-reservas seguram as datas'} até o prazo. Sem o sinal, as datas liberam sozinhas.</p><ul class="lista">${pres.map(r => itemReserva(r)).join('')}</ul>`, `<span class="conta-n">${pres.length}</span>`) : '')
+    + (agora.length ? bloco('Na casa agora', `<ul class="lista">${agora.filter(r => !ehPre(r)).map(r => itemReserva(r)).join('')}</ul>`) : '')
+    + (vem.length ? bloco('Chegando', `<ul class="lista">${vem.filter(r => !ehPre(r)).map(r => itemReserva(r)).join('')}</ul>`, `<span class="conta-n neutra">${vem.filter(r => !ehPre(r)).length}</span>`) : '')
+    + (canc.length ? bloco(canc.some(r => r.status === 'expirada') ? 'Canceladas e vencidas' : 'Canceladas', `<ul class="lista">${canc.map(r => itemReserva(r)).join('')}</ul>`) : '');
 }
 
 /* ---------- tarefas ---------- */
@@ -1578,8 +1646,14 @@ function viewFinanceiro() {
   const tabCanais = canais.length ? `<div class="tabela-rolo"><table class="tabela empilha"><thead><tr><th>Canal</th><th>Reservas</th><th>Valor</th><th>Taxas</th><th>Você recebe</th></tr></thead><tbody>
     ${canais.map(c => `<tr><th scope="row"><span class="canal"><i class="ponto c-${c.k}"></i>${CANAIS[c.k].nome}</span></th>${td('Reservas', c.n)}${td('Valor', din0(c.bruto))}${td('Taxas', din0(c.taxas))}${td('Você recebe', din0(c.bruto - c.taxas))}</tr>`).join('')}
   </tbody></table></div>` : `<p class="calmo">Sem reservas com entrada neste mês.</p>`;
+  // sinais, saldos e cauções: o dinheiro que ainda vai entrar e o que está com você, mas não é seu
+  const ab = dinheiroEmAberto(), t = hoje();
+  const saldosHtml = ab.saldos.length ? `<ul class="lista">${ab.saldos.sort((x, y) => x.entrada.localeCompare(y.entrada)).slice(0, 8).map(r => `<li><button class="item" type="button" data-a="pagamento" data-id="${r.id}"><span class="item-ic">${ic('relogio')}</span><span class="item-txt"><span class="item-t">${esc(r.hospede)}</span><span class="item-s">${esc(nomeImovel(r.imovel))} · entra ${rotDia(r.entrada).toLowerCase()} · ${r.recebido > 0 ? `sinal de ${din0(r.recebido)} pago` : 'nada recebido'}${difDias(r.entrada, t) <= 3 && r.entrada >= t ? ' · <b>falta pouco para a entrada</b>' : ''}</span></span><span class="item-v">${din0(falta(r))}</span></button></li>`).join('')}</ul>${ab.saldos.length > 8 ? `<p class="dica">E mais ${ab.saldos.length - 8}. Veja em Reservas.</p>` : ''}` : '<p class="calmo">Nenhum saldo pendente nas próximas reservas.</p>';
+  const caucoesHtml = ab.emMaos.length ? `<ul class="lista">${ab.emMaos.sort((x, y) => x.saida.localeCompare(y.saida)).map(r => `<li><button class="item" type="button" data-a="pagamento" data-id="${r.id}"><span class="item-ic">${ic('cadeado')}</span><span class="item-txt"><span class="item-t">${esc(r.hospede)}</span><span class="item-s">${esc(nomeImovel(r.imovel))} · ${r.saida < t ? `<b>saiu ${rotDia(r.saida).toLowerCase()}: devolver</b>` : `sai ${rotDia(r.saida).toLowerCase()}`}</span></span><span class="item-v">${din0(r.caucao)}</span></button></li>`).join('')}</ul>` : '<p class="calmo">Nenhuma caução em mãos. Quando um hóspede deixar uma, anote em Pagamento, na reserva.</p>';
+  const emAberto = `<div class="duas">${bloco('A receber', `<p class="calmo">${ab.saldos.length ? `<b>${din0(ab.aReceber)}</b> em ${plural(ab.saldos.length, 'reserva confirmada', 'reservas confirmadas')}, entre sinais e saldos.` : 'Tudo o que foi reservado já está recebido.'}</p>${saldosHtml}`)}${bloco('Cauções em mãos', `<p class="calmo">${ab.emMaos.length ? `<b>${din0(ab.caucoes)}</b> de ${plural(ab.emMaos.length, 'hóspede', 'hóspedes')}${ab.aDevolver.length ? `, sendo ${ab.aDevolver.length === 1 ? 'uma para devolver (o hóspede já saiu)' : `${ab.aDevolver.length} para devolver (os hóspedes já saíram)`}` : ''}. Não entra no lucro: só se ficar com você.` : 'Garantia que o hóspede deixa e recebe de volta na saída.'}${m.caucoes ? ` Em ${mesNome}, ${din0(m.caucoes)} de caução ${m.retidas.length === 1 ? 'ficou' : 'ficaram'} com você e ${m.retidas.length === 1 ? 'entrou' : 'entraram'} na receita.` : ''}</p>${caucoesHtml}`)}</div>`;
   return cab + painel
     + `<div class="fin-acoes"><button class="btn btn-sec" type="button" data-a="relatorio" data-mes="${ym}">${ic('doc')}Relatório de ${mesNome}</button></div>`
+    + emAberto
     + bloco('Receita e despesa por mês', graficoMeses(ym))
     + `<div class="duas">${bloco(`Contas de ${mesNome}`, contasHtml, linkAcao('Adicionar', 'nova-conta'))}${bloco(`Despesas de ${mesNome}`, despHtml, linkAcao('Anotar', 'nova-despesa'))}</div>`
     + bloco('Por imóvel', tabIm)
@@ -2502,83 +2576,108 @@ function criarLimpeza(r) {
   const ultima = S.tarefas.filter(x => x.tipo === 'limpeza' && x.imovel === r.imovel).sort((a, b) => (b.data || '').localeCompare(a.data || ''))[0];
   S.tarefas.push({ id: uid(), imovel: r.imovel, tipo: 'limpeza', titulo: `Limpeza depois de ${r.hospede}`, data: r.saida, feita: false, feitaEm: null, reserva: r.id, quem: ultima?.quem || '', custo: ultima?.custo || 0, criada: hoje() });
 }
+/* quem está ocupando as datas, do jeito que a pessoa lê */
+const quemOcupa = o => `${o.bloqueio ? 'o bloqueio' : ehPre(o) ? 'a pré-reserva de' : 'a reserva de'} ${o.hospede} (${rotPeriodo(o.entrada, o.saida)}${o.bloqueio ? '' : `, ${canalDe(o).nome}`})`;
+/* sinal sugerido: 30% do total, em dezenas */
+const sinalSugerido = total => (total > 0 ? Math.max(10, Math.round(total * 0.3 / 10) * 10) : 0);
 function formReserva(id, pre = {}) {
   if (!S.imoveis.length) { formImovel(); return; }
   const r = id ? reservaPor(id) : null;
-  const v = r || { imovel: imovelPor(pre.imovel) ? pre.imovel : S.imoveis[0].id, hospede: '', fone: '', canal: 'direto', entrada: pre.dia || '', saida: pre.dia ? addDias(pre.dia, 2) : '', pessoas: '', total: 0, taxa: 0, recebido: 0, obs: '', bloqueio: !!pre.bloqueio };
+  const v = r || { imovel: imovelPor(pre.imovel) ? pre.imovel : S.imoveis[0].id, hospede: '', fone: '', canal: 'direto', entrada: pre.dia || '', saida: pre.dia ? addDias(pre.dia, 2) : '', pessoas: '', total: 0, taxa: 0, recebido: 0, sinal: 0, obs: '', bloqueio: !!pre.bloqueio };
+  const tipoDe = x => (x.bloqueio ? 'bloqueio' : ehPre(x) ? 'pre' : 'reserva'), tipo0 = r ? tipoDe(r) : pre.pre ? 'pre' : v.bloqueio ? 'bloqueio' : 'reserva';
   const auto = r ? '' : '1';
-  folha(r ? (r.bloqueio ? 'Editar bloqueio' : 'Editar reserva') : 'Nova reserva', `
-    ${r ? `<input type="hidden" name="tipo" value="${r.bloqueio ? 'bloqueio' : 'reserva'}">` : `<div class="opcs" role="radiogroup" aria-label="O que você quer anotar">${radios('tipo', [['reserva', 'Reserva'], ['bloqueio', 'Bloquear datas']], v.bloqueio ? 'bloqueio' : 'reserva', 'opc-seg')}</div>`}
+  const prazoOpcoes = r && ehPre(r) ? [['', `Manter (${rotPrazo(r)})`], ...PRAZOS_PRE.map(([h, n]) => [h, `Mais ${n}`])] : PRAZOS_PRE;
+  folha(r ? (r.bloqueio ? 'Editar bloqueio' : ehPre(r) ? 'Editar pré-reserva' : 'Editar reserva') : 'Nova reserva', `
+    ${r ? `<input type="hidden" name="tipo" value="${tipo0}">` : `<div class="opcs" role="radiogroup" aria-label="O que você quer anotar">${radios('tipo', [['reserva', 'Reserva'], ['pre', 'Pré-reserva'], ['bloqueio', 'Bloquear datas']], tipo0, 'opc-seg')}</div>`}
     ${S.imoveis.length > 1 ? campo('Imóvel', `<select name="imovel">${opcoesImoveis(v.imovel)}</select>`) : `<input type="hidden" name="imovel" value="${esc(v.imovel)}">`}
     <div class="linha2">${campo('Entrada', `<input name="entrada" type="date" required value="${esc(v.entrada)}">`)}${campo('Saída', `<input name="saida" type="date" required value="${esc(v.saida)}">`)}</div>
     <p class="dica" id="dica-res" aria-live="polite"></p>
+    <div class="conflito-caixa" id="res-conflito" role="alert" hidden></div>
+    <div class="so-pre">
+      <p class="pre-explica">${ic('relogio')}<span>A pré-reserva segura as datas enquanto o hóspede faz o sinal. Se o prazo acabar sem o sinal, as datas liberam sozinhas.</span></p>
+      <fieldset class="campo"><legend>${r && ehPre(r) ? 'Prazo do sinal' : 'Segurar as datas por'}</legend><div class="chips">${radios('prazoH', prazoOpcoes, r && ehPre(r) ? '' : String(pre.prazoH || '24'), 'chip')}</div></fieldset>
+    </div>
     <div class="so-reserva">
       ${campo('Quem reservou', `<input name="hospede" maxlength="80" placeholder="Nome do hóspede" value="${r && !r.bloqueio ? esc(v.hospede) : ''}" ${r ? '' : 'autofocus'}>`)}
       <div class="linha2">${campo('WhatsApp', `<input name="fone" type="tel" inputmode="tel" maxlength="20" placeholder="(11) 90000-0000" value="${esc(v.fone)}">`)}${campo('Pessoas', `<input name="pessoas" type="number" inputmode="numeric" min="1" max="99" value="${esc(v.pessoas || '')}">`)}</div>
       <fieldset class="campo"><legend>Por onde veio</legend><div class="chips">${radios('canal', Object.entries(CANAIS).map(([k, c]) => [k, `<i class="ponto c-${k}"></i>${c.longo}`]), v.canal, 'chip')}</div></fieldset>
       <div class="linha2">${campo('Valor total (R$)', inputValor('total', v.total, `data-auto="${auto}"`))}${campo('Taxa da plataforma (R$)', inputValor('taxa', v.taxa, `data-auto="${auto}"`))}</div>
-      ${campo('Já recebido (R$)', inputValor('recebido', v.recebido), 'sinal ou pagamento inteiro')}
+      <div class="linha2">${campo('Sinal (R$)', inputValor('sinal', v.sinal, `data-auto="${v.sinal ? '' : auto}"`), 'vai na mensagem de cobrança')}${campo('Já recebido (R$)', inputValor('recebido', v.recebido), 'sinal ou pagamento inteiro')}</div>
     </div>
     <div class="so-bloqueio">${campo('Motivo', `<input name="motivo" maxlength="80" placeholder="Ex.: uso da família, reforma" value="${r && r.bloqueio ? esc(v.hospede) : ''}">`)}</div>
     ${campo('Observações', `<textarea name="obs" rows="2" maxlength="500" placeholder="Pedidos, combinados, horário de chegada">${esc(v.obs)}</textarea>`)}
     ${r ? '' : `<label class="marcar so-reserva"><input type="checkbox" name="limpeza" checked><span>Marcar a limpeza no dia da saída</span></label>`}`,
-  { attrs: `data-form="reserva" data-id="${r ? r.id : ''}" data-tipo="${v.bloqueio ? 'bloqueio' : 'reserva'}"`, rodape: pe(r ? r.id : '', 'excluir-reserva'), enviar: (fd, f) => {
-    const bloqueio = fd.get('tipo') === 'bloqueio', imovel = fd.get('imovel'), entrada = fd.get('entrada'), saida = fd.get('saida');
+  { attrs: `data-form="reserva" data-id="${r ? r.id : ''}" data-tipo="${tipo0}"`, rodape: pe(r ? r.id : '', 'excluir-reserva'), enviar: (fd, f) => {
+    const tipo = String(fd.get('tipo') || 'reserva'), bloqueio = tipo === 'bloqueio', ehPreNova = tipo === 'pre', imovel = fd.get('imovel'), entrada = fd.get('entrada'), saida = fd.get('saida');
     const hospede = String(fd.get(bloqueio ? 'motivo' : 'hospede') || '').trim() || (bloqueio ? 'Bloqueado' : '');
     if (!imovelPor(imovel)) { erro('Escolha o imóvel.'); return false; }
     if (!ehData(entrada) || !ehData(saida)) { erro('Preencha a entrada e a saída.'); return false; }
     if (saida <= entrada) { erro('A saída precisa ser depois da entrada.'); return false; }
     if (!hospede) { erro('Escreva o nome de quem reservou.'); return false; }
-    const total = bloqueio ? 0 : valorOu0(fd.get('total')), recebido = bloqueio ? 0 : valorOu0(fd.get('recebido')), taxa = bloqueio ? 0 : valorOu0(fd.get('taxa'));
+    const total = bloqueio ? 0 : valorOu0(fd.get('total')), recebido = bloqueio ? 0 : valorOu0(fd.get('recebido')), taxa = bloqueio ? 0 : valorOu0(fd.get('taxa')), sinal = bloqueio ? 0 : valorOu0(fd.get('sinal'));
     if (total && recebido > total) { erro('O valor recebido está maior que o total da reserva.'); return false; }
+    if (total && sinal > total) { erro('O sinal está maior que o total da reserva.'); return false; }
     if (taxa > total) { erro('A taxa da plataforma está maior que o total da reserva.'); return false; }
-    const dados = { imovel, hospede, fone: bloqueio ? '' : String(fd.get('fone') || '').trim(), canal: bloqueio ? 'outro' : (CANAIS[fd.get('canal')] ? fd.get('canal') : 'outro'), entrada, saida, pessoas: bloqueio ? 0 : Math.max(0, parseInt(fd.get('pessoas'), 10) || 0), total, taxa, recebido, obs: String(fd.get('obs') || '').trim(), bloqueio };
+    const dados = { imovel, hospede, fone: bloqueio ? '' : String(fd.get('fone') || '').trim(), canal: bloqueio ? 'outro' : (CANAIS[fd.get('canal')] ? fd.get('canal') : 'outro'), entrada, saida, pessoas: bloqueio ? 0 : Math.max(0, parseInt(fd.get('pessoas'), 10) || 0), total, taxa, recebido, sinal, obs: String(fd.get('obs') || '').trim(), bloqueio };
+    // datas ocupadas por qualquer canal: não salva. Só passa quando as datas (e a casa) são as que já estavam guardadas nesta reserva.
     const conf = conflitoDe({ id: r ? r.id : '', ...dados, status: 'confirmada' });
-    if (conf && f.dataset.ciente !== '1') {
-      f.dataset.ciente = '1'; $('button[type=submit]', f).textContent = 'Salvar mesmo assim';
-      erro(`Essas datas batem com ${conf.bloqueio ? 'o bloqueio' : 'a reserva de'} ${conf.hospede} (${rotPeriodo(conf.entrada, conf.saida)}). Confira antes de salvar.`);
-      return false;
-    }
+    const mesmasDatas = r && ativa(r) && r.imovel === imovel && r.entrada === entrada && r.saida === saida;
+    if (conf && !mesmasDatas) { mostrarConflito(f, conf); return false; }
+    const horas = Number(fd.get('prazoH')) || 0;
     mudar(() => {
       if (r) {
         Object.assign(r, dados);
+        if (ehPre(r) && horas) { r.prazo = Date.now() + horas * 36e5; r.preH = horas; }
         const lim = limpezaDa(r);
         if (lim && !lim.feita) { lim.data = saida; lim.imovel = imovel; lim.titulo = `Limpeza depois de ${hospede}`; }
       } else {
-        const nova = { id: uid(), ...dados, status: 'confirmada', chkE: {}, chkS: {}, msgs: [], criada: hoje() };
+        const nova = { id: uid(), ...dados, status: ehPreNova ? 'pre' : 'confirmada', chkE: {}, chkS: {}, msgs: [], criada: hoje() };
+        if (ehPreNova) { const h = horas || 24; nova.prazo = Date.now() + h * 36e5; nova.preH = h; if (fd.get('limpeza')) nova.limpezaDepois = true; }
         S.reservas.push(nova);
-        if (!bloqueio && fd.get('limpeza')) criarLimpeza(nova);
+        if (!bloqueio && !ehPreNova && fd.get('limpeza')) criarLimpeza(nova);
       }
       if (ui.aba === 'calendario' && mesDe(entrada) !== ui.mes) { ui.mes = mesDe(entrada); ui.calScroll = null; }
-    }, r ? 'Reserva atualizada' : bloqueio ? 'Datas bloqueadas' : 'Reserva anotada');
+    }, r ? (ehPre(r) ? 'Pré-reserva atualizada' : 'Reserva atualizada') : bloqueio ? 'Datas bloqueadas' : ehPreNova ? `Pré-reserva anotada. As datas estão seguras por ${horas || 24} horas.` : 'Reserva anotada');
+    if (!r && ehPreNova) { const nova = S.reservas[S.reservas.length - 1]; if (nova && ehPre(nova)) setTimeout(() => verReserva(nova.id), 50); } // já abre a reserva: o próximo passo é cobrar o sinal
   } });
   atualizarFormReserva($('#folha-form'));
 }
+/* a caixa do conflito: diz quem está nas datas e leva até a reserva */
+function mostrarConflito(f, conf) {
+  const cx = $('#res-conflito', f); if (!cx) return;
+  cx.innerHTML = `<p><b>Essas datas já estão ocupadas.</b> Batem com ${esc(quemOcupa(conf))}. Escolha outras datas ou mexa na outra reserva primeiro.</p><button class="btn-mini" type="button" data-a="ver-reserva" data-id="${conf.id}">${ic('dir')}Ver ${conf.bloqueio ? 'o bloqueio' : ehPre(conf) ? 'a pré-reserva' : 'a reserva'} de ${esc(conf.hospede)}</button>`;
+  cx.hidden = false; cx.scrollIntoView({ block: 'nearest' });
+}
 function atualizarFormReserva(f, alvo) {
-  const el = f.elements, tipo = el.tipo.value, dica = $('#dica-res', f);
+  const el = f.elements, tipo = el.tipo.value, dica = $('#dica-res', f), cx = $('#res-conflito', f);
   f.dataset.tipo = tipo;
   if (alvo && alvo === el.total) el.total.dataset.auto = '';
   if (alvo && alvo === el.taxa) el.taxa.dataset.auto = '';
+  if (alvo && el.sinal && alvo === el.sinal) el.sinal.dataset.auto = '';
   if (alvo && alvo === el.entrada && ehData(el.entrada.value) && (!ehData(el.saida.value) || el.saida.value <= el.entrada.value)) el.saida.value = addDias(el.entrada.value, 2);
   const im = imovelPor(el.imovel.value), en = el.entrada.value, sa = el.saida.value;
-  let txt = '', ruim = false;
+  let txt = '', ruim = false, conf = null;
   if (ehData(en) && ehData(sa) && sa <= en) { txt = 'A saída precisa ser depois da entrada.'; ruim = true; }
   else if (ehData(en) && ehData(sa) && im) {
-    const sg = sugestaoPreco(im, en, sa), conf = conflitoDe({ id: f.dataset.id || '', imovel: im.id, entrada: en, saida: sa, status: 'confirmada' });
+    const sg = sugestaoPreco(im, en, sa);
+    conf = conflitoDe({ id: f.dataset.id || '', imovel: im.id, entrada: en, saida: sa, status: 'confirmada' });
     txt = plural(sg.n, 'noite', 'noites');
     if (tipo !== 'bloqueio' && sg.total) {
       txt += ` · pela sua tabela: ${din0(sg.total)} com a limpeza${sg.epocas.length ? ` (${sg.epocas.join(', ')})` : ''}`;
       if (el.total.dataset.auto === '1') el.total.value = num2(sg.total);
     }
-    if (conf) { txt = `Essas datas batem com ${conf.bloqueio ? 'o bloqueio' : 'a reserva de'} ${conf.hospede} (${rotPeriodo(conf.entrada, conf.saida)}).`; ruim = true; }
+    if (conf) { txt = `Essas datas já estão ocupadas: batem com ${quemOcupa(conf)}.`; ruim = true; }
   }
   dica.textContent = txt; dica.classList.toggle('erro', ruim); dica.hidden = !txt;
+  if (cx && !cx.hidden && !conf) cx.hidden = true; // mudou as datas e o conflito sumiu: a caixa some junto
   if (el.taxa.dataset.auto === '1') { const t = valorOu0(el.total.value), p = S.taxas[el.canal.value] || 0; el.taxa.value = t && p ? num2(t * p / 100) : ''; }
+  if (el.sinal && el.sinal.dataset.auto === '1') { const t = valorOu0(el.total.value); el.sinal.value = t ? num2(sinalSugerido(t)) : ''; }
 }
 
 /* ---------- uma reserva por dentro ---------- */
 function situacao(r) {
   const t = hoje();
+  if (r.status === 'expirada') return 'Pré-reserva vencida';
   if (!ativa(r)) return 'Cancelada';
   if (r.saida < t) return `Saiu ${rotDia(r.saida).toLowerCase()}`;
   if (r.saida === t) return 'Sai hoje';
@@ -2597,21 +2696,34 @@ function verReserva(id) {
   const r = reservaPor(id); if (!r) return;
   const im = imovelPor(r.imovel) || {}, n = noites(r), conf = conflitoDe(r), lim = limpezaDa(r), dE = parse(r.entrada), dS = parse(r.saida);
   const fato = (rot, val) => (val ? `<div><dt>${rot}</dt><dd>${val}</dd></div>` : '');
+  const sinal = sinalDe(r), f = falta(r);
+  const caucaoTxt = { 'em-maos': 'está com você', devolvida: `devolvida${r.caucaoEm ? ` em ${rotDataBR(r.caucaoEm)}` : ''}`, retida: `ficou com você${r.caucaoEm ? ` (${rotDataBR(r.caucaoEm)})` : ''}` }[r.caucaoSit] || '';
   const dinheiro = r.bloqueio ? '' : `<dl class="conta-res">
       <div><dt>Valor total</dt><dd>${din(r.total)}</dd></div>
       ${r.taxa ? `<div><dt>Taxa da plataforma</dt><dd>− ${din(r.taxa)}</dd></div><div class="forte"><dt>Você recebe</dt><dd>${din(liquido(r))}</dd></div>` : ''}
+      ${sinal ? `<div><dt>Sinal${r.sinalEm ? `<small>recebido em ${rotDataBR(r.sinalEm)}</small>` : r.recebido >= sinal && r.recebido > 0 ? '<small>recebido</small>' : ehPre(r) ? '<small>esperando</small>' : '<small>ainda não recebido</small>'}</dt><dd>${din(sinal)}</dd></div>` : ''}
+      ${sinal && r.total > sinal ? `<div><dt>Restante${r.saldoEm ? `<small>recebido em ${rotDataBR(r.saldoEm)}</small>` : f > 0 ? `<small>${r.entrada > hoje() ? `até a entrada, ${rotDia(r.entrada).toLowerCase()}` : 'pendente'}</small>` : '<small>recebido</small>'}</dt><dd>${din(r2(r.total - sinal))}</dd></div>` : ''}
       <div><dt>Já recebido</dt><dd>${din(r.recebido)}</dd></div>
-      ${falta(r) > 0 ? `<div class="forte"><dt>Falta receber</dt><dd>${din(falta(r))}</dd></div>` : ''}
+      ${f > 0 ? `<div class="forte"><dt>Falta receber</dt><dd>${din(f)}</dd></div>` : ''}
+      ${r.caucao > 0 ? `<div><dt>Caução<small>${caucaoTxt || 'combinada, ainda não recebida'}</small></dt><dd>${din(r.caucao)}</dd></div>` : ''}
     </dl>`;
+  const preCaixa = !ehPre(r) ? '' : `<div class="pre-caixa">
+      <p class="pre-caixa-t">${ic('relogio')}<span>Pré-reserva: as datas estão seguras até <b>${prazoFalado(r)}</b> (${rotPrazo(r)}).</span></p>
+      <p class="pre-caixa-s">${r.sinal ? `Combinado o sinal de <b>${din(r.sinal)}</b>. ` : ''}Quando o sinal cair, confirme a reserva. Sem o sinal até o prazo, as datas liberam sozinhas.</p>
+      <div class="det-acoes"><button class="btn" type="button" data-a="cobrar-pre" data-id="${r.id}">${ic('balao')}Cobrar o sinal</button><button class="btn btn-sec" type="button" data-a="confirmar-pre" data-id="${r.id}">${ic('check')}Confirmar reserva</button></div>
+    </div>`;
   const acoes = r.bloqueio ? `<div class="det-acoes"><button class="btn btn-sec" type="button" data-a="editar-reserva" data-id="${r.id}">${ic('lapis')}Editar</button></div>`
-    : `<div class="det-acoes"><button class="btn" type="button" data-a="mensagem" data-id="${r.id}">${ic('balao')}Mensagem</button><button class="btn btn-sec" type="button" data-a="pagamento" data-id="${r.id}">${ic('notas')}Pagamento</button><button class="btn btn-sec" type="button" data-a="editar-reserva" data-id="${r.id}">${ic('lapis')}Editar</button></div>`;
-  const limpeza = r.bloqueio ? '' : lim
+    : `<div class="det-acoes">${ehPre(r) ? '' : `<button class="btn" type="button" data-a="mensagem" data-id="${r.id}">${ic('balao')}Mensagem</button>`}<button class="btn btn-sec" type="button" data-a="pagamento" data-id="${r.id}">${ic('notas')}Pagamento</button><button class="btn btn-sec" type="button" data-a="editar-reserva" data-id="${r.id}">${ic('lapis')}Editar</button></div>
+      <div class="det-acoes det-acoes-2"><button class="btn btn-sec" type="button" data-a="hospedes-doc" data-id="${r.id}">${ic('pessoas')}Hóspedes e documentos${(r.acompanhantes || []).length || r.doc ? ` (${1 + (r.acompanhantes || []).length})` : ''}</button><button class="btn btn-sec" type="button" data-a="portaria" data-id="${r.id}">${ic('imprimir')}Lista da portaria</button></div>`;
+  const limpeza = r.bloqueio || ehPre(r) ? '' : lim
     ? `<p class="det-linha">${ic('brilho')}<span>Limpeza ${lim.feita ? 'feita' : `marcada para ${rotDia(lim.data).toLowerCase()}`}${lim.quem ? `, com ${esc(lim.quem)}` : ''}.</span><button type="button" class="btn-mini" data-a="editar-tarefa" data-id="${lim.id}">Abrir</button></p>`
     : `<p class="det-linha falta">${ic('alerta')}<span>Sem limpeza marcada para a saída.</span><button type="button" class="btn-mini" data-a="marcar-limpeza" data-id="${r.id}">Marcar</button></p>`;
   const msgs = (r.msgs || []).length ? `<p class="det-msgs">${ic('balao')}Mensagens abertas no WhatsApp: ${r.msgs.map(m => `${esc(m.nome)} (${rotData(m.data)})`).join(', ')}.</p>` : '';
+  const voltou = !r.bloqueio && listaHospedes().find(h => h.chave === chaveHospede(r))?.voltou;
   folha(esc(r.hospede), `
-    <div class="det-topo">${pillCanal(r)}${tagPagamento(r)}<span class="det-sit">${situacao(r)}</span></div>
-    ${conf ? `<p class="det-linha falta">${ic('alerta')}<span>Datas em conflito com ${conf.bloqueio ? 'o bloqueio' : 'a reserva de'} ${esc(conf.hospede)} (${rotPeriodo(conf.entrada, conf.saida)}).</span></p>` : ''}
+    <div class="det-topo">${pillCanal(r)}${tagPagamento(r)}${voltou ? `<span class="tag tag-ok">${ic('estrela')}Já voltou</span>` : ''}<span class="det-sit">${situacao(r)}</span></div>
+    ${conf ? `<p class="det-linha falta">${ic('alerta')}<span>Datas em conflito com ${esc(quemOcupa(conf))}.</span></p>` : ''}
+    ${preCaixa}
     <dl class="fatos">
       ${fato('Imóvel', esc(im.nome || 'Imóvel apagado'))}
       ${fato('Entrada', `${DIA_C[dE.getDay()]}, ${rotData(r.entrada)}${im.entradaHora ? `, a partir das ${im.entradaHora}` : ''}`)}
@@ -2619,29 +2731,132 @@ function verReserva(id) {
       ${fato('Noites', String(n))}
       ${fato('Pessoas', r.pessoas ? String(r.pessoas) : '')}
       ${fato('WhatsApp', esc(r.fone))}
+      ${fato('Documento', esc(r.doc || ''))}
     </dl>
     ${dinheiro}${acoes}${limpeza}
-    ${r.bloqueio ? '' : blocoChecklist(r, 'E', 'Checklist de entrada') + blocoChecklist(r, 'S', 'Checklist de saída')}
+    ${r.bloqueio || ehPre(r) ? '' : blocoChecklist(r, 'E', 'Checklist de entrada') + blocoChecklist(r, 'S', 'Checklist de saída')}
     ${msgs}
     ${r.obs ? `<div class="det-obs"><p class="rot">Observações</p><p>${esc(r.obs).replace(/\n/g, '<br>')}</p></div>` : ''}`,
-  { refazer: () => verReserva(id), rodape: `<footer class="folha-pe duplo">${r.bloqueio ? '' : `<button class="btn btn-sec" type="button" data-a="cancelar-reserva" data-id="${r.id}">${ativa(r) ? 'Cancelar reserva' : 'Reativar reserva'}</button>`}<button class="btn btn-sec perigo" type="button" data-a="excluir-reserva" data-id="${r.id}">${ic('lixo')}Excluir</button></footer>` });
+  { refazer: () => verReserva(id), rodape: `<footer class="folha-pe duplo">${r.bloqueio ? '' : `<button class="btn btn-sec" type="button" data-a="cancelar-reserva" data-id="${r.id}">${ativa(r) ? (ehPre(r) ? 'Cancelar pré-reserva' : 'Cancelar reserva') : r.status === 'expirada' ? 'Reabrir como reserva' : 'Reativar reserva'}</button>`}<button class="btn btn-sec perigo" type="button" data-a="excluir-reserva" data-id="${r.id}">${ic('lixo')}Excluir</button></footer>` });
 }
+/* o sinal caiu: a pré-reserva vira reserva confirmada (e a limpeza da saída entra, se foi pedida) */
+function confirmarPre(id) {
+  const r = reservaPor(id); if (!r || !ehPre(r)) return;
+  const sinal = r.sinal || 0;
+  folha('Confirmar a reserva', `<p class="calmo">${esc(r.hospede)} · ${esc(nomeImovel(r.imovel))} · ${rotPeriodo(r.entrada, r.saida)}${r.total ? ` · ${din(r.total)}` : ''}</p>
+    ${sinal ? `<label class="marcar"><input type="checkbox" name="sinalOk" checked><span>O sinal de ${din(sinal)} foi pago</span></label>${campo('Recebido em', `<input name="sinalEm" type="date" value="${hoje()}">`)}` : campo('Já recebido (R$)', inputValor('recebido', r.recebido), 'o que o hóspede já pagou, se pagou')}
+    <p class="dica">A reserva passa a valer de verdade: entra no financeiro, nas mensagens e nos alertas.</p>`,
+  { botao: 'Confirmar reserva', enviar: fd => {
+    const pagou = sinal ? !!fd.get('sinalOk') : false, em = ehData(fd.get('sinalEm')) ? fd.get('sinalEm') : hoje();
+    mudar(() => {
+      r.status = 'confirmada'; r.confirmadaEm = hoje();
+      if (sinal && pagou) { r.recebido = Math.max(r.recebido || 0, sinal); r.sinalEm = em; }
+      else if (!sinal) r.recebido = Math.min(r.total || Infinity, valorOu0(fd.get('recebido')));
+      if (r.limpezaDepois) { delete r.limpezaDepois; if (!limpezaDa(r)) criarLimpeza(r); }
+    }, 'Reserva confirmada');
+    setTimeout(() => verReserva(id), 50);
+  } });
+}
+/* sinal, restante e caução: cada parte com a sua data. "Já recebido" é a soma do que caiu. */
 function formPagamento(id) {
   const r = reservaPor(id); if (!r) return;
   if (!r.total) { formReserva(id); toast('Preencha primeiro o valor total da reserva.'); return; }
-  folha('Registrar pagamento', `
-    <dl class="conta-res"><div><dt>${esc(r.hospede)}</dt><dd>${din(r.total)}</dd></div><div><dt>Já recebido</dt><dd>${din(r.recebido)}</dd></div><div class="forte"><dt>Falta receber</dt><dd>${din(falta(r))}</dd></div></dl>
-    ${campo('Quanto você já recebeu, no total (R$)', inputValor('recebido', falta(r) > 0 ? r.total : r.recebido, 'autofocus'), 'Para um sinal, escreva só o valor do sinal.')}`,
-  { enviar: fd => {
-    const v = valorOu0(fd.get('recebido'));
-    if (v > r.total) { erro('Esse valor está maior que o total da reserva.'); return false; }
-    mudar(() => { r.recebido = v; }, v >= r.total ? 'Reserva paga' : 'Pagamento registrado');
+  const sinal = sinalDe(r), sinalPago = !!r.sinalEm || (sinal > 0 && r.recebido >= sinal), saldoPago = r.recebido >= r.total;
+  const data = (nome, v, extra = '') => `<input name="${nome}" type="date" value="${esc(v || '')}" ${extra}>`;
+  folha('Pagamento da reserva', `
+    <dl class="conta-res"><div><dt>${esc(r.hospede)}</dt><dd>${din(r.total)}</dd></div><div><dt>Já recebido</dt><dd id="pg-ja">${din(r.recebido)}</dd></div><div class="forte"><dt>Falta receber</dt><dd id="pg-falta">${din(falta(r))}</dd></div></dl>
+    <h3 class="folha-sub">Sinal</h3>
+    <div class="linha2">${campo('Valor do sinal (R$)', inputValor('sinal', sinal, sinal ? '' : 'autofocus'))}${campo('Recebido em', data('sinalEm', r.sinalEm || (sinalPago ? '' : ''), sinalPago ? '' : 'disabled'))}</div>
+    <label class="marcar"><input type="checkbox" name="sinalOk" ${sinalPago ? 'checked' : ''}><span>Sinal recebido</span></label>
+    <h3 class="folha-sub">Restante</h3>
+    <p class="calmo">O que falta depois do sinal: <b id="pg-resto">${din(Math.max(0, r2(r.total - sinal)))}</b>.</p>
+    <label class="marcar"><input type="checkbox" name="saldoOk" ${saldoPago ? 'checked' : ''}><span>Restante recebido</span></label>
+    ${campo('Recebido em', data('saldoEm', r.saldoEm, saldoPago ? '' : 'disabled'))}
+    <h3 class="folha-sub">Caução</h3>
+    <p class="dica">Garantia que o hóspede deixa e recebe de volta na saída. Não é receita: só entra no lucro se ficar com você.</p>
+    <div class="linha2">${campo('Valor da caução (R$)', inputValor('caucao', r.caucao))}${campo('Data', data('caucaoEm', r.caucaoEm), 'de quando recebeu, devolveu ou ficou')}</div>
+    <fieldset class="campo"><legend>Situação da caução</legend><div class="chips">${radios('caucaoSit', [['', 'Não pedi'], ['combinada', 'Combinada, ainda não recebi'], ['em-maos', 'Está comigo'], ['devolvida', 'Devolvida'], ['retida', 'Ficou comigo']], r.caucaoSit || (r.caucao > 0 ? 'combinada' : ''), 'chip')}</div></fieldset>`,
+  { attrs: `data-form="pagamento" data-id="${r.id}"`, enviar: fd => {
+    const t = r.total, s = Math.min(t, valorOu0(fd.get('sinal')));
+    const sinalEm = fd.get('sinalOk') ? (ehData(fd.get('sinalEm')) ? fd.get('sinalEm') : hoje()) : '';
+    const saldoEm = fd.get('saldoOk') ? (ehData(fd.get('saldoEm')) ? fd.get('saldoEm') : hoje()) : '';
+    const recebido = r2((sinalEm ? s : 0) + (saldoEm ? Math.max(0, t - s) : 0));
+    const caucao = valorOu0(fd.get('caucao')), sit = caucao > 0 ? (['combinada', 'em-maos', 'devolvida', 'retida'].includes(fd.get('caucaoSit')) ? fd.get('caucaoSit') : 'combinada') : '';
+    if (sit && !ehData(fd.get('caucaoEm') || hoje())) { erro('Confira a data da caução.'); return false; }
+    mudar(() => {
+      r.sinal = s; r.sinalEm = sinalEm; r.saldoEm = saldoEm; r.recebido = recebido;
+      r.caucao = caucao; r.caucaoSit = sit; r.caucaoEm = sit ? (ehData(fd.get('caucaoEm')) ? fd.get('caucaoEm') : hoje()) : '';
+    }, recebido >= t ? 'Reserva paga' : sinalEm ? 'Sinal registrado' : 'Pagamento guardado');
   } });
 }
-function formMensagem(id) {
+/* o pagamento por dentro: marcou "recebido", a data de hoje entra sozinha; o que falta se recalcula na hora */
+function atualizarFormPagamento(f, alvo) {
+  const el = f.elements, r = reservaPor(f.dataset.id); if (!r) return;
+  const s = Math.min(r.total, valorOu0(el.sinal.value));
+  for (const [cx, dt] of [[el.sinalOk, el.sinalEm], [el.saldoOk, el.saldoEm]]) { dt.disabled = !cx.checked; if (alvo === cx) dt.value = cx.checked ? (dt.value || hoje()) : ''; }
+  const recebido = r2((el.sinalOk.checked ? s : 0) + (el.saldoOk.checked ? Math.max(0, r.total - s) : 0));
+  $('#pg-resto', f).textContent = din(Math.max(0, r2(r.total - s)));
+  $('#pg-ja', f).textContent = din(recebido); $('#pg-falta', f).textContent = din(Math.max(0, r2(r.total - recebido)));
+}
+/* hóspedes da reserva: quem é o responsável e quem vem junto, com documento, para a portaria e o contrato */
+function formHospedesDoc(id) {
+  const r = reservaPor(id); if (!r || r.bloqueio) return;
+  const acs = (r.acompanhantes || []).slice(0, 20), linhas = Math.max(acs.length + 1, Math.min(20, Math.max(1, (r.pessoas || 1) - 1)));
+  const linha = (i, a = { nome: '', doc: '' }) => `<div class="linha2 ac-linha"><label class="campo"><span class="sr">Nome do acompanhante ${i + 1}</span><input name="ac-nome" maxlength="80" placeholder="Nome" value="${esc(a.nome)}"></label><label class="campo"><span class="sr">Documento do acompanhante ${i + 1}</span><input name="ac-doc" maxlength="30" placeholder="RG ou CPF" value="${esc(a.doc)}"></label></div>`;
+  folha('Hóspedes e documentos', `<p class="calmo">${esc(nomeImovel(r.imovel))} · ${rotPeriodo(r.entrada, r.saida)}${r.pessoas ? ` · ${plural(r.pessoas, 'pessoa', 'pessoas')}` : ''}. É daqui que saem a lista da portaria e os dados do contrato.</p>
+    <h3 class="folha-sub">Responsável</h3>
+    <div class="linha2">${campo('Nome', `<input name="hospede" maxlength="80" required value="${esc(r.hospede)}">`)}${campo('Documento', `<input name="doc" maxlength="30" placeholder="RG ou CPF" value="${esc(r.doc || '')}" autofocus>`)}</div>
+    <h3 class="folha-sub">Acompanhantes</h3>
+    <div id="acs">${[...Array(linhas)].map((_, i) => linha(i, acs[i])).join('')}</div>
+    <div class="botoes"><button class="btn-mini" type="button" data-a="mais-acompanhante">${ic('mais')}Mais um acompanhante</button></div>`,
+  { attrs: 'data-form="hospedes"', enviar: fd => {
+    const nomes = fd.getAll('ac-nome').map(x => String(x || '').trim()), docs = fd.getAll('ac-doc').map(x => String(x || '').trim());
+    const lista = nomes.map((n, i) => ({ nome: n.slice(0, 80), doc: (docs[i] || '').slice(0, 30) })).filter(a => a.nome || a.doc).slice(0, 20);
+    const nome = String(fd.get('hospede') || '').trim().slice(0, 80);
+    if (!nome) { erro('Escreva o nome do responsável.'); return false; }
+    mudar(() => { r.hospede = nome; r.doc = String(fd.get('doc') || '').trim().slice(0, 30); r.acompanhantes = lista; if (lista.length + 1 > (r.pessoas || 0)) r.pessoas = lista.length + 1; const lim = limpezaDa(r); if (lim && !lim.feita) lim.titulo = `Limpeza depois de ${nome}`; }, 'Hóspedes guardados');
+    setTimeout(() => verReserva(id), 50);
+  } });
+}
+/* a lista para a portaria ou o condomínio: quem entra, com documento, em papel ou PDF */
+function htmlPortaria(r) {
+  const im = imovelPor(r.imovel) || {}, acs = (r.acompanhantes || []).filter(a => a.nome || a.doc), pessoas = Math.max(r.pessoas || 0, acs.length + 1);
+  const linha = (a, b) => `<tr><th scope="row">${a}</th><td>${b}</td></tr>`;
+  return `<article class="rel portaria">
+    <header><p class="rel-olho">Lista de hóspedes para a portaria</p><h3>${esc(im.nome || 'Imóvel')}</h3><p class="rel-data">${esc([im.endereco, im.cidade].filter(Boolean).join(' · '))}</p></header>
+    <table class="rel-t"><tbody>
+      ${linha('Entrada', `${rotDataBR(r.entrada)}${im.entradaHora ? `, a partir das ${im.entradaHora}` : ''}`)}
+      ${linha('Saída', `${rotDataBR(r.saida)}${im.saidaHora ? `, até as ${im.saidaHora}` : ''}`)}
+      ${linha('Pessoas', `${pessoas}`)}
+      ${r.fone ? linha('Contato do responsável', esc(r.fone)) : ''}
+    </tbody></table>
+    <h4>Hóspedes autorizados</h4>
+    <table class="rel-t cols"><thead><tr><th>Nome</th><th>Documento</th><th></th></tr></thead><tbody>
+      <tr><th scope="row">${esc(r.hospede)}</th><td>${esc(r.doc || '')}</td><td>responsável</td></tr>
+      ${acs.map(a => `<tr><th scope="row">${esc(a.nome)}</th><td>${esc(a.doc)}</td><td></td></tr>`).join('')}
+      ${[...Array(Math.max(0, pessoas - 1 - acs.length))].map(() => '<tr class="vaga"><th scope="row">&nbsp;</th><td></td><td></td></tr>').join('')}
+    </tbody></table>
+    <p class="rel-nota">Emitida em ${rotDataLonga(hoje())}${S.perfil.nome ? ` por ${esc(S.perfil.nome)}` : ''}${S.perfil.fone ? ` · ${esc(S.perfil.fone)}` : ''}. Hóspedes de temporada: favor liberar a entrada no período acima.</p>
+  </article>`;
+}
+function verPortaria(id) {
+  const r = reservaPor(id); if (!r || r.bloqueio) return;
+  const acs = (r.acompanhantes || []).filter(a => a.nome || a.doc), faltam = (!r.doc ? 1 : 0) + acs.filter(a => !a.doc).length + Math.max(0, (r.pessoas || 1) - 1 - acs.length);
+  folha('Lista da portaria', `<div class="rel-previa">${htmlPortaria(r)}</div>
+    ${faltam ? `<p class="dica">${faltam === 1 ? 'Falta 1 nome ou documento' : `Faltam ${faltam} nomes ou documentos`}. <button type="button" class="link" data-a="hospedes-doc" data-id="${r.id}">Completar</button> antes de imprimir, ou deixe em branco para preencher à mão.</p>` : ''}`, {
+    cls: 'larga',
+    rodape: `<footer class="folha-pe duplo"><button class="btn btn-sec" type="button" data-a="portaria-copiar" data-id="${r.id}">${ic('copiar')}Copiar texto</button><button class="btn" type="button" data-a="portaria-imprimir" data-id="${r.id}">${ic('imprimir')}Imprimir ou PDF</button></footer>`,
+  });
+}
+function textoPortaria(r) {
+  const im = imovelPor(r.imovel) || {}, acs = (r.acompanhantes || []).filter(a => a.nome || a.doc);
+  return [`Lista de hóspedes: ${im.nome || 'Imóvel'}`, [im.endereco, im.cidade].filter(Boolean).join(' · '), `Entrada ${rotDataBR(r.entrada)}${im.entradaHora ? ` às ${im.entradaHora}` : ''} · Saída ${rotDataBR(r.saida)}${im.saidaHora ? ` às ${im.saidaHora}` : ''}`, '',
+    `${r.hospede}${r.doc ? ` · ${r.doc}` : ''} (responsável)`, ...acs.map(a => `${a.nome}${a.doc ? ` · ${a.doc}` : ''}`)].filter(x => x !== undefined).join('\n');
+}
+function formMensagem(id, pref = '') {
   const r = reservaPor(id); if (!r) return;
   if (!S.mensagens.length) { toast('Crie uma mensagem pronta em Ajustes.'); return; }
-  const sugerida = falta(r) > 0 && r.recebido > 0 ? 'saldo' : r.saida === hoje() ? 'saida' : r.saida < hoje() ? 'obrigado' : difDias(r.entrada, hoje()) <= 2 && r.entrada >= hoje() ? 'chegada' : 'confirma';
+  const sugerida = pref || (ehPre(r) ? 'pre' : falta(r) > 0 && r.recebido > 0 ? 'saldo' : r.saida === hoje() ? 'saida' : r.saida < hoje() ? 'obrigado' : difDias(r.entrada, hoje()) <= 2 && r.entrada >= hoje() ? 'chegada' : 'confirma');
   const atual = S.mensagens.find(m => m.id === sugerida) || S.mensagens[0];
   folha(`Mensagem para ${esc(comoChamar(r.hospede))}`, `
     <fieldset class="campo"><legend>Qual mensagem</legend><div class="chips">${radios('modelo', S.mensagens.map(m => [m.id, esc(m.nome)]), atual.id, 'chip')}</div></fieldset>
@@ -2652,17 +2867,32 @@ function formMensagem(id) {
 /* ---------- hóspede ---------- */
 function verHospede(chave) {
   const h = listaHospedes().find(x => x.chave === chave); if (!h) return;
+  const im = imovelPor(h.imovel), livres = im ? datasLivresTxt(im.id) : '';
   folha(esc(h.nome), `
+    <div class="det-topo">${h.voltou ? `<span class="tag tag-ok">${ic('estrela')}Já voltou · ${plural(h.estadias, 'estadia', 'estadias')}</span>` : `<span class="tag">${plural(h.estadias, 'estadia', 'estadias')}</span>`}${h.total > h.pago ? `<span class="tag tag-aviso">${ic('relogio')}Falta ${din0(h.total - h.pago)}</span>` : ''}</div>
     <dl class="fatos">
-      <div><dt>Estadias</dt><dd>${h.estadias}</dd></div><div><dt>Noites</dt><dd>${h.noites}</dd></div><div><dt>Total em reservas</dt><dd>${din(h.total)}</dd></div>${h.fone ? `<div><dt>WhatsApp</dt><dd>${esc(h.fone)}</dd></div>` : ''}
+      <div><dt>Estadias</dt><dd>${h.estadias}</dd></div><div><dt>Noites</dt><dd>${h.noites}</dd></div><div><dt>Total em reservas</dt><dd>${din(h.total)}</dd></div><div><dt>Total pago</dt><dd>${din(h.pago)}</dd></div>${h.fone ? `<div><dt>WhatsApp</dt><dd>${esc(h.fone)}</dd></div>` : ''}${im ? `<div><dt>Última casa</dt><dd>${esc(im.nome)}</dd></div>` : ''}
     </dl>
+    ${im ? `<div class="det-acoes"><a class="btn ${h.voltou ? '' : 'btn-sec'}" href="${esc(linkWhats(h.fone, msgOferta(h, im)))}" target="_blank" rel="noopener" data-a="lic-link-livre">${ic('balao')}Oferecer datas livres</a></div><p class="dica">${livres ? `Noites livres em ${esc(im.nome)} nos próximos 60 dias: ${esc(livres)}.` : `${esc(im.nome)} está com poucas noites livres nos próximos 60 dias.`}</p>` : ''}
     ${campo('Anotações sobre o hóspede', `<textarea name="nota" rows="3" maxlength="600" placeholder="Preferências, combinados, se voltaria a receber">${esc(S.hospedes[chave]?.nota || '')}</textarea>`)}
     <p class="rot rot-solto">Histórico</p>
     <ul class="lista">${h.reservas.map(r => itemReserva(r)).join('')}</ul>`,
-  { enviar: fd => {
+  { refazer: () => verHospede(chave), enviar: fd => {
     const nota = String(fd.get('nota') || '').trim();
     mudar(() => { if (nota) S.hospedes[chave] = { nota }; else delete S.hospedes[chave]; }, 'Anotação guardada');
   } });
+}
+/* a mensagem para quem já se hospedou: as noites livres da casa, para ele voltar antes de todo mundo */
+function msgOferta(h, im) {
+  const livres = datasLivresTxt(im.id), fortes = datasFortes(hoje(), 2).map(f => `${f.nome} (${rotData(f.data)})`);
+  return `Oi, ${comoChamar(h.nome)}! Tudo bem? Aqui é ${S.perfil.nome ? S.perfil.nome.trim().split(/\s+/)[0] : 'da'} ${S.perfil.nome ? 'd' : ''}${im.nome}. Foi muito bom te receber${h.estadias > 1 ? ' de novo' : ''}.\n\n${livres ? `Tenho estas datas livres por aqui: ${livres}.` : 'A agenda está enchendo, mas ainda dá para encaixar você.'}${fortes.length ? ` Vem aí ${lista(fortes)}.` : ''}\n\nSe quiser voltar, me avisa que eu seguro as datas para você. Reservando direto comigo, sai sem a taxa das plataformas.`;
+}
+/* a lista de quem já voltou, para oferecer datas vazias */
+function folhaRecorrentes() {
+  const hs = listaHospedes().filter(h => h.voltou);
+  folha('Hóspedes que já voltaram', `<p class="calmo">${hs.length ? `${plural(hs.length, 'pessoa já se hospedou', 'pessoas já se hospedaram')} mais de uma vez. São os primeiros a quem vale oferecer as datas vazias: já conhecem a casa e reservam direto.` : 'Quando alguém se hospedar pela segunda vez, aparece aqui.'}</p>
+    ${hs.length ? `<ul class="lista">${hs.map(h => { const im = imovelPor(h.imovel); return `<li class="item hosp-linha"><span class="item-ic">${ic('usuario')}</span><button class="item-txt" type="button" data-a="ver-hospede" data-chave="${esc(h.chave)}"><span class="item-t">${esc(h.nome)}</span><span class="item-s">${plural(h.estadias, 'estadia', 'estadias')} · ${din0(h.total)} · última em ${rotData(h.ultima.entrada)} ${h.ultima.entrada.slice(0, 4)}${im ? ` · ${esc(im.nome)}` : ''}</span></button>${im ? `<a class="btn-mini" href="${esc(linkWhats(h.fone, msgOferta(h, im)))}" target="_blank" rel="noopener" data-a="lic-link-livre" aria-label="Oferecer datas livres para ${esc(h.nome)}">${ic('balao')}Oferecer</a>` : ''}</li>`; }).join('')}</ul>` : ''}`,
+  { rodape: '<footer class="folha-pe"><button class="btn btn-sec largo" type="button" data-a="fechar">Fechar</button></footer>' });
 }
 
 /* ---------- tarefa ---------- */
@@ -2768,7 +2998,7 @@ function formModelo(id) {
   const m = id ? S.mensagens.find(x => x.id === id) : null, v = m || { nome: '', texto: '' };
   folha(m ? 'Editar mensagem' : 'Nova mensagem pronta', `
     ${campo('Nome', `<input name="nome" maxlength="60" required placeholder="Ex.: Senha do Wi-Fi" value="${esc(v.nome)}" ${m ? '' : 'autofocus'}>`)}
-    ${campo('Texto', `<textarea name="texto" rows="9" required>${esc(v.texto)}</textarea>`, 'O painel troca sozinho: {nome}, {imovel}, {entrada}, {saida}, {hora_entrada}, {hora_saida}, {noites}, {total}, {falta}, {endereco} e {pix}.')}`,
+    ${campo('Texto', `<textarea name="texto" rows="9" required>${esc(v.texto)}</textarea>`, 'O painel troca sozinho: {nome}, {imovel}, {entrada}, {saida}, {hora_entrada}, {hora_saida}, {noites}, {total}, {recebido}, {falta}, {sinal}, {prazo}, {caucao}, {datas_livres}, {endereco} e {pix}.')}`,
   { rodape: pe(m ? m.id : '', 'excluir-modelo'), enviar: fd => {
     const nome = String(fd.get('nome') || '').trim(), texto = String(fd.get('texto') || '').trim();
     if (!nome || !texto) { erro('Preencha o nome e o texto da mensagem.'); return false; }
@@ -2919,7 +3149,7 @@ function blocoCalendarios() {
     const sub = !e.cs.length ? 'Nenhum calendário ligado' : [lista(e.canais), e.comErro ? plural(e.comErro, 'com problema', 'com problema') : e.ok ? `atualizado ${quando(e.ok)}` : 'ainda não buscado', im.agenda && nuvem ? 'fecha as datas nas plataformas' : ''].filter(Boolean).join(' · ');
     return `<li><button class="item" type="button" data-a="ver-calendarios" data-id="${im.id}"><span class="item-ic">${ic('calendario')}</span><span class="item-txt"><span class="item-t">${esc(im.nome)}</span><span class="item-s">${sub}</span></span>${ic('dir', 'seta')}</button></li>`;
   }).join('');
-  return bloco('Airbnb e Booking na agenda', `<p class="calmo">Cole uma vez o link do calendário de cada plataforma. O painel busca as reservas sozinho, sempre que você abre e a cada 30 minutos, e te dá um link para as plataformas fecharem as datas umas das outras.</p>
+  return bloco('Airbnb e Booking na agenda', `<p class="calmo">Cole uma vez o link do calendário de cada plataforma. O painel busca as reservas sozinho, sempre que você abre e a cada 30 minutos. E cada casa tem o seu <b>calendário de saída</b>: um link com tudo o que está reservado ou bloqueado aqui, para colar no Airbnb, no Booking e no Google Agenda e fechar as datas lá também.</p>
     ${linhas ? `<ul class="lista">${linhas}</ul>` : ''}
     <div class="botoes"><button class="btn-mini" type="button" data-a="importar-ics">${ic('subir')}Trazer um arquivo .ics</button></div>`);
 }
@@ -3119,8 +3349,9 @@ const hostDe = url => { try { return new URL(url).hostname.replace(/^www\./, '')
 const COMO_LIGAR = {
   airbnb: ['No Airbnb, onde acho o link', ['Abra o <b>Calendário</b> e escolha o anúncio.', 'Toque em <b>Disponibilidade</b> e depois em <b>Conectar calendários</b> (ou Sincronizar calendários).', 'Em <b>Exportar calendário</b>, copie o link que termina em <b>.ics</b>.'], ['No mesmo lugar, toque em <b>Importar calendário</b>.', 'Cole o link do painel e dê um nome, por exemplo "Painel".']],
   booking: ['No Booking, onde acho o link', ['No extranet, abra <b>Calendário</b> (ou Tarifas e disponibilidade).', 'Toque em <b>Sincronizar calendários</b> e em <b>Adicionar conexão de calendário</b>.', 'No passo de <b>exportar</b>, copie o link do calendário do Booking.'], ['Em <b>Sincronizar calendários</b>, toque em <b>Adicionar conexão de calendário</b>.', 'No passo de <b>importar</b>, cole o link do painel e dê um nome.']],
+  google: ['', [], ['No computador, abra <b>calendar.google.com</b>.', 'À esquerda, em <b>Outras agendas</b>, toque no <b>+</b> e em <b>Por URL</b>.', 'Cole o link do painel e toque em <b>Adicionar agenda</b>. No celular, a agenda aparece em seguida.']],
 };
-const comoLigar = (k, lado) => `<details class="como" data-k="como-${k}-${lado}"><summary>${lado === 0 ? COMO_LIGAR[k][0] : `No ${CANAIS[k].nome}, onde colo o link`}</summary><ol>${COMO_LIGAR[k][lado + 1].map(x => `<li>${x}</li>`).join('')}</ol><p class="dica">O nome dos botões muda de vez em quando. Procure por "calendário" e "sincronizar".</p></details>`;
+const comoLigar = (k, lado) => `<details class="como" data-k="como-${k}-${lado}"><summary>${lado === 0 ? COMO_LIGAR[k][0] : `${k === 'google' ? 'No Google Agenda' : `No ${CANAIS[k].nome}`}, onde colo o link`}</summary><ol>${COMO_LIGAR[k][lado + 1].map(x => `<li>${x}</li>`).join('')}</ol><p class="dica">${k === 'google' ? 'O Google lê o link de tempos em tempos (pode levar algumas horas para atualizar).' : 'O nome dos botões muda de vez em quando. Procure por "calendário" e "sincronizar".'}</p></details>`;
 function verCalendarios(id) {
   const im = imovelPor(id); if (!im) return;
   const st = lerCalStatus(), cs = im.calendarios || [];
@@ -3132,11 +3363,13 @@ function verCalendarios(id) {
   const falta = ['airbnb', 'booking'].filter(k => !cs.some(c => c.canal === k));
   const itens = `<ul class="lista">${cs.map(linha).join('')}${falta.map(k => `<li class="item cal-falta"><span class="item-ic"><i class="ponto c-${k}"></i></span><span class="item-txt"><span class="item-t">${CANAIS[k].nome}: ainda não ligado</span><span class="item-s">Cole o link abaixo.</span></span></li>`).join('')}</ul>`;
   const linkCopia = (rot, url) => `<div class="link-copia"><span class="rot">${rot}</span><code>${esc(url)}</code><button class="btn-mini" type="button" data-a="copiar-link" data-link="${esc(url)}">${ic('copiar')}Copiar</button></div>`;
-  const exportar = im.agenda && nuvem ? `${linkCopia('Para colar no Airbnb', linkAgenda(im, 'airbnb'))}${linkCopia('Para colar no Booking', linkAgenda(im, 'booking'))}
-      ${comoLigar('airbnb', 1)}${comoLigar('booking', 1)}
+  const exportar = im.agenda && nuvem ? `<p class="calmo">Este é o <b>calendário de saída</b> da casa: um link com todas as reservas, bloqueios e pré-reservas do Chave, de qualquer canal. Colado no Airbnb e no Booking, ele fecha lá as datas que você reservou por aqui. No Google Agenda, ele mostra a ocupação da casa no seu celular.</p>
+      ${linkCopia('Para colar no Airbnb', linkAgenda(im, 'airbnb'))}${linkCopia('Para colar no Booking', linkAgenda(im, 'booking'))}${linkCopia('Para o Google Agenda ou outro lugar', linkAgenda(im))}
+      ${comoLigar('airbnb', 1)}${comoLigar('booking', 1)}${comoLigar('google', 1)}
       <p class="dica">O link mostra só os dias ocupados, sem nomes nem valores, e o painel atualiza ele sozinho a cada mudança. As plataformas leem de tempos em tempos (o Airbnb, a cada poucas horas): numa reserva de última hora, feche as datas lá também.</p>
       <p class="nota-ic">${ic('nuvem')}<span>${nuvem.email ? `Para o link funcionar, o painel guarda uma cópia cifrada na sua conta (${esc(nuvem.email)}).` : 'Para o link funcionar, o painel guarda uma cópia cifrada na nuvem. Guarde o código da conta: é ele que abre o painel em outro aparelho. <button type="button" class="link" data-a="ver-codigo">Ver o código</button>'}</span></p>`
-    : S.exemplo ? '<p class="calmo">No exemplo não dá para criar o link. Comece com o seu imóvel.</p>'
+    : S.exemplo ? '<p class="calmo">No exemplo não dá para criar o link. No seu painel, cada casa ganha o link sozinha, para colar no Airbnb, no Booking e no Google Agenda.</p>'
+    : nuvem && !nuvem.pausa ? `<p class="calmo">O link desta casa está sendo criado. Ele aparece aqui em instantes.</p><div class="botoes"><button class="btn btn-sec" type="button" data-a="agenda-criar" data-id="${im.id}">${ic('link')}Criar o link agora</button></div>`
     : `<div class="botoes"><button class="btn btn-sec" type="button" data-a="agenda-criar" data-id="${im.id}">${ic('link')}Criar o link do painel</button></div>${nuvem ? '' : '<p class="dica">O link precisa da sua conta para ficar no ar. Se você ainda não tem, o painel pede para criar agora.</p>'}`;
   folha(`${esc(im.nome)}: Airbnb e Booking`, `
     <p class="calmo">${S.exemplo ? 'Este é o exemplo, então aqui é só para ver como funciona. No seu painel, você faz isso uma vez e as reservas entram sozinhas na agenda.' : 'Você faz isso uma vez. Depois, as reservas entram sozinhas na agenda.'}</p>
@@ -3178,12 +3411,15 @@ function iniciarNuvem() {
   });
   setInterval(() => {
     if (document.visibilityState !== 'visible' || !pronto) return;
+    // pré-reservas: a que venceu libera as datas; as outras mostram a contagem regressiva em dia
+    if (S.reservas.some(ehPre) && !expirarPreReservas() && !dlg.open && ['inicio', 'reservas', 'calendario'].includes(ui.aba)) render();
     if (nuvem && !sinc.rodando && Date.now() - (nuvem.ultimo || 0) > 50 * 1000) sincronizar();
     atualizarCalendarios().catch(() => {});
     if (nuvem) pedirResumoIA();
   }, 60 * 1000);
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState !== 'visible' || !pronto) return;
+    expirarPreReservas();
     if (!nuvem) { atualizarCalendarios().catch(() => {}); return; }
     sincronizar().then(() => { atualizarCalendarios().catch(() => {}); pedirResumoIA(); });
   });
@@ -3205,7 +3441,7 @@ function relatorio(ym) {
   const texto = [
     `*${titulo}*`, S.imoveis.map(i => i.nome).join(', '), '',
     `Reservas com entrada no mês: ${m.reservas.length}`, `Noites ocupadas: ${noitesMes} de ${oc.total} (${pct(oc.p)})`, '',
-    `Valor das reservas: ${din(m.bruto)}`, `Taxas das plataformas: ${din(m.taxas)}`, `Despesas: ${din(m.desp)}`, `*Lucro do mês: ${din(m.lucro)}*`,
+    `Valor das reservas: ${din(m.bruto)}${m.caucoes ? ` (com ${din(m.caucoes)} de caução que ficou com você)` : ''}`, `Taxas das plataformas: ${din(m.taxas)}`, `Despesas: ${din(m.desp)}`, `*Lucro do mês: ${din(m.lucro)}*`,
     ...(ims.length > 1 ? ['', ...ims.map(x => `${x.im.nome}: ${din(x.r.lucro)} de lucro, ${pct(x.oc.p)} de ocupação`)] : []),
     ...(cats.length ? ['', 'Despesas por categoria:', ...cats.map(([k, v]) => `- ${catDe(k).nome}: ${din(v)}`)] : []),
   ].join('\n');
@@ -3214,7 +3450,7 @@ function relatorio(ym) {
     <header><p class="rel-olho">${esc(S.imoveis.map(i => i.nome).join(' · '))}</p><h3>${maiuscula(titulo)}</h3><p class="rel-data">Feito em ${rotDataLonga(hoje())}${S.perfil.nome ? ` por ${esc(S.perfil.nome)}` : ''}</p></header>
     <table class="rel-t"><tbody>
       ${linha('Reservas com entrada no mês', m.reservas.length)}${linha('Noites ocupadas', `${noitesMes} de ${oc.total} (${pct(oc.p)})`)}
-      ${linha('Valor das reservas', din(m.bruto))}${linha('Taxas das plataformas', `− ${din(m.taxas)}`)}${linha('Despesas', `− ${din(m.desp)}`)}${linha('Lucro do mês', din(m.lucro), 'forte')}
+      ${linha('Valor das reservas', din(m.bruto))}${m.caucoes ? linha('Sendo caução que ficou com você', din(m.caucoes)) : ''}${linha('Taxas das plataformas', `− ${din(m.taxas)}`)}${linha('Despesas', `− ${din(m.desp)}`)}${linha('Lucro do mês', din(m.lucro), 'forte')}
     </tbody></table>
     ${ims.length > 1 || geral.desp ? `<h4>Por imóvel</h4><table class="rel-t cols empilha"><thead><tr><th>Imóvel</th><th>Reservas</th><th>Taxas</th><th>Despesas</th><th>Lucro</th><th>Ocupação</th></tr></thead><tbody>
       ${ims.map(x => `<tr><th scope="row">${esc(x.im.nome)}</th>${td('Reservas', din(x.r.bruto))}${td('Taxas', din(x.r.taxas))}${td('Despesas', din(x.r.desp))}${td('Lucro', din(x.r.lucro))}${td('Ocupação', pct(x.oc.p))}</tr>`).join('')}
@@ -3305,9 +3541,34 @@ const ACOES = {
   'cancelar-reserva': b => {
     const r = reservaPor(idDe(b)); if (!r) return;
     const cancelar = ativa(r);
-    mudar(() => { r.status = cancelar ? 'cancelada' : 'confirmada'; if (cancelar) S.tarefas = S.tarefas.filter(x => !(x.reserva === r.id && !x.feita)); }, cancelar ? 'Reserva cancelada. As datas ficaram livres.' : 'Reserva reativada');
+    if (!cancelar) { // reativar (ou reabrir uma pré-reserva vencida) só se as datas continuam livres
+      const conf = conflitoDe({ ...r, status: 'confirmada' });
+      if (conf) { toast(`Não dá para reativar: as datas já estão com ${quemOcupa(conf)}.`); return; }
+    }
+    const eraPre = ehPre(r);
+    mudar(() => { r.status = cancelar ? 'cancelada' : 'confirmada'; if (cancelar) S.tarefas = S.tarefas.filter(x => !(x.reserva === r.id && !x.feita)); else if (r.limpezaDepois) { delete r.limpezaDepois; if (!limpezaDa(r)) criarLimpeza(r); } }, cancelar ? (eraPre ? 'Pré-reserva cancelada. As datas ficaram livres.' : 'Reserva cancelada. As datas ficaram livres.') : 'Reserva reativada');
     refazerFolha();
   },
+  'cobrar-pre': b => abrirDentro(() => formMensagem(idDe(b), 'pre')),
+  'confirmar-pre': b => confirmarPre(idDe(b)),
+  'hospedes-doc': b => formHospedesDoc(idDe(b)),
+  'mais-acompanhante': b => {
+    const cx = $('#acs', b.closest('form')); if (!cx || cx.children.length >= 20) return;
+    const i = cx.children.length;
+    cx.insertAdjacentHTML('beforeend', `<div class="linha2 ac-linha"><label class="campo"><span class="sr">Nome do acompanhante ${i + 1}</span><input name="ac-nome" maxlength="80" placeholder="Nome"></label><label class="campo"><span class="sr">Documento do acompanhante ${i + 1}</span><input name="ac-doc" maxlength="30" placeholder="RG ou CPF"></label></div>`);
+    cx.lastElementChild.querySelector('input').focus();
+  },
+  portaria: b => verPortaria(idDe(b)),
+  'portaria-copiar': b => { const r = reservaPor(idDe(b)); if (r) copiar(textoPortaria(r), 'Lista copiada'); },
+  'portaria-imprimir': b => {
+    const r = reservaPor(idDe(b)); if (!r) return;
+    $('#impressao').innerHTML = htmlPortaria(r);
+    fechar();
+    setTimeout(() => window.print(), 60);
+  },
+  recorrentes: () => folhaRecorrentes(),
+  'hosp-so': () => { ui.hospSo = !ui.hospSo; render(); },
+  'lic-link-livre': () => {}, // o link do WhatsApp segue normalmente
   'marcar-limpeza': b => {
     const r = reservaPor(idDe(b)); if (!r || limpezaDa(r)) return;
     mudar(() => criarLimpeza(r), `Limpeza marcada para ${rotDia(r.saida).toLowerCase()}`);
@@ -3542,7 +3803,7 @@ const marcaDe = b => `${b.dataset.a}|${b.dataset.id || b.dataset.d || b.dataset.
 document.addEventListener('click', e => {
   const b = e.target.closest('[data-a]'); if (!b) return;
   const fn = ACOES[b.dataset.a]; if (!fn) return;
-  if (b.tagName === 'A' && !['abrir-whats', 'lic-link'].includes(b.dataset.a)) e.preventDefault(); // esses dois seguem o link
+  if (b.tagName === 'A' && !['abrir-whats', 'lic-link', 'lic-link-livre'].includes(b.dataset.a)) e.preventDefault(); // esses seguem o link
   const marca = marcaDe(b);
   fn(b, e);
   // a tela foi refeita e o botão clicado sumiu: devolve o foco ao botão equivalente
@@ -3580,6 +3841,8 @@ document.addEventListener('input', e => {
   if (CV && CV.aoDigitar(e)) return;
   const f = e.target.closest('form[data-form="reserva"]');
   if (f && e.target.name !== 'obs') atualizarFormReserva(f, e.target);
+  const fp = e.target.closest('form[data-form="pagamento"]');
+  if (fp && e.target.name === 'sinal') atualizarFormPagamento(fp, e.target);
 });
 document.addEventListener('change', e => {
   const alvo = e.target;
@@ -3593,6 +3856,7 @@ document.addEventListener('change', e => {
   }
   const f = alvo.closest('form[data-form]'); if (!f) return;
   if (f.dataset.form === 'reserva') atualizarFormReserva(f, alvo);
+  if (f.dataset.form === 'pagamento') atualizarFormPagamento(f, alvo);
   if (f.dataset.form === 'ics') previaICS(f);
   if (f.dataset.form === 'mensagem' && alvo.name === 'modelo') {
     const r = reservaPor(f.dataset.id), m = S.mensagens.find(x => x.id === alvo.value);
@@ -3633,6 +3897,7 @@ if (document.fonts?.ready) document.fonts.ready.then(() => { if (ui.aba === 'cal
   const q = new URLSearchParams(location.search), planoQ = q.get('plano'), abrirCriar = q.has('criar'), abrirEntrar = q.has('entrar'), emailQ = q.get('email') || '';
   if (planoCasas(planoQ)) ui.casas = planoQ;
   render();
+  expirarPreReservas(); // uma pré-reserva pode ter vencido com o painel fechado
   if (['criar', 'entrar', 'plano', 'email'].some(k => q.has(k))) { for (const k of ['criar', 'entrar', 'plano', 'email']) q.delete(k); history.replaceState(null, '', location.pathname + (q.toString() ? '?' + q : '') + location.hash); }
   if (abrirCriar && S.boasVindas) formCriarConta({ inicio: true });
   else if (abrirEntrar && S.boasVindas) formEntrarConta(emailQ);

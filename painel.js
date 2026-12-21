@@ -4287,6 +4287,10 @@ if (document.fonts?.ready) document.fonts.ready.then(() => { if (ui.aba === 'cal
   if (MODO_TESTE) document.title = 'Chave: versão de teste';
   const pedida = abaDoEndereco(); // com #vendas, liga a área neste aparelho
   S = await carregar();
+  // veio da página de vendas para entrar ou criar a conta, mas este aparelho está no exemplo (a pessoa olhou o exemplo antes de assinar):
+  // o exemplo sai (ele nunca é guardado) e a tela de entrar abre, senão quem acabou de assinar cai no exemplo e não acha a própria conta
+  const qIni = new URLSearchParams(location.search);
+  if (S.exemplo && (qIni.has('entrar') || qIni.has('criar'))) { const tema = S.perfil.tema; S = vazio(); S.boasVindas = true; S.perfil.tema = tema; }
   // link da página de vendas (#exemplo): quem ainda não tem painel neste aparelho cai direto no exemplo, sem passar pela apresentação
   if (pedida === 'exemplo' && S.boasVindas) { const tema = S.perfil.tema; S = exemplo(); S.boasVindas = false; S.perfil.tema = tema; }
   ui.aba = ABAS.includes(pedida) && (!pedida.startsWith('v-') || vendasLigada()) ? pedida : vendasLigada() && lsLer(K_AREA) === 'v' ? 'v-inicio' : 'inicio';

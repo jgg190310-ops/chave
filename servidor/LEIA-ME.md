@@ -220,5 +220,5 @@ texto pronto, botão do Google Maps e páginas consultadas. Usa o mesmo secret `
   "plano B automático", então o código só o liga nos outros modelos.
 - Limites por conta: `ASSISTENTE_LIMITE_CONTA` por dia e `ASSISTENTE_LIMITE_MES` por mês; teto do servidor: `ASSISTENTE_LIMITE_DIA`.
 - `ASSISTENTE_BUSCA = "nao"` desliga a busca na internet.
-- Por enquanto a aba só aparece na versão de teste (`/teste/`). O texto do prompt NÃO fica no repositório (ele é público): crie o secret `ASSISTENTE_PROMPT` em GitHub, Settings, Secrets and variables, Actions. Sem ele a Assistente fica desligada (`assistente: false` no /ping). Para testar no computador, ponha o texto num arquivo `servidor/.dev.vars` (ignorado pelo git): `ASSISTENTE_PROMPT="..."`.
+- A aba aparece para todos os clientes (e na versão de teste). O resumo do dia usa o modelo de `RESUMO_MODELO` (hoje `claude-haiku-5-5`). O texto do prompt NÃO fica no repositório (ele é público): crie o secret `ASSISTENTE_PROMPT` em GitHub, Settings, Secrets and variables, Actions. Sem ele a Assistente fica desligada (`assistente: false` no /ping). Para testar no computador, ponha o texto num arquivo `servidor/.dev.vars` (ignorado pelo git): `ASSISTENTE_PROMPT="..."`.
 

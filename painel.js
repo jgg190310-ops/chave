@@ -1509,8 +1509,8 @@ function tagPagamento(r) {
   return `<span class="tag tag-aviso">${ic('relogio')}${r.recebido > 0 ? `Sinal pago · falta ${din0(f)}` : 'A receber'}</span>${caucao}`;
 }
 /* Imagens da casa 3D de exemplo (a mesma da página de vendas), para as telas não ficarem só em texto: de dia no tema claro,
-   de noite no escuro (a troca é no CSS). Por enquanto só na versão de teste. */
-const VISUAL = MODO_TESTE;
+   de noite no escuro (a troca é no CSS). Para desligar as imagens e a foto da casa de uma vez, troque por false. */
+const VISUAL = true;
 const i3d = (qual, cls = '') => (VISUAL ? `<span class="i3d i3d-${qual}${cls ? ' ' + cls : ''}" aria-hidden="true"></span>` : '');
 const fotoOk = f => typeof f === 'string' && f.length < 200000 && /^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(f);
 /* a "cara" de um imóvel: a foto que o dono mandou ou, sem foto, uma das três vistas da casa 3D de exemplo */
@@ -2058,7 +2058,7 @@ function pedirModelo3d(id) {
   if (!m.pedidoEm && !m.entregueEm) mudar(() => { S.modelos3d[id] = { ...m, pedidoEm: hoje() }; }, 'Pedido aberto no WhatsApp. Mande a planta e as fotos por lá.', false);
 }
 /* ---------- Assistente (conversa com a IA) ----------
-   Fica só na versão de teste por enquanto. Os dados do dono vão do aparelho para o servidor a cada pergunta; o servidor
+   Os dados do dono vão do aparelho para o servidor a cada pergunta; o servidor
    junta o prompt da Chave, chama a IA (e a busca na internet, quando precisa) e devolve texto, números, lista e texto pronto. */
 const AS = { itens: [], hist: [], ocupado: false };
 const AS_ID = (() => { let n = 0; return () => 'asg' + (++n); })();
@@ -3049,9 +3049,9 @@ function render() {
   document.body.classList.toggle('area-v', v);
   document.body.classList.toggle('sem-vendas', !vendasLigada());
   $$('.marca[data-a="ir"]').forEach(a => { a.dataset.aba = v ? 'v-inicio' : 'inicio'; a.setAttribute('href', v ? '#v-inicio' : '#inicio'); });
-  $$('.nav-as').forEach(a => { a.hidden = !MODO_TESTE; });
-  if (MODO_TESTE) { const rot = { calendario: 'Agenda', financeiro: 'Dinheiro' }; $$('[data-nav]').forEach(a => { const n = rot[a.dataset.aba]; const s = n && a.querySelector('span'); if (s && s.textContent !== n) s.textContent = n; }); } // nomes do modelo da Assistente
-  document.body.classList.toggle('as-tela', MODO_TESTE && ui.aba === 'assistente' && !S.boasVindas && !precisaConta());
+  $$('.nav-as').forEach(a => { a.hidden = false; }); // a página guardada de antes ainda traz a aba escondida
+  { const rot = { calendario: 'Agenda', financeiro: 'Dinheiro' }; $$('[data-nav]').forEach(a => { const n = rot[a.dataset.aba]; const s = n && a.querySelector('span'); if (s && s.textContent !== n) s.textContent = n; }); } // nomes curtos, para as 7 abas caberem no celular
+  document.body.classList.toggle('as-tela', ui.aba === 'assistente' && !S.boasVindas && !precisaConta() && !travado());
   const inicial = S.perfil.nome.trim().charAt(0).toUpperCase();
   $('#avatar').innerHTML = inicial ? `<span>${esc(inicial)}</span>` : ic('ajustes');
   document.body.classList.toggle('modo-bv', !!S.boasVindas || precisaConta());
@@ -3072,7 +3072,6 @@ function render() {
 function irPara(aba, extra = {}) {
   if (aba === 'vendas') { ligarVendas(); aba = 'v-inicio'; }
   if (!ABAS.includes(aba) || (aba.startsWith('v-') && !vendasLigada())) aba = 'inicio';
-  if (aba === 'assistente' && !MODO_TESTE) aba = 'inicio'; // a Assistente só aparece na versão de teste por enquanto
   const mudou = ui.aba !== aba;
   if (aba === 'ajustes') ui.areaAjustes = extra.areaAjustes || (ui.aba === 'ajustes' ? ui.areaAjustes : areaV() ? 'v' : '');
   ui.aba = aba;
@@ -4058,11 +4057,12 @@ const TOURS = {
   ] },
   casa: { marca: 'tourCasa', passos: [
     { alvo: navTour('inicio'), t: 'Início', d: 'O seu dia: quem entra, quem sai, o que fazer hoje e o que falta receber.' },
-    { alvo: navTour('calendario'), t: 'Calendário', d: 'Todas as casas num calendário só. Com o Airbnb e o Booking ligados (em Ajustes), as reservas entram sozinhas.' },
+    { alvo: navTour('calendario'), t: 'Agenda', d: 'Todas as casas num calendário só. Com o Airbnb e o Booking ligados (em Ajustes), as reservas entram sozinhas.' },
     { alvo: '#fab', t: 'Nova reserva', d: 'Reserva que chegou pelo WhatsApp ou pelo Instagram: toque aqui e anote o valor, o sinal e o que falta receber.' },
     { alvo: navTour('reservas'), t: 'Reservas', d: 'Todas as reservas numa lista, com quem já pagou e quem ainda deve. Dali sai a mensagem de cobrança e o link para o hóspede.' },
+    { alvo: navTour('assistente'), t: 'Assistente', d: 'Pergunte o que quiser sobre as suas casas: quanto vai receber, qual casa está parada, ou peça um texto pronto para mandar ao hóspede.' },
     { alvo: navTour('tarefas'), t: 'Tarefas', d: 'A limpeza e os afazeres de cada saída. Dá para mandar o link das limpezas para a faxineira.' },
-    { alvo: navTour('financeiro'), t: 'Financeiro', d: 'Quanto entrou, quanto saiu e quanto sobrou no mês, casa por casa. O relatório para o dono sai daqui.' },
+    { alvo: navTour('financeiro'), t: 'Dinheiro', d: 'Quanto entrou, quanto saiu e quanto sobrou no mês, casa por casa. O relatório para o dono sai daqui.' },
     { alvo: navTour('modelo3d'), t: 'Modelo 3D', d: 'Conte como é cada casa. Depois da 1ª mensalidade, você pede o modelo 3D para usar nos anúncios.' },
     { alvo: '.areas-trilho [data-area="v"], .areas-m [data-area="v"]', t: 'Compra e venda', d: 'Pensando em comprar outra casa? Aqui ficam os leilões e a conta de quanto ela rende.' },
     { alvo: '.trilho .nav-ajustes, #avatar', t: 'Ajustes e ajuda', d: 'Suas casas, os preços por época, o Airbnb e o Booking, a conta e a chave de recuperação. Este tutorial fica aqui, para ver de novo.' },

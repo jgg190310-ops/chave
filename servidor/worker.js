@@ -39,7 +39,7 @@
  *   POST   /assinatura/cancelar      { id, pid }  →  { ok, canceladas }: a conta vai ser apagada, a renovação no cartão para
  *
  * Variáveis (wrangler.toml): ORIGENS, IA_LIMITE_DIA, IA_LIMITE_CONTA, ASSISTENTE_LIMITE_DIA, ASSISTENTE_LIMITE_CONTA, ASSISTENTE_LIMITE_MES,
- *   ASSISTENTE_MODELO (troca o modelo só da Assistente) e ASSISTENTE_BUSCA ("nao" desliga a busca na internet).
+ *   ASSISTENTE_MODELO (troca o modelo só da Assistente), RESUMO_MODELO (o do resumo do dia) e ASSISTENTE_BUSCA ("nao" desliga a busca na internet).
  * Secrets: ANTHROPIC_API_KEY, MP_ACCESS_TOKEN, ASSISTENTE_PROMPT (o texto do prompt da Assistente, que não fica no repositório público).
  */
 import Anthropic from '@anthropic-ai/sdk';
@@ -526,11 +526,12 @@ async function pedirIA(env, fatos) {
   const client = new Anthropic({ apiKey: env.ANTHROPIC_API_KEY, baseURL: env.ANTHROPIC_BASE_URL || undefined, maxRetries: 1 });
   let resp;
   try {
+    const modeloR = env.RESUMO_MODELO || MODELO;
     resp = await client.beta.messages.create({
-      model: MODELO,
+      model: modeloR,
       max_tokens: 16000,
-      betas: ['server-side-fallback-2026-07-01'],
-      fallbacks: 'default',
+      // o plano B automático não existe no Haiku (a API recusaria o pedido); nos outros modelos fica ligado
+      ...(/haiku/i.test(modeloR) ? {} : { betas: ['server-side-fallback-2026-07-01'], fallbacks: 'default' }),
       output_config: { effort: 'low', format: { type: 'json_schema', schema: ESQUEMA } },
       system: SISTEMA,
       messages: [{ role: 'user', content: `Fatos de hoje, em JSON:\n${JSON.stringify(fatos)}` }],

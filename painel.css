@@ -1254,6 +1254,9 @@ body:not(.area-v) .nav-v, body.area-v .nav-t { display: none; }
 .btn-mini[disabled] { opacity: .45; cursor: not-allowed; }
 .duas-campos { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
 @media (max-width: 380px) { .abas a span { font-size: 10.5px; } }
+/* com a Assistente são 7 abas: em tela estreita os nomes apertam para não encostar um no outro */
+@media (max-width: 380px) { .abas a.nav-as > span:last-child { letter-spacing: -.035em; } }
+@media (max-width: 350px) { .abas a > span:last-child { font-size: 9.2px; letter-spacing: -.03em; } .abas a.nav-as > span:last-child { font-weight: 500; letter-spacing: -.045em; } }
 
 /* reserva do Airbnb ou do Booking: o hóspede paga pela plataforma, então sinal e "já recebido" saem do formulário */
 .folha[data-plat="1"] .so-direto { display: none; }
@@ -1511,6 +1514,14 @@ body.as-tela .trilho { background: #0F0F0D; }
 .as-mic { flex: none; width: 42px; height: 42px; border: 0; border-radius: 50%; display: grid; place-items: center; cursor: pointer; color: var(--a-ouro); background: none; } .as-mic[hidden] { display: none; }
 .as-campo:has(.as-mic[hidden]) { padding-left: 18px; }
 .as-env { flex: none; width: 54px; height: 54px; border: 0; border-radius: 50%; display: grid; place-items: center; cursor: pointer; color: #14140F; background: linear-gradient(135deg, var(--a-ouro2), var(--a-ouro)); box-shadow: 0 0 20px rgba(226,189,108,.25); }
+/* celular com pouca altura: a tela de repouso encolhe para as perguntas aparecerem sem rolar */
+@media (max-height: 760px) and (max-width: 919px) {
+  .as-halo { width: 54px; height: 54px; margin: 14px auto 6px; } .as-halo::before { inset: -12px; } .as-halo::after { inset: -26px; }
+  .as-sauda { margin-top: 16px; font-size: 1.6rem; } .as-sub { font-size: .9rem; }
+  .as-faixa { margin: 12px 0 10px; } .as-faixa > div { padding: 10px 12px; } .as-faixa b { font-size: 1.35rem; }
+  .as-hoje { padding: 10px 10px 10px 14px; margin-bottom: 10px; }
+  .as-perg { gap: 6px; } .as-perg button { padding: 8px 14px 8px 8px; }
+}
 /* no computador: a conversa larga no centro e, do lado, os números de agora, o aviso do dia e as casas */
 @media (min-width: 920px) {
   body.as-tela .tela { max-width: 1280px; padding: 0 36px; }

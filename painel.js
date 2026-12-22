@@ -1493,7 +1493,32 @@ function tagPagamento(r) {
   if (f <= 0) return `<span class="tag tag-ok">${ic('check')}Pago</span>${caucao}`;
   return `<span class="tag tag-aviso">${ic('relogio')}${r.recebido > 0 ? `Sinal pago · falta ${din0(f)}` : 'A receber'}</span>${caucao}`;
 }
-const vazioBox = (titulo, texto, botao, acao) => `<div class="vazio"><p class="vazio-t">${titulo}</p><p>${texto}</p>${botao ? `<button class="btn btn-sec" type="button" data-a="${acao}">${ic('mais')}${botao}</button>` : ''}</div>`;
+/* Imagens da casa 3D de exemplo (a mesma da página de vendas), para as telas não ficarem só em texto: de dia no tema claro,
+   de noite no escuro (a troca é no CSS). Por enquanto só na versão de teste. */
+const VISUAL = MODO_TESTE;
+const i3d = (qual, cls = '') => (VISUAL ? `<span class="i3d i3d-${qual}${cls ? ' ' + cls : ''}" aria-hidden="true"></span>` : '');
+const fotoOk = f => typeof f === 'string' && f.length < 200000 && /^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(f);
+/* a "cara" de um imóvel: a foto que o dono mandou ou, sem foto, uma das três vistas da casa 3D de exemplo */
+const fotoIm = (im, cls = '') => {
+  const k = Math.max(0, S.imoveis.findIndex(x => x.id === im.id)) % 3 + 1, c = cls ? ' ' + cls : '';
+  return fotoOk(im.foto) ? `<span class="im-foto${c}" aria-hidden="true"><img src="${im.foto}" alt="" decoding="async"></span>` : `<span class="im-foto i3d i3d-m${k}${c}" aria-hidden="true"></span>`;
+};
+const icImovel = im => (VISUAL ? fotoIm(im) : `<span class="item-ic">${ic('casa')}</span>`);
+/* como a casa está hoje, em poucas palavras */
+function situacaoCasa(im) {
+  const t = hoje(), rs = S.reservas.filter(r => ativa(r) && r.imovel === im.id);
+  const agora = rs.find(r => r.entrada <= t && t < r.saida);
+  if (agora) return [agora.bloqueio ? `Bloqueada até ${rotDia(agora.saida).toLowerCase()}` : agora.entrada === t ? 'Entrada hoje' : `Ocupada até ${rotDia(agora.saida).toLowerCase()}`, true];
+  const prox = rs.filter(r => r.entrada > t && !r.bloqueio).sort((x, y) => (x.entrada < y.entrada ? -1 : 1))[0];
+  return [prox ? `Livre · entra ${rotDia(prox.entrada).toLowerCase()}` : 'Livre, sem reserva à vista', false];
+}
+/* fileira com as casas, cada uma com a sua imagem (no Início) */
+function faixaCasas() {
+  if (!VISUAL || !S.imoveis.length) return '';
+  const ym = mesDe(hoje());
+  return `<section class="casas-faixa" aria-label="Suas casas"><ul>${S.imoveis.map(im => { const [sit, on] = situacaoCasa(im); return `<li><button class="casa-cartao${on ? ' on' : ''}" type="button" data-a="editar-imovel" data-id="${im.id}">${fotoIm(im, 'casa-f')}<span class="casa-t"><b>${esc(im.nome)}</b><span>${esc(sit)}</span></span><span class="casa-o" title="Ocupação do mês">${pct(ocupacao(ym, im.id).p)}</span></button></li>`; }).join('')}</ul></section>`;
+}
+const vazioBox = (titulo, texto, botao, acao) => { const corpo = `<p class="vazio-t">${titulo}</p><p>${texto}</p>${botao ? `<button class="btn btn-sec" type="button" data-a="${acao}">${ic('mais')}${botao}</button>` : ''}`; return VISUAL ? `<div class="vazio vazio-vis">${i3d('topo', 'vazio-img')}<div class="vazio-c">${corpo}</div></div>` : `<div class="vazio">${corpo}</div>`; };
 const cabeca = (titulo, sub = '', extra = '') => `<header class="cabeca"><div class="cabeca-txt"><h1 tabindex="-1">${titulo}</h1>${sub ? `<p class="sub">${sub}</p>` : ''}</div>${extra}</header>`;
 const bloco = (titulo, corpo, acao = '', cls = '') => `<section class="bloco ${cls}"><div class="bloco-topo"><h2>${titulo}</h2>${acao}</div>${corpo}</section>`;
 const linkAcao = (txt, acao, attrs = '') => `<button class="topo-link" type="button" data-a="${acao}" ${attrs}>${txt}${ic('dir')}</button>`;
@@ -1510,7 +1535,7 @@ function primeiroPasso() {
     ['Ligue o Airbnb e o Booking', 'Você cola o link do calendário de cada anúncio, uma vez. As reservas entram sozinhas e o painel monta o calendário, os alertas e o financeiro.', false],
   ];
   const agora = passos.findIndex(x => !x[2]);
-  return `<section class="passo passos-ini"><h2>Vamos deixar o painel pronto</h2>
+  return `<section class="passo passos-ini${VISUAL ? ' passos-vis' : ''}">${i3d('topo', 'passos-img')}<h2>Vamos deixar o painel pronto</h2>
     <p class="passos-sub">São dois passos. O primeiro leva um minuto.</p>
     <ol class="passos-lista">${passos.map(([t, d, feito], k) => `<li class="${feito ? 'feito' : k === agora ? 'agora' : 'depois'}"><span class="passos-n" aria-hidden="true">${feito ? ic('check') : k + 1}</span><div><b>${t}</b><span>${d}</span>${k === agora && k === 0 ? `<button class="btn" type="button" data-a="novo-imovel">${ic('mais')}Cadastrar imóvel</button>` : ''}</div></li>`).join('')}</ol></section>`;
 }
@@ -1639,7 +1664,7 @@ function blocoAlertas(al) {
 }
 function viewInicio() {
   const t = hoje(), ym = mesDe(t), d = parse(t), mesNome = MESES[d.getMonth()];
-  const cab = `<header class="cabeca"><div class="cabeca-txt"><p class="olho">${maiuscula(DIAS[d.getDay()])}, ${d.getDate()} de ${mesNome}</p><h1 tabindex="-1">${saudacao()}${S.perfil.nome ? `, ${esc(S.perfil.nome.trim().split(/\s+/)[0])}` : ''}</h1>${S.perfil.nome || S.exemplo ? '' : '<button type="button" class="link link-nome" data-a="perfil">Como podemos te chamar?</button>'}</div></header>`;
+  const cab = `<header class="cabeca${VISUAL ? ' capa' : ''}"><div class="cabeca-txt"><p class="olho">${maiuscula(DIAS[d.getDay()])}, ${d.getDate()} de ${mesNome}</p><h1 tabindex="-1">${saudacao()}${S.perfil.nome ? `, ${esc(S.perfil.nome.trim().split(/\s+/)[0])}` : ''}</h1>${S.perfil.nome || S.exemplo ? '' : '<button type="button" class="link link-nome" data-a="perfil">Como podemos te chamar?</button>'}</div>${i3d('ilha', 'capa-img')}</header>`;
   if (!S.imoveis.length) return cab + primeiroPasso();
   const m = resumoMes(ym), oc = ocupacao(ym), meta = S.perfil.meta || 0;
   const abertas = S.reservas.filter(r => fechada(r) && falta(r) > 0), aReceber = soma(abertas, falta);
@@ -1665,6 +1690,7 @@ function viewInicio() {
   const proximas = S.reservas.filter(r => ativa(r) && r.entrada > t).sort((a, b) => a.entrada.localeCompare(b.entrada)).slice(0, 5);
   return cab
     + blocoResumo()
+    + faixaCasas()
     + (conviteConta() || conviteCalendarios())
     + painel + blocoAlertas(alertas())
     + blocoAvaliacao()
@@ -1852,11 +1878,11 @@ function viewFinanceiro() {
       <span class="item-txt"><span class="item-t">${esc(d.desc || catDe(d.cat).nome)}</span><span class="item-s">${catDe(d.cat).nome} · ${esc(nomeImovel(d.imovel))} · ${rotData(d.data)}</span></span>
       <span class="item-v">${din(d.valor)}</span></button></li>`).join('')}</ul>` : vazioBox('Nenhuma despesa neste mês', 'Anote limpeza, manutenção e compras para o lucro sair certo.', 'Anotar despesa', 'nova-despesa');
   // por imóvel
-  const linhasIm = S.imoveis.map(im => ({ nome: im.nome, r: resumoMes(ym, im.id), oc: ocupacao(ym, im.id) }));
+  const linhasIm = S.imoveis.map(im => ({ im, nome: im.nome, r: resumoMes(ym, im.id), oc: ocupacao(ym, im.id) }));
   const geral = resumoMes(ym, '');
   const linhaIm = (nome, r, oc) => `<tr><th scope="row">${nome}</th>${td('Reservas', din0(r.bruto))}${td('Taxas', din0(r.taxas))}${td('Despesas', din0(r.desp))}${td('Lucro', din0(r.lucro), r.lucro < 0 ? 'negativo' : '')}${td('Ocupação', pct(oc.p))}</tr>`;
   const tabIm = `<div class="tabela-rolo"><table class="tabela empilha"><thead><tr><th>Imóvel</th><th>Reservas</th><th>Taxas</th><th>Despesas</th><th>Lucro</th><th>Ocupação</th></tr></thead><tbody>
-    ${linhasIm.map(l => linhaIm(esc(l.nome), l.r, l.oc)).join('')}
+    ${linhasIm.map(l => linhaIm(VISUAL ? `<span class="im-linha">${fotoIm(l.im, 'mini')}${esc(l.nome)}</span>` : esc(l.nome), l.r, l.oc)).join('')}
     ${geral.desp ? `<tr><th scope="row">Geral, sem imóvel</th><td></td><td></td>${td('Despesas', din0(geral.desp))}${td('Lucro', din0(-geral.desp), 'negativo')}<td></td></tr>` : ''}
   </tbody>${S.imoveis.length > 1 || geral.desp ? `<tfoot>${linhaIm('Total', m, ocupacao(ym))}</tfoot>` : ''}</table></div>`;
   // canais
@@ -1881,7 +1907,7 @@ function viewFinanceiro() {
 /* ---------- ajustes ---------- */
 function viewAjustes() {
   const temas = { sistema: 'igual ao aparelho', claro: 'claro', escuro: 'escuro' };
-  const imoveis = S.imoveis.length ? `<ul class="lista">${S.imoveis.map(im => `<li><button class="item" type="button" data-a="editar-imovel" data-id="${im.id}"><span class="item-ic">${ic('casa')}</span><span class="item-txt"><span class="item-t">${esc(im.nome)}</span><span class="item-s">${[esc(im.cidade), im.capacidade ? `até ${plural(im.capacidade, 'pessoa', 'pessoas')}` : '', im.diaria ? `diária de ${din0(im.diaria)}` : ''].filter(Boolean).join(' · ') || 'Toque para completar'}</span></span>${ic('dir', 'seta')}</button></li>`).join('')}</ul>` : `<p class="calmo">Nenhum imóvel cadastrado ainda.</p>`;
+  const imoveis = S.imoveis.length ? `<ul class="lista">${S.imoveis.map(im => `<li><button class="item" type="button" data-a="editar-imovel" data-id="${im.id}">${icImovel(im)}<span class="item-txt"><span class="item-t">${esc(im.nome)}</span><span class="item-s">${[esc(im.cidade), im.capacidade ? `até ${plural(im.capacidade, 'pessoa', 'pessoas')}` : '', im.diaria ? `diária de ${din0(im.diaria)}` : ''].filter(Boolean).join(' · ') || 'Toque para completar'}</span></span>${ic('dir', 'seta')}</button></li>`).join('')}</ul>` : `<p class="calmo">Nenhum imóvel cadastrado ainda.</p>`;
   const epocas = S.epocas.slice().sort((a, b) => a.inicio.localeCompare(b.inicio));
   const fortes = datasFortes(hoje(), 5);
   const epocasHtml = (epocas.length ? `<ul class="lista">${epocas.map(e => `<li><button class="item" type="button" data-a="editar-epoca" data-id="${e.id}"><span class="item-ic">${ic('estrela')}</span><span class="item-txt"><span class="item-t">${esc(e.nome)}</span><span class="item-s">${rotPeriodo(e.inicio, e.fim)} · ${e.imovel ? esc(nomeImovel(e.imovel)) : 'todos os imóveis'}</span></span><span class="item-v">${din0(e.diaria)}</span></button></li>`).join('')}</ul>` : `<p class="calmo">Sem preço especial: vale a diária padrão de cada imóvel.</p>`)
@@ -1926,13 +1952,13 @@ function viewModelo3d() {
   const pago = pago3d(), cota = cotaM3d(), casas = S.imoveis, ate = LIC.ate || '', a = assinaturaAuto();
   if (!pago && a && Date.now() - (a.visto || 0) > 20000) setTimeout(() => olharAssinatura({ forcar: true }), 0); // pagou agora? a aba confere na hora
   const dias = ate && ate >= hoje() ? Math.round((parse(ate) - parse(hoje())) / 864e5) : 0; // a 1ª cobrança cai no último dia grátis (LIC.ate), como mostra o checkout
-  const topo = `<section class="bloco m3d-topo"><div class="m3d-selo">${ic('cubo')}</div>
+  const topo = `<section class="bloco m3d-topo${VISUAL ? ' m3d-vis' : ''}">${VISUAL ? `<div class="m3d-cena">${i3d('ilha', 'm3d-img')}<span class="m3d-cima">${i3d('topo')}<small>Vista de cima</small></span><span class="m3d-tag">Casa de exemplo</span></div><div class="m3d-txt">` : `<div class="m3d-selo">${ic('cubo')}</div>`}
     <h2>O modelo 3D da sua casa, de presente</h2>
     <p class="calmo">Uma maquete 3D fiel à planta, para mostrar a casa no seu anúncio, no WhatsApp e no Instagram. Vale R$ ${din(M3D_VALOR).replace('R$', '').trim()} e vem com o seu plano: ${cota >= 255 ? 'um para cada casa' : cota === 1 ? '1 modelo' : `${cota} modelos, um por casa`}.</p>
     ${S.exemplo ? '<p class="dica">No exemplo dá para ver como funciona. O modelo é das suas casas, quando o seu painel estiver liberado.</p>'
       : pago ? '<p class="m3d-ok">' + ic('check') + 'Liberado. Conte como é cada casa e toque em Pedir o modelo. Entregamos em até 2 dias úteis.</p>'
       : `<p class="m3d-espera">${ic('cadeado')}Libera com a 1ª mensalidade${dias ? `, em ${dias === 1 ? '1 dia' : `${dias} dias`} (${dataBR(ate)})` : ''}. Já dá para ir contando como é cada casa.</p>`}
-  </section>`;
+  ${VISUAL ? '</div>' : ''}</section>`;
   if (!casas.length) return cabeca('Modelo 3D', 'Um por casa do seu plano.') + topo + bloco('Suas casas', `<p class="calmo">Cadastre a sua casa primeiro. Depois é só contar como ela é.</p><div class="botoes"><button class="btn" type="button" data-a="novo-imovel">${ic('mais')}Cadastrar imóvel</button></div>`);
   const itens = casas.map((im, k) => {
     const m = m3dDe(im.id), dentro = k < cota;
@@ -1942,7 +1968,7 @@ function viewModelo3d() {
       : `<button class="btn-mini" type="button" data-a="m3d-form" data-id="${im.id}">${ic('lapis')}${m3dPronto(m) ? 'Editar' : 'Contar como é'}</button>`
         + (m.pedidoEm ? `<button class="btn-mini" type="button" data-a="m3d-recebi" data-id="${im.id}">${ic('check')}Já recebi</button>`
           : `<button class="btn-mini ${pago && m3dPronto(m) ? 'btn-forte' : ''}" type="button" data-a="m3d-pedir" data-id="${im.id}" ${pago && m3dPronto(m) ? '' : 'disabled'}>${ic('balao')}Pedir o modelo</button>`);
-    return `<li class="m3d-casa m3d-${est[0]}"><div class="m3d-linha"><span class="item-ic">${ic('casa')}</span><span class="item-txt"><span class="item-t">${esc(im.nome)}</span><span class="item-s">${est[1]}</span></span></div><div class="botoes">${botoes}</div></li>`;
+    return `<li class="m3d-casa m3d-${est[0]}"><div class="m3d-linha">${icImovel(im)}<span class="item-txt"><span class="item-t">${esc(im.nome)}</span><span class="item-s">${est[1]}</span></span></div><div class="botoes">${botoes}</div></li>`;
   }).join('');
   return cabeca('Modelo 3D', 'Um por casa do seu plano.') + topo
     + bloco('Suas casas', `<ul class="lista m3d-lista">${itens}</ul>`)
@@ -2004,11 +2030,15 @@ function asRico(el, texto, nomes = []) {
   return el;
 }
 const asBotao = (cls, html, aria) => { const b = asEl('button', cls); b.type = 'button'; b.innerHTML = html; if (aria) b.setAttribute('aria-label', aria); return b; };
+const asDin = v => (Math.abs(v - Math.round(v)) < 0.005 ? din0(v) : din(v));
 function viewAssistente() {
   return `<h1 class="as-h1" tabindex="-1">Assistente</h1><section class="as" id="as" aria-label="Assistente">
-    <div class="as-topo"><button class="as-circ" type="button" data-a="ir" data-aba="ajustes" aria-label="Ajustes">${AS_I.menu}</button><b>Assistente</b><button class="as-circ" type="button" data-a="as-nova" aria-label="Nova conversa">${AS_I.mais}</button></div>
-    <div class="as-corpo" id="as-corpo" aria-live="polite"></div>
-    <form class="as-barra" id="as-form" autocomplete="off"><label class="as-campo"><button class="as-mic" type="button" data-a="as-mic" aria-label="Falar a pergunta" ${asVozOk() ? '' : 'hidden'}>${AS_I.mic}</button><input id="as-in" type="text" maxlength="1000" enterkeyhint="send" placeholder="Pergunte ou fale…" aria-label="Sua pergunta"></label><button class="as-env" type="submit" aria-label="Enviar">${AS_I.seta}</button></form></section>`;
+    <div class="as-centro">
+      <div class="as-topo"><button class="as-circ as-so-cel" type="button" data-a="ir" data-aba="ajustes" aria-label="Ajustes">${AS_I.menu}</button><b>Assistente</b><button class="as-circ as-novab" type="button" data-a="as-nova" aria-label="Nova conversa">${AS_I.mais}<span>Nova conversa</span></button></div>
+      <div class="as-corpo" id="as-corpo" aria-live="polite"></div>
+      <form class="as-barra" id="as-form" autocomplete="off"><label class="as-campo"><button class="as-mic" type="button" data-a="as-mic" aria-label="Falar a pergunta" ${asVozOk() ? '' : 'hidden'}>${AS_I.mic}</button><input id="as-in" type="text" maxlength="1000" enterkeyhint="send" placeholder="Pergunte ou fale…" aria-label="Sua pergunta"></label><button class="as-env" type="submit" aria-label="Enviar">${AS_I.seta}</button></form>
+    </div>
+    <aside class="as-lado" id="as-lado" aria-label="Resumo de hoje"></aside></section>`;
 }
 function fatosAssistente() {
   const t = hoje(), d = parse(t), ym = mesDe(t), m = resumoMes(ym), oc = ocupacao(ym), rs = S.reservas.filter(fechada);
@@ -2035,17 +2065,56 @@ function fatosAssistente() {
     modelos_de_mensagem: S.mensagens.slice(0, 8).map(x => ({ nome: x.nome, texto: x.texto })),
   };
 }
+/* as peças da tela de repouso; no computador, os números, o "Para hoje" e as casas ficam no painel do lado */
+function asNumeros() {
+  const t = hoje(), rs = S.reservas.filter(fechada), ab = dinheiroEmAberto(), entram = rs.filter(r => r.entrada === t).length;
+  const f = asEl('div', 'as-faixa');
+  [[asDin(ab.aReceber), 'A receber', plural(ab.saldos.length, 'reserva', 'reservas')], [Math.round(ocupacao(mesDe(t)).p * 100) + '%', 'Ocupação', MESES[parse(t).getMonth()]], [String(entram), 'Hoje', entram === 1 ? 'entrada' : 'entradas']].forEach(([v, a, b]) => {
+    const c = asEl('div'), val = asEl('b'); if (/^R\$/.test(v)) val.append(asEl('i', '', 'R$'), document.createTextNode(v.replace(/^R\$\s?/, ''))); else val.textContent = v;
+    c.append(asEl('small', '', a), val, asEl('span', '', b)); f.append(c);
+  });
+  return f;
+}
+function asParaHoje() {
+  const al = alertas()[0]; if (!al) return null;
+  const r = al.id ? reservaPor(al.id) : null;
+  const cobravel = !!r && al.acao === 'pagamento' && !plataforma(r) && falta(r) > 0 && !/^Caução/.test(al.titulo);
+  const c = asEl('div', 'as-hoje'), tx = asEl('div');
+  tx.append(asEl('small', '', 'Para hoje'), asRico(asEl('p'), `${al.titulo}${al.sub ? ' · ' + al.sub.split(' · ').slice(0, 2).join(' · ') : ''}`));
+  const b = asEl('button', 'as-btn', cobravel ? 'Escrever' : (al.botao || 'Ver')); b.type = 'button';
+  // para a IA vai só o primeiro nome do hóspede; os outros avisos abrem a tela do próprio painel
+  if (cobravel) b.onclick = () => asEnviar(`Escreve a cobrança de ${asDin(falta(r))} para ${primeiroNome(r)}, da reserva em ${nomeImovel(r.imovel)}`);
+  else { b.dataset.a = al.acao; if (al.id) b.dataset.id = al.id; if (al.aba) b.dataset.aba = al.aba; }
+  c.append(tx, b); return c;
+}
+function asCasas() {
+  if (!S.imoveis.length) return null;
+  const ym = mesDe(hoje()), w = asEl('div', 'as-casas'); w.append(asEl('small', 'as-rotulo', S.imoveis.length === 1 ? 'Sua casa' : 'Suas casas'));
+  const l = asEl('div', 'as-casas-l');
+  S.imoveis.slice(0, 12).forEach(im => {
+    const [sit, on] = situacaoCasa(im), b = asEl('button', 'as-casa' + (on ? ' on' : '')); b.type = 'button';
+    b.innerHTML = fotoIm(im, 'as-casa-f'); // só classes fixas e a foto já conferida
+    const tx = asEl('span', 'as-casa-t'); tx.append(asEl('b', '', im.nome), asEl('span', '', sit));
+    b.append(tx, asEl('i', 'as-casa-o', pct(ocupacao(ym, im.id).p)));
+    b.onclick = () => asEnviar(`Como está a ${im.nome} este mês?`); l.append(b);
+  });
+  w.append(l); return w;
+}
 const AS_PERGUNTAS = [[AS_I.carteira, 'Quanto vou receber este mês?', 'Quanto vou receber este mês?'], [AS_I.agenda, 'Qual casa está parada?', 'Qual casa está mais parada?'], [AS_I.chat, 'Responder um hóspede', 'Me ajuda a responder um hóspede']];
 function asRepouso() {
-  const t = hoje(), h = new Date().getHours(), saud = h < 12 ? 'Bom dia' : h < 18 ? 'Boa tarde' : 'Boa noite', nome = String(S.perfil.nome || '').trim().split(/\s+/)[0] || '';
-  const rs = S.reservas.filter(fechada), ab = dinheiroEmAberto(), entram = rs.filter(r => r.entrada === t).length, al = alertas()[0];
+  const h = new Date().getHours(), saud = h < 12 ? 'Bom dia' : h < 18 ? 'Boa tarde' : 'Boa noite', nome = String(S.perfil.nome || '').trim().split(/\s+/)[0] || '';
   const r = asEl('div', 'as-rep'); r.append(asEmbG(true));
-  r.append(asEl('h2', 'as-sauda', `${saud}${nome ? ', ' + nome : ''}.`), asEl('p', 'as-sub', 'O que você precisa?'));
-  const f = asEl('div', 'as-faixa');
-  [[din(ab.aReceber), 'A receber', `${ab.saldos.length} ${ab.saldos.length === 1 ? 'reserva' : 'reservas'}`], [Math.round(ocupacao(mesDe(t)).p * 100) + '%', 'Ocupação', MESES[parse(t).getMonth()]], [String(entram), 'Hoje', entram === 1 ? 'entrada' : 'entradas']].forEach(([v, a, b]) => { const c = asEl('div'); const val = asEl('b'); if (/^R\$/.test(v)) { val.append(asEl('i', '', 'R$'), document.createTextNode(v.replace(/^R\$\s?/, ''))); } else val.textContent = v; c.append(asEl('small', '', a), val, asEl('span', '', b)); f.append(c); }); r.append(f);
-  if (al) { const c = asEl('div', 'as-hoje'), tx = asEl('div'); const frase = `${al.titulo}${al.sub ? ', ' + al.sub : ''}`; tx.append(asEl('small', '', 'Para hoje'), asRico(asEl('p'), frase)); const cobr = /saldo|vence|cobr|sinal/i.test(frase); c.append(tx, (() => { const b = asEl('button', 'as-btn', cobr ? 'Escrever' : 'Resolver'); b.type = 'button'; b.onclick = () => asEnviar(cobr ? `Escreve a cobrança: ${frase}` : `Me ajuda com este aviso: ${frase}`); return b; })()); r.append(c); }
+  r.append(asEl('h2', 'as-sauda', `${saud}${nome ? ', ' + nome : ''}.`), asEl('p', 'as-sub', 'O que você precisa?'), asNumeros());
+  const ph = asParaHoje(); if (ph) r.append(ph);
   const p = asEl('div', 'as-perg'); AS_PERGUNTAS.forEach(([ic, rot, q]) => { const b = asEl('button'); b.type = 'button'; b.append(asEl('span', 'as-pi')); b.firstChild.innerHTML = ic; b.append(asEl('span', 'as-pt', rot)); b.insertAdjacentHTML('beforeend', AS_I.dir); b.onclick = () => asEnviar(q); p.append(b); }); r.append(p);
+  const cs = asCasas(); if (cs) r.append(cs);
   return r;
+}
+function asLado() {
+  const el = $('#as-lado'); if (!el) return;
+  el.replaceChildren(asEl('small', 'as-rotulo', 'Agora'), asNumeros());
+  const ph = asParaHoje(); if (ph) el.append(ph);
+  const cs = asCasas(); if (cs) el.append(cs);
 }
 function asCopiar(texto) { const ok = () => toast('Texto copiado'); if (navigator.clipboard?.writeText) navigator.clipboard.writeText(texto).then(ok, () => toast('Não consegui copiar. Segure o texto e copie.')); else { const ta = document.createElement('textarea'); ta.value = texto; document.body.append(ta); ta.select(); try { document.execCommand('copy'); ok(); } catch (e) { toast('Não consegui copiar.'); } ta.remove(); } }
 function asAnel(pct, rotulo) {
@@ -2089,18 +2158,26 @@ function asRender() {
   const c = $('#as-corpo'); if (!c) return;
   c.replaceChildren();
   if (!AS.itens.length) { c.append(asRepouso()); return; }
-  AS.itens.forEach(it => c.append(it.tipo === 'eu' ? asEl('div', 'as-eu', it.texto) : it.tipo === 'erro' ? asEl('div', 'as-erro', it.texto) : asDesenhaIA(it.res)));
+  AS.itens.forEach(it => {
+    if (it.tipo === 'eu') return c.append(asEl('div', 'as-eu', it.texto));
+    if (it.tipo === 'erro') return c.append(asEl('div', 'as-erro', it.texto));
+    if (it.tipo === 'aviso') { const w = asEl('div', 'as-aviso'); w.append(asEl('p', '', it.texto)); const b = asEl('button', 'as-btn', it.botao); b.type = 'button'; b.dataset.a = it.acao; w.append(b); return c.append(w); }
+    c.append(asDesenhaIA(it.res));
+  });
   if (AS.ocupado) { const p = asEl('div', 'as-pensa'); const o = asEl('span', 'as-pts'); o.append(asEl('i'), asEl('i'), asEl('i')); p.append(o, asEl('span', '', AS.buscando ? 'Pesquisando na internet…' : 'Pensando…')); c.append(p); }
   const ult = c.lastElementChild; if (ult) ult.scrollIntoView({ block: AS.ocupado ? 'end' : 'start', behavior: 'smooth' });
 }
 function asLigar() {
-  asRender();
+  asRender(); asLado();
   const f = $('#as-form'); if (!f) return;
   f.onsubmit = e => { e.preventDefault(); const i = $('#as-in'), t = i.value; i.value = ''; asEnviar(t); };
 }
 async function asEnviar(texto) {
   texto = String(texto || '').trim().slice(0, 1000); if (!texto || AS.ocupado) return;
-  if (!nuvem) { toast('Entre na sua conta (Ajustes) para usar a Assistente.'); return; }
+  if (S.exemplo || !nuvem) { // sem conta não há para onde perguntar: a tela explica, em vez de um aviso que some
+    AS.itens.push({ tipo: 'eu', texto }, { tipo: 'aviso', texto: S.exemplo ? 'No exemplo a Assistente não responde. Comece o seu painel para conversar com ela sobre as suas casas.' : 'Entre na sua conta para conversar com a Assistente.', acao: S.exemplo ? 'comecar-zero' : 'criar-conta', botao: S.exemplo ? 'Começar o meu painel' : 'Entrar na conta' });
+    asRender(); return;
+  }
   if (infoServidor && !infoServidor.assistente) { toast('A Assistente ainda não está ligada no servidor.'); return; }
   AS.ocupado = true; AS.buscando = false; AS.itens.push({ tipo: 'eu', texto }); asRender();
   const busca = setTimeout(() => { AS.buscando = true; if (AS.ocupado) asRender(); }, 9000); // se demorou, é porque está pesquisando

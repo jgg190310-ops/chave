@@ -1504,6 +1504,49 @@ const fotoIm = (im, cls = '') => {
   return fotoOk(im.foto) ? `<span class="im-foto${c}" aria-hidden="true"><img src="${im.foto}" alt="" decoding="async"></span>` : `<span class="im-foto i3d i3d-m${k}${c}" aria-hidden="true"></span>`;
 };
 const icImovel = im => (VISUAL ? fotoIm(im) : `<span class="item-ic">${ic('casa')}</span>`);
+/* A foto é reduzida no próprio aparelho antes de guardar: recorte 4:3 pelo centro, 480×360, JPEG leve (uns 30 KB).
+   Assim ela cabe nos dados da conta e vai junto para os outros aparelhos sem pesar. */
+function reduzirFoto(arq) {
+  return new Promise((ok, falha) => {
+    if (!arq || !/^image\//.test(arq.type || '')) return falha(new Error('Escolha um arquivo de foto.'));
+    const url = URL.createObjectURL(arq), im = new Image(), fim = () => URL.revokeObjectURL(url);
+    im.onload = () => {
+      try {
+        const W = 480, H = 360, iw = im.naturalWidth, ih = im.naturalHeight; if (!iw || !ih) throw new Error('vazia');
+        const esc = Math.max(W / iw, H / ih), sw = W / esc, sh = H / esc, sx = (iw - sw) / 2, sy = (ih - sh) / 2;
+        const tela = (w, h) => { const c = document.createElement('canvas'); c.width = w; c.height = h; const g = c.getContext('2d'); g.imageSmoothingEnabled = true; g.imageSmoothingQuality = 'high'; g.fillStyle = '#fff'; g.fillRect(0, 0, w, h); return [c, g]; };
+        let fonte = im, fx = sx, fy = sy, fw = sw, fh = sh;
+        if (sw > W * 2.2) { const [c2, g2] = tela(W * 2, H * 2); g2.drawImage(im, sx, sy, sw, sh, 0, 0, W * 2, H * 2); fonte = c2; fx = 0; fy = 0; fw = W * 2; fh = H * 2; } // foto grande: reduz em dois passos, fica mais nítida
+        const [c, g] = tela(W, H); g.drawImage(fonte, fx, fy, fw, fh, 0, 0, W, H);
+        let q = 0.8, d = c.toDataURL('image/jpeg', q);
+        while (d.length > 62000 && q > 0.42) { q -= 0.08; d = c.toDataURL('image/jpeg', q); }
+        fim(); if (!fotoOk(d)) throw new Error('formato'); ok(d);
+      } catch (e) { fim(); falha(new Error('Não consegui usar essa foto. Tente outra.')); }
+    };
+    im.onerror = () => { fim(); falha(new Error('Não consegui abrir essa foto. Tente outra.')); };
+    im.src = url;
+  });
+}
+const campoFoto = (im, k) => `<div class="foto-campo">
+    <span class="foto-previa">${im && fotoOk(im.foto) ? `<span class="im-foto" aria-hidden="true"><img src="${im.foto}" alt=""></span>` : `<span class="im-foto i3d i3d-m${k}" aria-hidden="true"></span>`}</span>
+    <div class="foto-txt"><b>Foto da casa</b><span class="foto-dica">${im && fotoOk(im.foto) ? 'Aparece no Início, nas listas e na Assistente.' : 'Sem foto, a casa aparece com a imagem 3D de exemplo.'}</span>
+      <div class="foto-botoes"><label class="btn-mini">${ic('mais')}<span class="foto-rot">${im && fotoOk(im.foto) ? 'Trocar a foto' : 'Escolher foto'}</span><input type="file" id="arq-foto" accept="image/*" hidden></label><button type="button" class="btn-mini" data-a="foto-tirar" data-k="${k}" ${im && fotoOk(im.foto) ? '' : 'hidden'}>Tirar a foto</button></div></div>
+    <input type="hidden" name="foto" value="${im && fotoOk(im.foto) ? im.foto : ''}"></div>`;
+async function fotoEscolhida(alvo) {
+  const cx = alvo.closest('.foto-campo'), arq = alvo.files[0]; alvo.value = ''; if (!cx || !arq) return;
+  try {
+    const d = await reduzirFoto(arq);
+    cx.querySelector('[name=foto]').value = d;
+    cx.querySelector('.foto-previa').innerHTML = `<span class="im-foto" aria-hidden="true"><img src="${d}" alt=""></span>`;
+    cx.querySelector('.foto-rot').textContent = 'Trocar a foto'; cx.querySelector('[data-a="foto-tirar"]').hidden = false;
+    cx.querySelector('.foto-dica').textContent = 'Foto escolhida. Toque em Salvar para guardar.';
+  } catch (e) { erro(e.message); }
+}
+function capaImagem() {
+  if (!VISUAL) return '';
+  const fs = S.imoveis.filter(im => fotoOk(im.foto)).slice(0, 2);
+  return fs.length ? `<span class="capa-fotos n${fs.length}" aria-hidden="true">${fs.map(im => `<img src="${im.foto}" alt="" decoding="async">`).join('')}</span>` : i3d('ilha', 'capa-img');
+}
 /* como a casa está hoje, em poucas palavras */
 function situacaoCasa(im) {
   const t = hoje(), rs = S.reservas.filter(r => ativa(r) && r.imovel === im.id);
@@ -1664,7 +1707,7 @@ function blocoAlertas(al) {
 }
 function viewInicio() {
   const t = hoje(), ym = mesDe(t), d = parse(t), mesNome = MESES[d.getMonth()];
-  const cab = `<header class="cabeca${VISUAL ? ' capa' : ''}"><div class="cabeca-txt"><p class="olho">${maiuscula(DIAS[d.getDay()])}, ${d.getDate()} de ${mesNome}</p><h1 tabindex="-1">${saudacao()}${S.perfil.nome ? `, ${esc(S.perfil.nome.trim().split(/\s+/)[0])}` : ''}</h1>${S.perfil.nome || S.exemplo ? '' : '<button type="button" class="link link-nome" data-a="perfil">Como podemos te chamar?</button>'}</div>${i3d('ilha', 'capa-img')}</header>`;
+  const cab = `<header class="cabeca${VISUAL ? ' capa' : ''}"><div class="cabeca-txt"><p class="olho">${maiuscula(DIAS[d.getDay()])}, ${d.getDate()} de ${mesNome}</p><h1 tabindex="-1">${saudacao()}${S.perfil.nome ? `, ${esc(S.perfil.nome.trim().split(/\s+/)[0])}` : ''}</h1>${S.perfil.nome || S.exemplo ? '' : '<button type="button" class="link link-nome" data-a="perfil">Como podemos te chamar?</button>'}</div>${capaImagem()}</header>`;
   if (!S.imoveis.length) return cab + primeiroPasso();
   const m = resumoMes(ym), oc = ocupacao(ym), meta = S.perfil.meta || 0;
   const abertas = S.reservas.filter(r => fechada(r) && falta(r) > 0), aReceber = soma(abertas, falta);
@@ -2141,6 +2184,7 @@ function asDesenhaIA(res) {
     if (res.lista_titulo) w.append(asEl('div', 'as-lt', res.lista_titulo));
     const ul = asEl('ul', 'as-lista' + (tempo ? ' com-tempo' : ''));
     itens.forEach((it, k) => { const li = asEl('li', k === 0 ? 'prim' : ''); if (tempo) li.append(asEl('span', 'as-qd', it.quando || ''));
+      if (!tempo) { const alvo = `${it.titulo || ''} ${it.subtitulo || ''}`.toLowerCase(), casa = S.imoveis.find(x => x.nome && x.nome.trim().length > 2 && alvo.includes(x.nome.trim().toLowerCase())); if (casa) { const f = document.createElement('span'); f.innerHTML = fotoIm(casa, 'as-it-f'); li.classList.add('com-foto'); li.append(f.firstChild); } }
       const c = asEl('div', 'as-it-t'); const l = asHttps(it.link); const tit = l ? asEl('a', '', it.titulo || l) : asEl('b', '', it.titulo || ''); if (l) { tit.href = l; tit.target = '_blank'; tit.rel = 'noopener noreferrer'; } c.append(tit); if (it.subtitulo) c.append(asEl('span', '', it.subtitulo)); li.append(c);
       if (it.valor) li.append(asEl('b', 'as-it-v', it.valor)); ul.append(li); });
     w.append(ul);
@@ -2154,41 +2198,80 @@ function asDesenhaIA(res) {
   if (typeof res.restam === 'number' && res.restam <= 10) w.append(asEl('small', 'as-restam', res.restam === 0 ? 'Essa foi a última pergunta deste mês.' : `Restam ${res.restam} ${res.restam === 1 ? 'pergunta' : 'perguntas'} neste mês.`));
   return w;
 }
+const AS_FASES = ['Pensando…', 'Olhando as suas reservas…', 'Montando a resposta…'];
+function asPensando() {
+  const p = asEl('div', 'as-pensa'), av = asEl('span', 'as-av'); av.innerHTML = asEmb(true);
+  const tx = asEl('div', 'as-pensa-c'); tx.append(asEl('b', '', AS.buscando ? 'Está demorando um pouco mais. Pode ser uma busca na internet…' : AS_FASES[Math.min(AS.fase || 0, AS_FASES.length - 1)]));
+  const sk = asEl('div', 'as-esq'); sk.append(asEl('i'), asEl('i'), asEl('i')); tx.append(sk);
+  p.append(av, tx); return p;
+}
+/* o número em destaque sobe de zero até o valor (só na resposta que acabou de chegar) */
+function asContar(el) {
+  if (!el || matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  const no = [...el.childNodes].find(n => n.nodeType === 3 && /\d/.test(n.nodeValue)); if (!no) return;
+  const fim = no.nodeValue, m = /^(\d{1,3}(?:\.\d{3})*|\d+)(,\d{2})?(%?)$/.exec(fim.trim()); if (!m) return;
+  const alvo = Number(m[1].replace(/\./g, '')); if (!(alvo > 0)) return;
+  const t0 = performance.now(), dur = 750;
+  const passo = t => { const x = Math.min(1, (t - t0) / dur), e = 1 - Math.pow(1 - x, 3); no.nodeValue = x >= 1 ? fim : Math.round(alvo * e).toLocaleString('pt-BR') + (m[2] || '') + m[3]; if (x < 1 && no.isConnected) requestAnimationFrame(passo); };
+  requestAnimationFrame(passo);
+}
+/* a conversa fica guardada só nesta aba do navegador: recarregou a página, ela continua; fechou a aba, some */
+const asChave = () => PREFIXO + 'as:' + (nuvem?.email || '');
+function asGuardar() { try { sessionStorage.setItem(asChave(), JSON.stringify({ itens: AS.itens.filter(i => i.tipo === 'eu' || i.tipo === 'ia').slice(-16), hist: AS.hist.slice(-10) })); } catch (e) { /* sem espaço: segue só na memória */ } }
+function asLer() {
+  if (AS.lido || !nuvem?.email) return; AS.lido = true;
+  try {
+    const d = JSON.parse(sessionStorage.getItem(asChave()) || 'null'); if (!d || !Array.isArray(d.itens) || AS.itens.length) return;
+    const itens = d.itens.filter(i => i && ((i.tipo === 'eu' && typeof i.texto === 'string') || (i.tipo === 'ia' && i.res && typeof i.res === 'object'))).map(i => (i.tipo === 'eu' ? { tipo: 'eu', texto: i.texto.slice(0, 1000) } : { tipo: 'ia', res: i.res }));
+    while (itens.length && itens[itens.length - 1].tipo === 'eu') itens.pop(); // pergunta que ficou sem resposta não volta
+    AS.itens = itens; AS.hist = (Array.isArray(d.hist) ? d.hist : []).filter(h => h && typeof h.texto === 'string' && (h.papel === 'eu' || h.papel === 'ia')).slice(-10);
+  } catch (e) { /* guardado estragado: começa do zero */ }
+}
 function asRender() {
   const c = $('#as-corpo'); if (!c) return;
   c.replaceChildren();
   if (!AS.itens.length) { c.append(asRepouso()); return; }
-  AS.itens.forEach(it => {
-    if (it.tipo === 'eu') return c.append(asEl('div', 'as-eu', it.texto));
-    if (it.tipo === 'erro') return c.append(asEl('div', 'as-erro', it.texto));
-    if (it.tipo === 'aviso') { const w = asEl('div', 'as-aviso'); w.append(asEl('p', '', it.texto)); const b = asEl('button', 'as-btn', it.botao); b.type = 'button'; b.dataset.a = it.acao; w.append(b); return c.append(w); }
-    c.append(asDesenhaIA(it.res));
+  let novoEl = null;
+  AS.itens.forEach((it, k) => {
+    let el;
+    if (it.tipo === 'eu') el = asEl('div', 'as-eu', it.texto);
+    else if (it.tipo === 'erro') {
+      el = asEl('div', 'as-erro'); el.append(asEl('p', '', it.texto));
+      if (it.pergunta) { const b = asEl('button', 'as-pill', 'Tentar de novo'); b.type = 'button'; b.onclick = () => { if (AS.ocupado) return; AS.itens.splice(AS.itens[k - 1]?.tipo === 'eu' ? k - 1 : k, AS.itens[k - 1]?.tipo === 'eu' ? 2 : 1); asEnviar(it.pergunta); }; el.append(b); }
+    } else if (it.tipo === 'aviso') { el = asEl('div', 'as-aviso'); el.append(asEl('p', '', it.texto)); const b = asEl('button', 'as-btn', it.botao); b.type = 'button'; b.dataset.a = it.acao; el.append(b); }
+    else el = asDesenhaIA(it.res);
+    if (it.novo) { el.classList.add('as-novo'); it.novo = false; if (it.tipo === 'ia') novoEl = el; }
+    c.append(el);
   });
-  if (AS.ocupado) { const p = asEl('div', 'as-pensa'); const o = asEl('span', 'as-pts'); o.append(asEl('i'), asEl('i'), asEl('i')); p.append(o, asEl('span', '', AS.buscando ? 'Pesquisando na internet…' : 'Pensando…')); c.append(p); }
+  if (AS.ocupado) c.append(asPensando());
+  if (novoEl) asContar(novoEl.querySelector('.as-val'));
   const ult = c.lastElementChild; if (ult) ult.scrollIntoView({ block: AS.ocupado ? 'end' : 'start', behavior: 'smooth' });
 }
 function asLigar() {
-  asRender(); asLado();
+  asLer(); asRender(); asLado();
   const f = $('#as-form'); if (!f) return;
   f.onsubmit = e => { e.preventDefault(); const i = $('#as-in'), t = i.value; i.value = ''; asEnviar(t); };
+  if (matchMedia('(min-width: 920px) and (pointer: fine)').matches) setTimeout(() => { if (ui.aba === 'assistente' && !dlg.open) $('#as-in')?.focus({ preventScroll: true }); }, 80); // no computador, já dá para digitar
 }
 async function asEnviar(texto) {
   texto = String(texto || '').trim().slice(0, 1000); if (!texto || AS.ocupado) return;
   if (S.exemplo || !nuvem) { // sem conta não há para onde perguntar: a tela explica, em vez de um aviso que some
-    AS.itens.push({ tipo: 'eu', texto }, { tipo: 'aviso', texto: S.exemplo ? 'No exemplo a Assistente não responde. Comece o seu painel para conversar com ela sobre as suas casas.' : 'Entre na sua conta para conversar com a Assistente.', acao: S.exemplo ? 'comecar-zero' : 'criar-conta', botao: S.exemplo ? 'Começar o meu painel' : 'Entrar na conta' });
+    AS.itens.push({ tipo: 'eu', texto, novo: true }, { tipo: 'aviso', novo: true, texto: S.exemplo ? 'No exemplo a Assistente não responde. Comece o seu painel para conversar com ela sobre as suas casas.' : 'Entre na sua conta para conversar com a Assistente.', acao: S.exemplo ? 'comecar-zero' : 'criar-conta', botao: S.exemplo ? 'Começar o meu painel' : 'Entrar na conta' });
     asRender(); return;
   }
   if (infoServidor && !infoServidor.assistente) { toast('A Assistente ainda não está ligada no servidor.'); return; }
-  AS.ocupado = true; AS.buscando = false; AS.itens.push({ tipo: 'eu', texto }); asRender();
-  const busca = setTimeout(() => { AS.buscando = true; if (AS.ocupado) asRender(); }, 9000); // se demorou, é porque está pesquisando
+  AS.ocupado = true; AS.buscando = false; AS.fase = 0; AS.itens.push({ tipo: 'eu', texto, novo: true }); asRender();
+  const rotulo = t => { const b = $('.as-pensa b'); if (b) b.textContent = t; };
+  const fases = setInterval(() => { AS.fase++; if (!AS.buscando) rotulo(AS_FASES[Math.min(AS.fase, AS_FASES.length - 1)]); }, 2600);
+  const busca = setTimeout(() => { AS.buscando = true; rotulo('Está demorando um pouco mais. Pode ser uma busca na internet…'); }, 9000);
   try {
     const k = await chaves();
     const r = await api('/assistente', { metodo: 'POST', id: k.id, auth: k.auth, espera: 120000, corpo: { pergunta: texto, historico: AS.hist.slice(-10), fatos: fatosAssistente() } });
     if (!r.texto && !r.mensagem && !r.lista?.length) throw new Error('A Assistente não respondeu. Tente de novo.');
     AS.hist.push({ papel: 'eu', texto }, { papel: 'ia', texto: String(r.texto || '') + (r.mensagem ? '\n[texto pronto escrito]' : '') });
-    AS.itens.push({ tipo: 'ia', res: { ...r, em: Date.now() } });
-  } catch (e) { AS.itens.push({ tipo: 'erro', texto: e.message || 'Não consegui responder agora.' }); }
-  finally { clearTimeout(busca); AS.ocupado = false; AS.buscando = false; if (ui.aba === 'assistente') asRender(); }
+    AS.itens.push({ tipo: 'ia', novo: true, res: { ...r, em: Date.now() } }); asGuardar();
+  } catch (e) { AS.itens.push({ tipo: 'erro', novo: true, texto: e.message || 'Não consegui responder agora.', pergunta: e.status === 429 ? '' : texto }); }
+  finally { clearInterval(fases); clearTimeout(busca); AS.ocupado = false; AS.buscando = false; if (ui.aba === 'assistente') asRender(); }
 }
 /* voz: reconhecimento do próprio navegador (nada de áudio vai para o servidor da Chave) */
 let asRec = null, asRaf = 0, asT0 = 0;
@@ -3072,6 +3155,7 @@ function formImovel(id) {
   const linkF = im && im.linkF && nuvem?.email ? `<div class="link-publico"><p class="rot">Link da faxineira</p><p class="calmo">Mande uma vez para quem limpa a casa. Nele aparecem as próximas saídas, e ela marca "feita" e manda fotos: você vê aqui no painel.</p><code>${esc(urlPublica('f', im.linkF))}</code><div class="botoes"><button class="btn-mini" type="button" data-a="copiar-link" data-link="${esc(urlPublica('f', im.linkF))}">${ic('copiar')}Copiar o link</button><a class="btn-mini" href="${esc(linkWhats('', msgFaxineira(im)))}" target="_blank" rel="noopener" data-a="lic-link-livre">${ic('balao')}Mandar no WhatsApp</a></div></div>`
     : im && !S.exemplo ? '<p class="dica">O link da faxineira desta casa aparece aqui assim que a sua conta sincronizar.</p>' : '';
   folha(im ? 'Editar imóvel' : 'Novo imóvel', `
+    ${VISUAL ? campoFoto(im, (im ? Math.max(0, S.imoveis.indexOf(im)) : S.imoveis.length) % 3 + 1) : ''}
     ${campo('Nome do imóvel', `<input name="nome" maxlength="60" required placeholder="Ex.: Casa da Praia" value="${esc(v.nome)}" ${im ? '' : 'autofocus'}>`)}
     <div class="linha2">${campo('Cidade', `<input name="cidade" maxlength="60" placeholder="Ex.: Ubatuba, SP" value="${esc(v.cidade)}">`)}${campo('Cabem até', `<input name="capacidade" type="number" inputmode="numeric" min="1" max="99" placeholder="pessoas" value="${esc(v.capacidade)}">`)}</div>
     ${campo('Endereço', `<input name="endereco" maxlength="120" placeholder="Vai na mensagem de chegada" value="${esc(v.endereco)}">`)}
@@ -3088,6 +3172,12 @@ function formImovel(id) {
     if (!nome) { erro('Dê um nome ao imóvel.'); return false; }
     const dados = { nome, cidade: String(fd.get('cidade') || '').trim(), endereco: String(fd.get('endereco') || '').trim(), capacidade: Math.max(0, parseInt(fd.get('capacidade'), 10) || 0), diaria: valorOu0(fd.get('diaria')), limpeza: valorOu0(fd.get('limpeza')), entradaHora: fd.get('entradaHora') || '15:00', saidaHora: fd.get('saidaHora') || '11:00', site: String(fd.get('site') || '').trim(), wifi: String(fd.get('wifi') || '').trim(), wifiSenha: String(fd.get('wifiSenha') || '').trim(), regras: String(fd.get('regras') || '').trim().slice(0, 1500) };
     const novoId = uid();
+    if (VISUAL) { // a foto só muda por aqui; fora do visual novo, a que já existe fica como está
+      const foto = String(fd.get('foto') || '');
+      if (foto && !fotoOk(foto)) { erro('Não consegui guardar essa foto. Escolha outra.'); return false; }
+      if (JSON.stringify(S).length + foto.length - String(im?.foto || '').length > 2300000) { erro('As fotos já ocupam muito espaço nesta conta. Tire a foto de outra casa antes de guardar esta.'); return false; }
+      dados.foto = foto;
+    }
     mudar(() => { if (im) Object.assign(im, dados); else S.imoveis.push({ id: novoId, ...dados, calendarios: [] }); }, im ? 'Imóvel atualizado' : 'Imóvel cadastrado', !!im);
     // no primeiro imóvel, o passo seguinte já abre: trazer o Airbnb e o Booking. Nos outros, o convite fica no Início e em Ajustes.
     if (!im && S.imoveis.length === 1 && !S.exemplo) setTimeout(() => {
@@ -4336,7 +4426,7 @@ function excluirCom(titulo, texto, fn, msg) {
 }
 const ACOES = {
   'as-mic': () => asOuvir(),
-  'as-nova': () => { AS.itens = []; AS.hist = []; AS.ocupado = false; asRender(); },
+  'as-nova': () => { if (AS.ocupado) return; AS.itens = []; AS.hist = []; try { sessionStorage.removeItem(asChave()); } catch (e) { /* sem sessionStorage */ } asRender(); $('#as-in')?.focus({ preventScroll: true }); },
   'as-ouve-ok': () => asParar('enviar'),
   'as-ouve-x': () => asParar('cancelar'),
   'as-ouve-teclado': () => asParar('teclado'),
@@ -4443,6 +4533,7 @@ const ACOES = {
   meta: formMeta,
 
   'novo-imovel': () => formImovel(),
+  'foto-tirar': b => { const cx = b.closest('.foto-campo'); if (!cx) return; cx.querySelector('[name=foto]').value = ''; cx.querySelector('.foto-previa').innerHTML = `<span class="im-foto i3d i3d-m${Number(b.dataset.k) || 1}" aria-hidden="true"></span>`; cx.querySelector('.foto-rot').textContent = 'Escolher foto'; cx.querySelector('.foto-dica').textContent = 'Sem foto, a casa aparece com a imagem 3D de exemplo. Toque em Salvar para guardar.'; b.hidden = true; },
   'editar-imovel': b => formImovel(idDe(b)),
   'm3d-form': b => formModelo3d(idDe(b)),
   'm3d-pedir': b => { if (pago3d()) pedirModelo3d(idDe(b)); },
@@ -4686,6 +4777,7 @@ document.addEventListener('input', e => {
 document.addEventListener('change', e => {
   const alvo = e.target;
   if (alvo.id === 'arq-backup') { if (alvo.files[0]) restaurar(alvo.files[0]); alvo.value = ''; return; }
+  if (alvo.id === 'arq-foto') { fotoEscolhida(alvo); return; }
   if (alvo.id === 'arq-ics') {
     const arq = alvo.files[0], f = alvo.form; if (!arq) return;
     const fr = new FileReader();

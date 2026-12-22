@@ -710,7 +710,7 @@ function sincronizar() {
       sinc.rodando = null; mostrarEstadoNuvem();
       if (sinc.pendente && nuvem && !dlg.open) { sinc.pendente = false; agendarSinc(400); } // com folha aberta, espera ela fechar
     }
-    if (nuvem && !nuvem.erro) { publicarAgendas().catch(() => {}); publicarPublicos().then(() => buscarRespostas()).catch(() => {}); registrarIndicacao().catch(() => {}); garantirMestreServ().catch(() => {}); }
+    if (nuvem && !nuvem.erro) { publicarAgendas().catch(() => {}); publicarPublicos().then(() => buscarRespostas()).catch(() => {}); encherPool().catch(() => {}); registrarIndicacao().catch(() => {}); garantirMestreServ().catch(() => {}); }
   })();
   return sinc.rodando;
 }
@@ -948,8 +948,9 @@ const linkAgenda = (im, sem) => `${servidor()}/agenda/${im.agenda}.ics${sem ? `?
 const K_PUB = PREFIXO + 'publicos', K_POOL = PREFIXO + 'publicos:livres';
 let pubErro = ''; // a última falha ao publicar os links: aparece nas folhas dos links, nunca some calada
 /* o endereço de cada link é sorteado pelo servidor; o aparelho guarda alguns de reserva para criar o link na hora */
-function poolDe(id) { try { const x = JSON.parse(lsLer(K_POOL) || '{}'); return x.id === id && Array.isArray(x.t) ? x.t : []; } catch (e) { return []; } }
-const gravarPool = (id, t) => lsGravar(K_POOL, JSON.stringify({ id, t }));
+// cada endereço guardado vale 30 dias aqui (o servidor guarda por 60): um endereço velho nunca vira link que não abre
+function poolDe(id) { try { const x = JSON.parse(lsLer(K_POOL) || '{}'), corte = Date.now() - 30 * 864e5; return x.id === id && Array.isArray(x.t) ? x.t.filter(e => Array.isArray(e) && e[1] > corte).map(e => e[0]) : []; } catch (e) { return []; } }
+const gravarPool = (id, t) => { const antes = (() => { try { return JSON.parse(lsLer(K_POOL) || '{}'); } catch (e) { return {}; } })(), em = new Map((antes.id === id && Array.isArray(antes.t) ? antes.t : []).filter(Array.isArray)); lsGravar(K_POOL, JSON.stringify({ id, t: t.map(x => [x, em.get(x) || Date.now()]) })); };
 async function encherPool(min = 3) {
   if (!temPublicos() || !liberado()) return [];
   const k = await chaves(); let livres = poolDe(k.id);

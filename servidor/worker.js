@@ -71,7 +71,7 @@ const hoje = () => new Date(Date.now() - 3 * 3600 * 1000).toISOString().slice(0,
 const ehId = s => /^[a-f0-9]{32}$/.test(s || '');
 const ehToken = s => /^[A-Za-z0-9_-]{16,64}$/.test(s || '');
 const tokenNovo = () => btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(16)))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
-const PUBLICOS_MAX = 150, CUNHADOS_MAX = 40, FOTOS_SAIDAS = 20; // links abertos por conta; links sorteados à espera de uso; limpezas com foto guardada
+const PUBLICOS_MAX = 150, CUNHADOS_MAX = 60, FOTOS_SAIDAS = 20; // links abertos por conta; links sorteados à espera de uso; limpezas com foto guardada
 const ehData = s => /^\d{4}-\d{2}-\d{2}$/.test(s || '');
 
 /* a conta não deixou entrar: não existe (404), descansando por senha errada (429, com "trava") ou senha errada (403) */
@@ -287,8 +287,8 @@ export class Cofre extends DurableObject {
     if (s !== 'ok') return recusa(s);
     const agora = Date.now(), livres = ((await this.ctx.storage.get('cunhados')) || []).filter(x => agora - x.em < 60 * 864e5);
     const novos = [];
-    while (novos.length < n && livres.length < CUNHADOS_MAX) { const x = { t: tokenNovo(), em: agora }; livres.push(x); novos.push(x.t); }
-    await this.ctx.storage.put('cunhados', livres);
+    while (novos.length < n) { const x = { t: tokenNovo(), em: agora }; livres.push(x); novos.push(x.t); }
+    await this.ctx.storage.put('cunhados', livres.slice(-CUNHADOS_MAX)); // cheio: sai o mais antigo (o aparelho só usa os de até 30 dias)
     return { status: 200, tokens: novos };
   }
   async trocarPublicos(auth, tokens, ap) {

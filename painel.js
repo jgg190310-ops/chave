@@ -1178,13 +1178,28 @@ function vaosLivres(imId, de, dias) {
   }
   return out;
 }
+/* Para a IA vai só o jeito curto de chamar o hóspede, sem sobrenome: "Ana e Rui Campos" vira "Ana e Rui". */
+function nomeIA(r) {
+  if (r.bloqueio) return 'bloqueio';
+  const n = String(r.hospede || '').trim(), m = /^(.+?) e (\S+)(?:\s+\S+)+$/.exec(n);
+  return m && !/^(fam[ií]lia|grupo|casal)\b/i.test(n) ? `${m[1].split(/\s+/)[0]} e ${m[2]}` : comoChamar(n);
+}
+/* troca, em qualquer texto que vá para a IA (aviso, tarefa, despesa), o nome completo de cada hóspede pelo nome curto */
+function semSobrenome(txt) {
+  let s = String(txt || '');
+  for (const r of [...S.reservas].sort((a, b) => String(b.hospede || '').length - String(a.hospede || '').length)) {
+    const n = String(r.hospede || '').trim(); if (n.length < 3 || !s.includes(n)) continue;
+    const c = nomeIA(r); if (c && c !== n) s = s.split(n).join(c);
+  }
+  return s;
+}
 function fatosIA() {
   const t = hoje(), amanha = addDias(t, 1), ym = mesDe(t), d = parse(t);
   const rs = S.reservas.filter(fechada);
-  const ev = r => ({ hospede: primeiroNome(r), imovel: nomeImovel(r.imovel), entrada: r.entrada, saida: r.saida, noites: noites(r), pessoas: r.pessoas || 0, canal: canalDe(r).nome, valor: r.total || 0, falta_receber: falta(r), limpeza_marcada: !!limpezaDa(r), ...(caucaoEmMaos(r) ? { caucao_em_maos: r.caucao } : {}) });
+  const ev = r => ({ hospede: nomeIA(r), imovel: nomeImovel(r.imovel), entrada: r.entrada, saida: r.saida, noites: noites(r), pessoas: r.pessoas || 0, canal: canalDe(r).nome, valor: r.total || 0, falta_receber: falta(r), limpeza_marcada: !!limpezaDa(r), ...(caucaoEmMaos(r) ? { caucao_em_maos: r.caucao } : {}) });
   const m = resumoMes(ym), oc = ocupacao(ym), ant = resumoMes(addMes(ym, -1)), passado = resumoMes(addMes(ym, -12));
   const nomes = new Map(S.reservas.map(r => [r.id, r]));
-  const al = alertas().map(a => { const r = nomes.get(a.id); let txt = `${a.titulo} (${a.sub})`; if (r?.hospede) txt = txt.split(r.hospede).join(primeiroNome(r)); return txt; });
+  const al = alertas().map(a => semSobrenome(`${a.titulo} (${a.sub})`));
   return {
     hoje: `${DIAS[d.getDay()]}, ${t}`,
     dono: String(S.perfil.nome || '').trim().split(/\s+/)[0] || '',
@@ -1196,9 +1211,9 @@ function fatosIA() {
     entram_amanha: rs.filter(r => r.entrada === amanha).map(ev),
     saem_amanha: rs.filter(r => r.saida === amanha).map(ev),
     entradas_proximos_7_dias: rs.filter(r => r.entrada > amanha && r.entrada <= addDias(t, 7)).map(ev),
-    pre_reservas_esperando_sinal: S.reservas.filter(ehPre).map(r => ({ hospede: primeiroNome(r), imovel: nomeImovel(r.imovel), entrada: r.entrada, saida: r.saida, sinal: r.sinal || 0, prazo: rotPrazo(r) })),
+    pre_reservas_esperando_sinal: S.reservas.filter(ehPre).map(r => ({ hospede: nomeIA(r), imovel: nomeImovel(r.imovel), entrada: r.entrada, saida: r.saida, sinal: r.sinal || 0, prazo: rotPrazo(r) })),
     alertas: al.slice(0, 12),
-    tarefas_de_hoje: S.tarefas.filter(x => !x.feita && x.data === t).map(x => x.titulo),
+    tarefas_de_hoje: S.tarefas.filter(x => !x.feita && x.data === t).map(x => semSobrenome(x.titulo)),
     tarefas_atrasadas: S.tarefas.filter(x => !x.feita && x.data && x.data < t).length,
     noites_livres_proximos_30_dias: S.imoveis.map(im => ({ imovel: im.nome, periodos: vaosLivres(im.id, t, 30).slice(0, 6) })),
     feriados_e_datas_fortes: datasFortes(t, 4).map(f => ({ nome: f.nome, de: f.data, ate: f.fim })),
@@ -2087,9 +2102,9 @@ function fatosAssistente() {
   const t = hoje(), d = parse(t), ym = mesDe(t), m = resumoMes(ym), oc = ocupacao(ym), rs = S.reservas.filter(fechada);
   const sit = r => (r.saida <= t ? 'saiu' : r.entrada <= t ? 'hospedado agora' : 'futura');
   const doMes = rs.filter(r => mesDe(r.entrada) === ym);
-  const reserva = r => ({ hospede: primeiroNome(r), imovel: nomeImovel(r.imovel), entrada: r.entrada, saida: r.saida, noites: noites(r), canal: canalDe(r).nome, valor: r.total || 0, ja_recebido: r.recebido || 0, falta_receber: falta(r), ...(r.caucao > 0 ? { caucao: r.caucao, caucao_situacao: r.caucaoSit || 'combinada' } : {}), situacao: sit(r) });
+  const reserva = r => ({ hospede: nomeIA(r), imovel: nomeImovel(r.imovel), entrada: r.entrada, saida: r.saida, noites: noites(r), canal: canalDe(r).nome, valor: r.total || 0, ja_recebido: r.recebido || 0, falta_receber: falta(r), ...(r.caucao > 0 ? { caucao: r.caucao, caucao_situacao: r.caucaoSit || 'combinada' } : {}), situacao: sit(r) });
   const nomes = new Map(S.reservas.map(r => [r.id, r]));
-  const al = alertas().map(a => { const r = nomes.get(a.id); let txt = `${a.titulo} (${a.sub})`; if (r?.hospede) txt = txt.split(r.hospede).join(primeiroNome(r)); return txt; });
+  const al = alertas().map(a => semSobrenome(`${a.titulo} (${a.sub})`));
   const mesInfo = off => { const y = addMes(ym, off), x = resumoMes(y), o = ocupacao(y); return { mes: `${MESES[parse(y + '-01').getMonth()]}${off <= -12 ? ' do ano passado' : ''}`, valor_reservas: Math.round(x.bruto), ocupacao_pct: Math.round(o.p * 100), a_receber: Math.round(soma(rs.filter(r => mesDe(r.entrada) === y), falta)) }; };
   return {
     hoje: t, dia_da_semana: DIAS[d.getDay()],
@@ -2101,8 +2116,8 @@ function fatosAssistente() {
     meses: [-12, -1, 1].map(mesInfo),
     reservas: rs.filter(r => r.saida >= addDias(t, -20) || falta(r) > 0).sort((a, b) => (a.entrada < b.entrada ? -1 : 1)).slice(0, 80).map(reserva).concat(S.reservas.filter(ehPre).slice(0, 10).map(r => ({ ...reserva(r), situacao: `pré-reserva esperando o sinal (${rotPrazo(r)})` }))),
     alertas: al.slice(0, 12),
-    tarefas_pendentes: S.tarefas.filter(x => !x.feita).slice(0, 30).map(x => ({ titulo: x.titulo, data: x.data || '', feita: false })),
-    despesas_do_mes: S.despesas.filter(x => mesDe(x.data) === ym).slice(0, 60).map(x => ({ data: x.data, categoria: catDe(x.cat).nome, descricao: x.desc || '', valor: x.valor })),
+    tarefas_pendentes: S.tarefas.filter(x => !x.feita).slice(0, 30).map(x => ({ titulo: semSobrenome(x.titulo), data: x.data || '', feita: false })),
+    despesas_do_mes: S.despesas.filter(x => mesDe(x.data) === ym).slice(0, 60).map(x => ({ data: x.data, categoria: catDe(x.cat).nome, descricao: semSobrenome(x.desc || ''), valor: x.valor })),
     noites_livres_proximos_45_dias: S.imoveis.map(im => ({ imovel: im.nome, periodos: vaosLivres(im.id, t, 45).slice(0, 8) })),
     datas_fortes: datasFortes(t, 4).map(f => ({ nome: f.nome, de: f.data, ate: f.fim })),
     modelos_de_mensagem: S.mensagens.slice(0, 8).map(x => ({ nome: x.nome, texto: x.texto })),
@@ -2126,7 +2141,7 @@ function asParaHoje() {
   tx.append(asEl('small', '', 'Para hoje'), asRico(asEl('p'), `${al.titulo}${al.sub ? ' · ' + al.sub.split(' · ').slice(0, 2).join(' · ') : ''}`));
   const b = asEl('button', 'as-btn', cobravel ? 'Escrever' : (al.botao || 'Ver')); b.type = 'button';
   // para a IA vai só o primeiro nome do hóspede; os outros avisos abrem a tela do próprio painel
-  if (cobravel) b.onclick = () => asEnviar(`Escreve a cobrança de ${asDin(falta(r))} para ${primeiroNome(r)}, da reserva em ${nomeImovel(r.imovel)}`);
+  if (cobravel) b.onclick = () => asEnviar(`Escreve a cobrança de ${asDin(falta(r))} para ${nomeIA(r)}, da reserva em ${nomeImovel(r.imovel)}`);
   else { b.dataset.a = al.acao; if (al.id) b.dataset.id = al.id; if (al.aba) b.dataset.aba = al.aba; }
   c.append(tx, b); return c;
 }
@@ -2216,7 +2231,7 @@ function asContar(el) {
   requestAnimationFrame(passo);
 }
 /* a conversa fica guardada só nesta aba do navegador: recarregou a página, ela continua; fechou a aba, some */
-const asChave = () => PREFIXO + 'as:' + (nuvem?.email || '');
+const asChave = () => PREFIXO + 'as:' + (nuvem?.email || ''), K_AS_OK = PREFIXO + 'as-ok';
 function asGuardar() { try { sessionStorage.setItem(asChave(), JSON.stringify({ itens: AS.itens.filter(i => i.tipo === 'eu' || i.tipo === 'ia').slice(-16), hist: AS.hist.slice(-10) })); } catch (e) { /* sem espaço: segue só na memória */ } }
 function asLer() {
   if (AS.lido || !nuvem?.email) return; AS.lido = true;
@@ -2238,6 +2253,9 @@ function asRender() {
     else if (it.tipo === 'erro') {
       el = asEl('div', 'as-erro'); el.append(asEl('p', '', it.texto));
       if (it.pergunta) { const b = asEl('button', 'as-pill', 'Tentar de novo'); b.type = 'button'; b.onclick = () => { if (AS.ocupado) return; AS.itens.splice(AS.itens[k - 1]?.tipo === 'eu' ? k - 1 : k, AS.itens[k - 1]?.tipo === 'eu' ? 2 : 1); asEnviar(it.pergunta); }; el.append(b); }
+    } else if (it.tipo === 'privacidade') {
+      el = asEl('div', 'as-aviso as-priv'); el.append(asEl('small', '', 'Antes da primeira pergunta'), asEl('p', '', 'Para responder, a Assistente manda para a IA (o Claude, da Anthropic) a sua pergunta e os dados do painel de que ela precisa: casas, reservas com o primeiro nome dos hóspedes, valores, despesas, tarefas, mensagens prontas e a sua chave Pix.'), asEl('p', 'as-priv-n', 'Telefones e documentos dos hóspedes não vão, nem o endereço e o Wi-Fi das casas.'));
+      const b = asEl('button', 'as-btn', 'Entendi, pode perguntar'); b.type = 'button'; b.dataset.a = 'as-ok'; el.append(b);
     } else if (it.tipo === 'aviso') { el = asEl('div', 'as-aviso'); el.append(asEl('p', '', it.texto)); const b = asEl('button', 'as-btn', it.botao); b.type = 'button'; b.dataset.a = it.acao; el.append(b); }
     else el = asDesenhaIA(it.res);
     if (it.novo) { el.classList.add('as-novo'); it.novo = false; if (it.tipo === 'ia') novoEl = el; }
@@ -2260,6 +2278,10 @@ async function asEnviar(texto) {
     asRender(); return;
   }
   if (infoServidor && !infoServidor.assistente) { toast('A Assistente ainda não está ligada no servidor.'); return; }
+  if (lsLer(K_AS_OK) !== '1') { // antes da primeira pergunta neste aparelho, o dono fica sabendo o que vai para a IA
+    AS.pendente = texto; if (!AS.itens.some(i => i.tipo === 'privacidade')) AS.itens.push({ tipo: 'privacidade', novo: true });
+    asRender(); return;
+  }
   AS.ocupado = true; AS.buscando = false; AS.fase = 0; AS.itens.push({ tipo: 'eu', texto, novo: true }); asRender();
   const rotulo = t => { const b = $('.as-pensa b'); if (b) b.textContent = t; };
   const fases = setInterval(() => { AS.fase++; if (!AS.buscando) rotulo(AS_FASES[Math.min(AS.fase, AS_FASES.length - 1)]); }, 2600);
@@ -4426,7 +4448,8 @@ function excluirCom(titulo, texto, fn, msg) {
 }
 const ACOES = {
   'as-mic': () => asOuvir(),
-  'as-nova': () => { if (AS.ocupado) return; AS.itens = []; AS.hist = []; try { sessionStorage.removeItem(asChave()); } catch (e) { /* sem sessionStorage */ } asRender(); $('#as-in')?.focus({ preventScroll: true }); },
+  'as-ok': () => { lsGravar(K_AS_OK, '1'); const t = AS.pendente || ''; AS.pendente = ''; AS.itens = AS.itens.filter(i => i.tipo !== 'privacidade'); asRender(); if (t) asEnviar(t); },
+  'as-nova': () => { if (AS.ocupado) return; AS.itens = []; AS.hist = []; AS.pendente = ''; try { sessionStorage.removeItem(asChave()); } catch (e) { /* sem sessionStorage */ } asRender(); $('#as-in')?.focus({ preventScroll: true }); },
   'as-ouve-ok': () => asParar('enviar'),
   'as-ouve-x': () => asParar('cancelar'),
   'as-ouve-teclado': () => asParar('teclado'),

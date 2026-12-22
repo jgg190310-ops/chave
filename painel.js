@@ -1216,7 +1216,7 @@ let calPendente = null;
 function aplicarCalendarios(lidos, avisar = false) {
   // com outra folha aberta (uma reserva sendo editada, por exemplo), espera ela fechar
   if (dlg.open && !folhaDeCal()) { calPendente = (calPendente || []).concat(lidos); return; }
-  let novos = 0, mudaram = 0, sairam = 0;
+  let novos = 0, mudaram = 0, sairam = 0, sumiram = 0;
   const canais = new Set(), t = hoje();
   const antes = JSON.stringify(S.reservas);
   aplicando = true; // um só salvar no fim
@@ -1231,8 +1231,13 @@ function aplicarCalendarios(lidos, avisar = false) {
     // o que sumiu do calendário: reserva futura cancelada, bloqueio apagado
     if (!eventos.length) continue; // calendário vazio de repente: melhor não cancelar nada
     const vivos = new Set(eventos.map(ev => ev.uid || `${ev.entrada}/${ev.saida}`));
+    for (const r of S.reservas.filter(x => x.fonte === c.id && x.imovel === imovel && vivos.has(x.uid) && x.sumiuCal)) delete r.sumiuCal; // voltou
     for (const r of S.reservas.filter(x => x.fonte === c.id && x.imovel === imovel && ativa(x) && x.entrada > t && !vivos.has(x.uid))) {
       if (r.bloqueio) { S.reservas = S.reservas.filter(x => x.id !== r.id); continue; }
+      // uma venda direta presa por engano ao calendário (painel antigo): solta, nunca cancela
+      if (r.canal !== c.canal) { delete r.uid; delete r.fonte; delete r.sumiuCal; continue; }
+      // com dinheiro anotado, quem decide é o dono: fica o alerta "sumiu do calendário"
+      if ((r.recebido || 0) > 0) { if (!r.sumiuCal) { r.sumiuCal = { em: t, canal: c.canal }; sumiram++; } continue; }
       r.status = 'cancelada';
       r.obs = `${r.obs ? r.obs + '\n' : ''}Saiu do calendário do ${(CANAIS[c.canal] || CANAIS.outro).nome} em ${rotDataBR(t)}.`;
       S.tarefas = S.tarefas.filter(x => !(x.reserva === r.id && !x.feita));
@@ -1250,7 +1255,8 @@ function aplicarCalendarios(lidos, avisar = false) {
   if (novos) partes.push(plural(novos, 'reserva nova', 'reservas novas'));
   if (mudaram) partes.push(plural(mudaram, 'mudou de data', 'mudaram de data'));
   if (sairam) partes.push(plural(sairam, 'cancelada', 'canceladas'));
-  if (partes.length) toast(`${lista([...canais])}: ${lista(partes)}.`);
+  const extra = sumiram ? ` ${plural(sumiram, 'reserva com pagamento anotado sumiu', 'reservas com pagamento anotado sumiram')} do calendário: veja em Atenção.` : '';
+  if (partes.length || extra) toast(`${partes.length ? `${lista([...canais])}: ${lista(partes)}.` : ''}${extra}`.trim());
 }
 
 /* --- resumo do dia escrito pela IA (Claude), com os números do painel --- */
@@ -1373,12 +1379,18 @@ const prazoFalado = r => { if (!r.prazo) return ''; const d = new Date(r.prazo),
 /* venceu o prazo e o sinal não veio: a pré-reserva sai do calendário sozinha e as datas liberam (fica no histórico como vencida) */
 function expirarPreReservas() {
   if (!pronto || S.boasVindas) return false;
-  const agora = Date.now(), vencidas = S.reservas.filter(r => ehPre(r) && r.prazo && r.prazo <= agora);
-  if (!vencidas.length) return false;
+  const agora = Date.now(), noPrazo = S.reservas.filter(r => ehPre(r) && r.prazo && r.prazo <= agora);
+  if (!noPrazo.length) return false;
+  // com dinheiro recebido, a pré-reserva não some: o sinal caiu, então ela vira reserva confirmada
+  const pagas = noPrazo.filter(r => (r.recebido || 0) > 0), vencidas = noPrazo.filter(r => !((r.recebido || 0) > 0));
+  for (const r of pagas) virarConfirmada(r);
   for (const r of vencidas) { r.status = 'expirada'; r.expirouEm = agora; S.tarefas = S.tarefas.filter(x => !(x.reserva === r.id && !x.feita)); }
   salvar();
   if (dlg.open) refazerFolha(); else render();
-  toast(vencidas.length === 1 ? `A pré-reserva de ${vencidas[0].hospede} venceu: as datas liberaram.` : `${vencidas.length} pré-reservas venceram: as datas liberaram.`);
+  const avisos = [];
+  if (vencidas.length) avisos.push(vencidas.length === 1 ? `A pré-reserva de ${vencidas[0].hospede} venceu: as datas liberaram.` : `${vencidas.length} pré-reservas venceram: as datas liberaram.`);
+  if (pagas.length) avisos.push(pagas.length === 1 ? `A pré-reserva de ${pagas[0].hospede} tinha sinal pago: virou reserva confirmada.` : `${pagas.length} pré-reservas tinham sinal pago: viraram reservas confirmadas.`);
+  toast(avisos.join(' '));
   return true;
 }
 /* caução: o que está com o dono e ainda não voltou para o hóspede */
@@ -1461,6 +1473,7 @@ function alertas() {
   for (const r of S.reservas) {
     if (!fechada(r)) continue;
     const f = falta(r), d = difDias(r.entrada, t), direto = !plataforma(r);
+    if (r.sumiuCal) out.push({ nivel: 'serio', titulo: `Sumiu do calendário do ${(CANAIS[r.sumiuCal.canal] || CANAIS.outro).nome}: ${r.hospede}`, sub: `${nomeImovel(r.imovel)} · ${rotPeriodo(r.entrada, r.saida)} · tem pagamento anotado. Foi cancelada?`, acao: 'ver-reserva', id: r.id, botao: 'Ver' });
     if (f > 0 && r.saida < t) out.push({ nivel: 'serio', titulo: `Falta receber ${din0(f)} de ${r.hospede}`, sub: `${nomeImovel(r.imovel)} · saiu ${rotDia(r.saida).toLowerCase()}`, acao: 'pagamento', id: r.id, botao: 'Registrar' });
     else if (f > 0 && direto && d >= 0 && d <= 3) out.push({ nivel: 'serio', titulo: `Saldo pendente: ${din0(f)} de ${r.hospede}`, sub: `${nomeImovel(r.imovel)} · entra ${rotDia(r.entrada).toLowerCase()} · ${r.recebido > 0 ? `sinal de ${din0(r.recebido)} pago, falta o restante` : 'nada recebido ainda'}`, acao: 'pagamento', id: r.id, botao: 'Registrar' });
     else if (f > 0 && direto && d < 0 && r.saida >= t) out.push({ nivel: 'serio', titulo: `Saldo pendente: ${din0(f)} de ${r.hospede}`, sub: `${nomeImovel(r.imovel)} · já está na casa`, acao: 'pagamento', id: r.id, botao: 'Registrar' });
@@ -3362,7 +3375,8 @@ function formReserva(id, pre = {}) {
     // datas ocupadas por qualquer canal: não salva. Só passa quando as datas (e a casa) são as que já estavam guardadas nesta reserva.
     const conf = conflitoDe({ id: r ? r.id : '', ...dados, status: 'confirmada' });
     const mesmasDatas = r && ativa(r) && r.imovel === imovel && r.entrada === entrada && r.saida === saida;
-    if (conf && !mesmasDatas) { mostrarConflito(f, conf); return false; }
+    const forcado = conf && f.dataset.forcar === conf.id && (conf.fonte || conf.bloqueio);
+    if (conf && !mesmasDatas && !forcado) { mostrarConflito(f, conf); return false; }
     const horas = Number(fd.get('prazoH')) || 0;
     mudar(() => {
       if (r) {
@@ -3386,6 +3400,8 @@ function formReserva(id, pre = {}) {
 function mostrarConflito(f, conf) {
   const cx = $('#res-conflito', f); if (!cx) return;
   cx.innerHTML = `<p><b>Essas datas já estão ocupadas.</b> Batem com ${esc(quemOcupa(conf))}. Escolha outras datas ou mexa na outra reserva primeiro.</p><button class="btn-mini" type="button" data-a="ver-reserva" data-id="${conf.id}">${ic('dir')}Ver ${conf.bloqueio ? 'o bloqueio' : ehPre(conf) ? 'a pré-reserva' : 'a reserva'} de ${esc(conf.hospede)}</button>`;
+  // fechou as datas à mão no Airbnb ou no Booking por causa desta venda: o calendário trouxe o fechamento como reserva
+  if (conf.fonte || conf.bloqueio) cx.insertAdjacentHTML('beforeend', `<p class="dica">Se ${conf.bloqueio ? 'esse bloqueio' : 'essa reserva'} é só o fechamento que você fez à mão ${conf.fonte ? `no ${esc(canalDe(conf).nome)}` : ''} por causa desta venda, salve mesmo assim: as duas ficam no painel e você apaga a outra quando quiser.</p><button class="btn-mini" type="button" data-a="res-forcar" data-id="${conf.id}">Salvar mesmo assim</button>`);
   cx.hidden = false; cx.scrollIntoView({ block: 'nearest' });
 }
 function atualizarFormReserva(f, alvo) {
@@ -3465,6 +3481,7 @@ function verReserva(id) {
   folha(esc(r.hospede), `
     <div class="det-topo">${pillCanal(r)}${tagPagamento(r)}${voltou ? `<span class="tag tag-ok">${ic('estrela')}Já voltou</span>` : ''}<span class="det-sit">${situacao(r)}</span></div>
     ${conf ? `<p class="det-linha falta">${ic('alerta')}<span>Datas em conflito com ${esc(quemOcupa(conf))}.</span></p>` : ''}
+    ${r.sumiuCal ? `<p class="det-linha falta">${ic('alerta')}<span>Sumiu do calendário do ${esc((CANAIS[r.sumiuCal.canal] || CANAIS.outro).nome)} em ${rotDataBR(r.sumiuCal.em)}. Como tem pagamento anotado, o painel não cancelou sozinho. Se foi cancelada, toque em Editar e cancele; se não, <button type="button" class="link" data-a="sumiu-manter" data-id="${r.id}">mantenha a reserva</button>.</span></p>` : ''}
     ${preCaixa}
     <dl class="fatos">
       ${fato('Imóvel', esc(im.nome || 'Imóvel apagado'))}
@@ -3503,6 +3520,10 @@ function cancelarReserva(r) {
   } });
 }
 /* o sinal caiu: a pré-reserva vira reserva confirmada (e a limpeza da saída entra, se foi pedida) */
+function virarConfirmada(r) { // a pré-reserva passa a valer: entra no financeiro, nas mensagens, nos alertas e na limpeza
+  r.status = 'confirmada'; r.confirmadaEm = hoje();
+  if (r.limpezaDepois) { delete r.limpezaDepois; if (!limpezaDa(r)) criarLimpeza(r); }
+}
 function confirmarPre(id) {
   const r = reservaPor(id); if (!r || !ehPre(r)) return;
   const sinal = r.sinal || 0;
@@ -3528,6 +3549,7 @@ function formPagamento(id) {
   const data = (nome, v, extra = '') => `<input name="${nome}" type="date" value="${esc(v || '')}" ${extra}>`;
   folha('Pagamento da reserva', `
     <dl class="conta-res"><div><dt>${esc(r.hospede)}</dt><dd>${din(r.total)}</dd></div><div><dt>Já recebido</dt><dd id="pg-ja">${din(r.recebido)}</dd></div><div class="forte"><dt>Falta receber</dt><dd id="pg-falta">${din(falta(r))}</dd></div></dl>
+    ${campo('Recebido até agora (R$)', inputValor('recebido', r.recebido || 0), 'some tudo o que já caiu, mesmo que seja parte. As caixinhas abaixo preenchem sozinhas.')}
     <h3 class="folha-sub">Sinal</h3>
     <div class="linha2">${campo('Valor do sinal (R$)', inputValor('sinal', sinal, sinal ? '' : 'autofocus'))}${campo('Recebido em', data('sinalEm', r.sinalEm || (sinalPago ? '' : ''), sinalPago ? '' : 'disabled'))}</div>
     <label class="marcar"><input type="checkbox" name="sinalOk" ${sinalPago ? 'checked' : ''}><span>Sinal recebido</span></label>
@@ -3543,13 +3565,15 @@ function formPagamento(id) {
     const t = r.total, s = Math.min(t, valorOu0(fd.get('sinal')));
     const sinalEm = fd.get('sinalOk') ? (ehData(fd.get('sinalEm')) ? fd.get('sinalEm') : hoje()) : '';
     const saldoEm = fd.get('saldoOk') ? (ehData(fd.get('saldoEm')) ? fd.get('saldoEm') : hoje()) : '';
-    const recebido = r2((sinalEm ? s : 0) + (saldoEm ? Math.max(0, t - s) : 0));
+    const recebido = Math.min(t, r2(valorOu0(fd.get('recebido')))); // o que está no campo: o pagamento parcial não some
     const caucao = valorOu0(fd.get('caucao')), sit = caucao > 0 ? (['combinada', 'em-maos', 'devolvida', 'retida'].includes(fd.get('caucaoSit')) ? fd.get('caucaoSit') : 'combinada') : '';
     if (sit && !ehData(fd.get('caucaoEm') || hoje())) { erro('Confira a data da caução.'); return false; }
+    const confirma = ehPre(r) && recebido > 0;
     mudar(() => {
       r.sinal = s; r.sinalEm = sinalEm; r.saldoEm = saldoEm; r.recebido = recebido;
       r.caucao = caucao; r.caucaoSit = sit; r.caucaoEm = sit ? (ehData(fd.get('caucaoEm')) ? fd.get('caucaoEm') : hoje()) : '';
-    }, recebido >= t ? 'Reserva paga' : sinalEm ? 'Sinal registrado' : 'Pagamento guardado');
+      if (confirma) virarConfirmada(r); // o sinal caiu: a pré-reserva vira reserva e as datas não liberam mais
+    }, confirma ? 'Sinal registrado e reserva confirmada' : recebido >= t ? 'Reserva paga' : sinalEm ? 'Sinal registrado' : 'Pagamento guardado');
   } });
 }
 /* o pagamento por dentro: marcou "recebido", a data de hoje entra sozinha; o que falta se recalcula na hora */
@@ -3557,7 +3581,9 @@ function atualizarFormPagamento(f, alvo) {
   const el = f.elements, r = reservaPor(f.dataset.id); if (!r) return;
   const s = Math.min(r.total, valorOu0(el.sinal.value));
   for (const [cx, dt] of [[el.sinalOk, el.sinalEm], [el.saldoOk, el.saldoEm]]) { dt.disabled = !cx.checked; if (alvo === cx) dt.value = cx.checked ? (dt.value || hoje()) : ''; }
-  const recebido = r2((el.sinalOk.checked ? s : 0) + (el.saldoOk.checked ? Math.max(0, r.total - s) : 0));
+  // marcar ou desmarcar uma caixinha preenche o "recebido até agora"; digitar no campo vale como está
+  if (alvo === el.sinalOk || alvo === el.saldoOk) el.recebido.value = numCampo(r2(el.saldoOk.checked ? r.total : el.sinalOk.checked ? Math.max(s, Math.min(r.total, valorOu0(el.recebido.value))) : 0));
+  const recebido = Math.min(r.total, r2(valorOu0(el.recebido.value)));
   $('#pg-resto', f).textContent = din(Math.max(0, r2(r.total - s)));
   $('#pg-ja', f).textContent = din(recebido); $('#pg-falta', f).textContent = din(Math.max(0, r2(r.total - recebido)));
 }
@@ -3886,7 +3912,7 @@ function planoICS(eventos, imovel, canal, fonte = '') {
     let r = S.reservas.find(x => x.imovel === imovel && x.uid === id);
     if (r) { if (r.entrada !== ev.entrada || r.saida !== ev.saida) mudaram.push([r, ev]); else iguais++; continue; }
     r = S.reservas.find(x => x.imovel === imovel && ativa(x) && x.entrada === ev.entrada && x.saida === ev.saida);
-    if (r) { iguais++; if (fonte && !r.uid && !bloqueio && !r.bloqueio) ligar.push([r, id]); continue; }
+    if (r) { iguais++; if (fonte && !r.uid && !bloqueio && !r.bloqueio && r.canal === canal) ligar.push([r, id]); continue; }
     if (bloqueio && coberto(ev.entrada, ev.saida)) { iguais++; continue; }
     const generico = !ev.resumo || /^(reserved|reservado|closed|booked|airbnb|booking)\b/i.test(ev.resumo);
     const nova = { id: 'ics-' + hashTexto(`${imovel}|${id}`), uid: id, imovel, hospede: bloqueio ? `Bloqueado no ${nomeCanal}` : generico ? `Reserva ${nomeCanal}` : ev.resumo.slice(0, 80), fone: '', canal: CANAIS[canal] ? canal : 'outro', entrada: ev.entrada, saida: ev.saida, pessoas: 0, total: 0, taxa: 0, recebido: 0, obs: '', status: 'confirmada', bloqueio, chkE: {}, chkS: {}, msgs: [], criada: hoje() };
@@ -4597,6 +4623,8 @@ const ACOES = {
   },
   'cobrar-pre': b => abrirDentro(() => formMensagem(idDe(b), 'pre')),
   'confirmar-pre': b => confirmarPre(idDe(b)),
+  'res-forcar': b => { const f = b.closest('form[data-form="reserva"]'); if (!f) return; f.dataset.forcar = idDe(b); f.requestSubmit(); },
+  'sumiu-manter': b => { const r = reservaPor(idDe(b)); if (!r) return; mudar(() => { delete r.sumiuCal; delete r.uid; delete r.fonte; }, 'A reserva fica. O calendário não mexe mais nela.', false); refazerFolha(); },
   'hospedes-doc': b => formHospedesDoc(idDe(b)),
   'mais-acompanhante': b => {
     const cx = $('#acs', b.closest('form')); if (!cx || cx.children.length >= 20) return;
@@ -4912,7 +4940,7 @@ document.addEventListener('input', e => {
   const f = e.target.closest('form[data-form="reserva"]');
   if (f && e.target.name !== 'obs') atualizarFormReserva(f, e.target);
   const fp = e.target.closest('form[data-form="pagamento"]');
-  if (fp && e.target.name === 'sinal') atualizarFormPagamento(fp, e.target);
+  if (fp && (e.target.name === 'sinal' || e.target.name === 'recebido')) atualizarFormPagamento(fp, e.target); // o "falta receber" acompanha o que se digita
 });
 document.addEventListener('change', e => {
   const alvo = e.target;

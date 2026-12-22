@@ -18,8 +18,8 @@ RESUMO_MODELO = "claude-haiku-5-5"
 # A Assistente (conversa com a IA). Cada pergunta custa de verdade: com o modelo mais forte, perto de R$ 0,30 a R$ 0,50 (Haiku: 1 a 2 centavos), e
 # perto de R$ 1 (às vezes mais) quando ela pesquisa na internet. Por isso os limites: por conta e por painel, por dia e por mês,
 # e o teto do servidor por dia (só disjuntor: 1500 perguntas, perto de R$ 30 a R$ 75 num dia de abuso no Haiku).
-ASSISTENTE_LIMITE_CONTA = "15"
-ASSISTENTE_LIMITE_MES = "30"
+ASSISTENTE_LIMITE_CONTA = "30"
+ASSISTENTE_LIMITE_MES = "200"
 ASSISTENTE_LIMITE_DIA = "1500"
 ASSISTENTE_MODELO = "claude-haiku-5-5"   # o mais barato (1 a 2 centavos por pergunta); para o Sonnet, troque por "claude-sonnet-5-5"
 # ASSISTENTE_BUSCA = "nao"                  (desliga a busca na internet)

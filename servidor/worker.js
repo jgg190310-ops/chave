@@ -208,6 +208,18 @@ export class Cofre extends DurableObject {
     await this.ctx.storage.put(k, { d: dia, nd, m: mes, nm });
     return { ok: true };
   }
+  async conferirConta(auth, ap) { // só confere a conta (resposta pronta da Assistente não gasta pergunta)
+    const s = await this._situacao(auth, ap);
+    return s === 'ok' ? { status: 200 } : recusa(s);
+  }
+  /* resposta pronta da Assistente: uma instância por pergunta genérica (a chave já traz a versão do conhecimento) */
+  async lerResposta() {
+    const r = await this.ctx.storage.get('resposta');
+    if (!r) return null;
+    if (!(r.ate > Date.now())) { await this.ctx.storage.delete('resposta'); return null; }
+    return r.dados;
+  }
+  async guardarResposta(dados, ate) { await this.ctx.storage.put('resposta', { dados, ate }); return true; }
   async usarAssistente(auth, limiteDia, limiteMes, ap) { // as perguntas à Assistente têm cota própria: por dia e por mês, para o custo caber no plano
     const s = await this._situacao(auth, ap);
     if (s !== 'ok') return recusa(s);
@@ -682,7 +694,7 @@ async function pedirIA(env, fatos) {
 const limpoA = (v, n) => String(v == null ? '' : v).trim().slice(0, n);
 const normUrl = u => String(u || '').trim().replace(/#.*$/, '').replace(/\/+$/, '').toLowerCase();
 const hostDe = u => { try { return new URL(u).hostname.replace(/^www\./, ''); } catch (e) { return ''; } };
-const BUSCA_WEB = { type: 'web_search_20260318', name: 'web_search', max_uses: 3, user_location: { type: 'approximate', country: 'BR', timezone: 'America/Sao_Paulo' } };
+const BUSCA_WEB = { type: 'web_search_20260318', name: 'web_search', max_uses: 2, user_location: { type: 'approximate', country: 'BR', timezone: 'America/Sao_Paulo' } };
 
 /* As páginas que a busca trouxe: primeiro as que a resposta citou, depois as outras. Só endereço http(s), sem repetir. */
 function fontesDaBusca(blocos) {
@@ -734,7 +746,7 @@ async function pedirAssistente(env, { pergunta, historico, fatos }) {
   const modeloA = env.ASSISTENTE_MODELO || MODELO;
   const base = {
     model: modeloA,
-    max_tokens: 12000,
+    max_tokens: 8000,
     // o plano B automático não existe no Haiku (a API recusaria o pedido); nos outros modelos fica ligado
     ...(/haiku/i.test(modeloA) ? {} : { betas: ['server-side-fallback-2026-07-01'], fallbacks: 'default' }),
     output_config: { effort: 'medium' },
@@ -794,7 +806,44 @@ async function pedirAssistente(env, { pergunta, historico, fatos }) {
     sugestoes: (Array.isArray(o.sugestoes) ? o.sugestoes : []).slice(0, 3).map(x => limpoA(x, 60)).filter(Boolean),
     fontes: fontesOrdenadas.slice(0, 8),
     modelo: resp.model,
+    // só para o servidor decidir se guarda a resposta pronta (sai antes de ir para o painel)
+    _generica: o.generica === true && !blocos.some(b => b.type === 'server_tool_use') && !fontes.length,
   };
+}
+
+/* ---------- respostas prontas da Assistente ----------
+   Pergunta que não depende do dono (por exemplo, "faxina abate do imposto?") tem a mesma resposta para todo mundo.
+   A primeira resposta fica guardada por 30 dias e as próximas saem daqui, sem chamar a IA e sem gastar pergunta do cliente.
+   Só guarda quando: é a primeira pergunta da conversa, a própria IA marcou "generica", não houve busca, não há texto pronto
+   nem mapa, e nenhum nome, cidade ou texto dos dados do dono aparece na resposta. A chave leva a versão do conhecimento:
+   mudou o prompt, o conhecimento ou o modelo, as respostas antigas deixam de valer sozinhas. */
+const RESPOSTA_PRONTA_MS = 30 * 24 * 3600 * 1000;
+const normalizarPergunta = t => String(t || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9 ]+/g, ' ').replace(/\s+/g, ' ').trim();
+let versaoConhecimento = null;
+async function chaveRespostaPronta(env, pergunta) {
+  const n = normalizarPergunta(pergunta);
+  if (n.length < 8 || n.length > 300) return null;
+  if (!versaoConhecimento) versaoConhecimento = (await sha(sistemaFixo(env.ASSISTENTE_PROMPT) + '|' + (env.ASSISTENTE_MODELO || MODELO))).slice(0, 16);
+  return `resp:${versaoConhecimento}:${(await sha(n)).slice(0, 40)}`;
+}
+/* textos que identificam o dono (nomes de casa, cidades, hóspedes, endereços, mensagens): se algum aparece na resposta,
+   ela não é genérica. Canal, status e outros rótulos do painel ("airbnb", "pago") não contam. */
+const CAMPO_DO_DONO = /nome|cidade|hospede|endereco|bairro|apelido|titulo|texto|mensagem|descricao|obs/i;
+function textosDoDono(fatos) {
+  const out = new Set();
+  const anda = (x, d, doDono) => {
+    if (d > 6 || x == null) return;
+    if (typeof x === 'string') { if (doDono) { const n = normalizarPergunta(x); if (n.length >= 4 && !/^\d[\d ]*$/.test(n)) out.add(n); } return; }
+    if (Array.isArray(x)) { x.slice(0, 300).forEach(v => anda(v, d + 1, doDono)); return; }
+    if (typeof x === 'object') Object.entries(x).forEach(([k, v]) => anda(v, d + 1, doDono || CAMPO_DO_DONO.test(k)));
+  };
+  anda(fatos, 0, false);
+  return [...out];
+}
+function podeGuardar(r, fatos) {
+  if (!r || !r._generica || r.mensagem || r.mapa) return false;
+  const corpo = normalizarPergunta(JSON.stringify({ t: r.texto, d: r.destaque, l: r.lista, lt: r.lista_titulo }));
+  return !textosDoDono(fatos).some(t => (' ' + corpo + ' ').includes(' ' + t + ' '));
 }
 
 /* ---------- pagamento automático (Mercado Pago) e código de liberação ----------
@@ -1507,18 +1556,34 @@ async function rota(req, env) {
     if (!pergunta) throw new Falha(400, 'Escreva a pergunta.');
     if (!fatos || typeof fatos !== 'object' || Array.isArray(fatos)) throw new Falha(400, 'Faltaram os dados do painel.');
     const historico = (Array.isArray(corpo.historico) ? corpo.historico : []).slice(-10).map(h => ({ papel: h && h.papel === 'ia' ? 'ia' : 'eu', texto: limpoA(h && h.texto, 1500) })).filter(h => h.texto);
-    const uso = await instancia(env, `cofre:${id}`).usarAssistente(auth, Number(env.ASSISTENTE_LIMITE_CONTA) || 15, Number(env.ASSISTENTE_LIMITE_MES) || 30, ap);
+    // resposta pronta (pergunta genérica, primeira da conversa): confere a conta e devolve sem gastar pergunta
+    const chavePronta = historico.length ? null : await chaveRespostaPronta(env, pergunta);
+    if (chavePronta) {
+      const pronta = await instancia(env, chavePronta).lerResposta();
+      if (pronta) {
+        const c = await instancia(env, `cofre:${id}`).conferirConta(auth, ap);
+        if (c.status === 404) throw new Falha(401, 'Essa conta não existe mais na nuvem.');
+        if (c.status === 403) throw new Falha(403, NAO_CONFERE);
+        if (c.trava) throw new Falha(429, MUITAS);
+        return json(req, env, { ...pronta, pronta: true });
+      }
+    }
+    const uso = await instancia(env, `cofre:${id}`).usarAssistente(auth, Number(env.ASSISTENTE_LIMITE_CONTA) || 30, Number(env.ASSISTENTE_LIMITE_MES) || 200, ap);
     if (uso.status === 404) throw new Falha(401, 'Essa conta não existe mais na nuvem.');
     if (uso.status === 403) throw new Falha(403, NAO_CONFERE);
     if (uso.trava) throw new Falha(429, MUITAS);
     if (uso.status === 429) throw new Falha(429, uso.motivo === 'mes' ? 'Você usou todas as perguntas deste mês. No dia 1º tem mais.' : 'Você já fez muitas perguntas hoje. Amanhã tem mais.');
     if (quem.pid) {
-      const up = await instancia(env, `uso:${quem.pid}`).usarPorPainel('as', Number(env.ASSISTENTE_LIMITE_CONTA) || 15, Number(env.ASSISTENTE_LIMITE_MES) || 30);
+      const up = await instancia(env, `uso:${quem.pid}`).usarPorPainel('as', Number(env.ASSISTENTE_LIMITE_CONTA) || 30, Number(env.ASSISTENTE_LIMITE_MES) || 200);
       if (!up.ok) throw new Falha(429, up.motivo === 'mes' ? 'Este painel já usou todas as perguntas do mês. No dia 1º tem mais.' : 'Este painel já fez muitas perguntas hoje. Amanhã tem mais.');
     }
     const livre = await instancia(env, 'geral').contar(`as:${hoje()}`, Number(env.ASSISTENTE_LIMITE_DIA) || 1500);
     if (!livre) throw new Falha(429, 'A Assistente chegou ao limite do dia no servidor. Amanhã volta.');
-    return json(req, env, { ...(await pedirAssistente(env, { pergunta, historico, fatos })), restam: uso.restam });
+    const { _generica, ...resposta } = await pedirAssistente(env, { pergunta, historico, fatos });
+    if (chavePronta && podeGuardar({ ...resposta, _generica }, fatos)) {
+      try { await instancia(env, chavePronta).guardarResposta(resposta, Date.now() + RESPOSTA_PRONTA_MS); } catch (e) { /* sem guardar, segue */ }
+    }
+    return json(req, env, { ...resposta, restam: uso.restam });
   }
 
   const cf = /^\/cofre\/([a-f0-9]{32})(\/agendas|\/senha|\/rec|\/publicos|\/respostas|\/foto|\/indicacao|\/avaliacao|\/mestre)?$/.exec(p);

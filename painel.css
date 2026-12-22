@@ -817,7 +817,12 @@ body.travado { overflow: hidden; }
 .det-linha { display: flex; align-items: center; gap: 10px; font-size: .9rem; }
 .det-linha > span { flex: 1; min-width: 0; }
 .det-linha > .ic { width: 18px; height: 18px; color: var(--ink-2); }
-.det-linha.falta > .ic { color: var(--aviso-txt); }
+.det-linha.falta > .ic, .det-linha.det-aviso > .ic { color: var(--aviso-txt); }
+.erro-linha { display: flex; align-items: flex-start; gap: 8px; font-size: .9rem; color: var(--neg); }
+.erro-linha > .ic { width: 18px; height: 18px; flex: none; margin-top: 2px; }
+.erro-linha > span { flex: 1; min-width: 0; }
+.dados-novos .linha2 { gap: 12px; }
+.dados-novos .linha2 .calmo { font-size: .88rem; overflow-wrap: anywhere; }
 .chk { border: 1px solid var(--line); border-radius: 14px; padding: 0 14px; }
 .chk summary { display: flex; justify-content: space-between; align-items: center; gap: 12px; min-height: 46px; cursor: pointer; font-weight: 500; list-style: none; }
 .chk summary::-webkit-details-marker { display: none; }

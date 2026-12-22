@@ -30,7 +30,8 @@
  *   GET    /ics?url=https://...
  *   POST   /ia                       { fatos }   headers x-cofre-id, x-cofre-auth, x-painel e x-licenca (só para quem assina: veja assinante())
  *   POST   /assistente               { pergunta, historico, fatos }   mesmos headers: conversa com a Assistente (IA especialista em temporada)
- *   PUT    /cofre/:id/publicos       { publicos }   header x-cofre-auth, x-painel e x-licenca: o que os links do hóspede e da faxineira mostram
+ *   POST   /cofre/:id/publicos       { novos }   header x-cofre-auth, x-painel e x-licenca: endereços novos de link, sorteados aqui
+ *   PUT    /cofre/:id/publicos       { tokens, hashes, publicos }   mesmos headers: o que os links do hóspede e da faxineira mostram
  *   POST   /pagar                    { pid, modo, q, plano, licenca, volta }  →  { pedido, url, valor }
  *   POST   /mp/aviso                 aviso do Mercado Pago (webhook)
  *   GET    /liberacao?pedido=ID      →  { situacao: 'aberto' | 'recusado' | 'pago', codigo }
@@ -69,6 +70,8 @@ const sha = async txt => hex(await crypto.subtle.digest('SHA-256', new TextEncod
 const hoje = () => new Date(Date.now() - 3 * 3600 * 1000).toISOString().slice(0, 10); // dia em Brasília
 const ehId = s => /^[a-f0-9]{32}$/.test(s || '');
 const ehToken = s => /^[A-Za-z0-9_-]{16,64}$/.test(s || '');
+const tokenNovo = () => btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(16)))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+const PUBLICOS_MAX = 150, CUNHADOS_MAX = 40, FOTOS_SAIDAS = 20; // links abertos por conta; links sorteados à espera de uso; limpezas com foto guardada
 const ehData = s => /^\d{4}-\d{2}-\d{2}$/.test(s || '');
 
 /* a conta não deixou entrar: não existe (404), descansando por senha errada (429, com "trava") ou senha errada (403) */
@@ -279,12 +282,29 @@ export class Cofre extends DurableObject {
   /* ---- páginas públicas: o link do hóspede (uma reserva) e o link da faxineira (uma casa) ----
      O dono publica o que a página mostra (sem cifrar: quem abre o link precisa ler), e quem abre o link responde:
      o hóspede com nome, documento e acompanhantes; a faxineira marcando a saída como feita, com fotos. */
+  async cunharPublicos(auth, n, ap) { // links novos só nascem aqui: o endereço é sorteado pelo servidor, ninguém escolhe o texto
+    const s = await this._situacao(auth, ap);
+    if (s !== 'ok') return recusa(s);
+    const agora = Date.now(), livres = ((await this.ctx.storage.get('cunhados')) || []).filter(x => agora - x.em < 60 * 864e5);
+    const novos = [];
+    while (novos.length < n && livres.length < CUNHADOS_MAX) { const x = { t: tokenNovo(), em: agora }; livres.push(x); novos.push(x.t); }
+    await this.ctx.storage.put('cunhados', livres);
+    return { status: 200, tokens: novos };
+  }
   async trocarPublicos(auth, tokens, ap) {
     const s = await this._situacao(auth, ap);
     if (s !== 'ok') return recusa(s);
-    const antes = (await this.ctx.storage.get('publicos')) || [];
-    await this.ctx.storage.put('publicos', tokens);
-    return { status: 200, sairam: antes.filter(t => !tokens.includes(t)) };
+    const antes = (await this.ctx.storage.get('publicos')) || [], cunhados = (await this.ctx.storage.get('cunhados')) || [], ph = (await this.ctx.storage.get('publicadoH')) || {};
+    const meus = new Set([...antes, ...cunhados.map(x => x.t)]);
+    const aceitos = tokens.filter(t => meus.has(t)), recusados = tokens.filter(t => !meus.has(t));
+    const fica = Object.fromEntries(aceitos.filter(t => t in ph).map(t => [t, ph[t]])); // a marca do que está no ar em cada página
+    await this.ctx.storage.put({ publicos: aceitos, cunhados: cunhados.filter(x => !aceitos.includes(x.t)), publicadoH: fica });
+    return { status: 200, aceitos, recusados, sairam: antes.filter(t => !aceitos.includes(t)), ph: fica };
+  }
+  async marcarPublicados(mapa) { // depois de publicar: guarda a marca de cada página, para o painel só mandar o que mudou
+    const lista = (await this.ctx.storage.get('publicos')) || [], ph = (await this.ctx.storage.get('publicadoH')) || {};
+    for (const [t, h] of Object.entries(mapa)) if (lista.includes(t)) ph[t] = h;
+    await this.ctx.storage.put('publicadoH', ph);
   }
   async listaPublicos(auth, ap) {
     const s = await this._situacao(auth, ap);
@@ -320,6 +340,9 @@ export class Cofre extends DurableObject {
     const novo = {};
     fotos.forEach((f, i) => { const pedacos = []; for (let k = 0; k < f.length; k += PEDACO) pedacos.push(f.slice(k, k + PEDACO)); novo[`foto:${saida}:${i}:n`] = pedacos.length; pedacos.forEach((p, k) => { novo[`foto:${saida}:${i}:${k}`] = p; }); });
     feitas[saida] = { em: Date.now(), obs, fotos: fotos.length };
+    // teto de espaço: só as fotos das últimas FOTOS_SAIDAS limpezas ficam guardadas
+    const comFoto = Object.entries(feitas).filter(([, f]) => f.fotos > 0).sort((a, b) => b[1].em - a[1].em), velhas = comFoto.slice(FOTOS_SAIDAS);
+    for (const [sid, f] of velhas) { for (let i = 0; i < f.fotos; i++) { const q = (await this.ctx.storage.get(`foto:${sid}:${i}:n`)) || 0; await this.ctx.storage.delete([`foto:${sid}:${i}:n`, ...[...Array(q)].map((_, k) => `foto:${sid}:${i}:${k}`)]); } f.fotos = 0; }
     await this.ctx.storage.put({ ...novo, feitas, [chave]: n });
     for (let i = fotos.length; i < antes; i++) { const q = (await this.ctx.storage.get(`foto:${saida}:${i}:n`)) || 0; await this.ctx.storage.delete([`foto:${saida}:${i}:n`, ...[...Array(q)].map((_, k) => `foto:${saida}:${i}:${k}`)]); }
     return { status: 200, em: feitas[saida].em };
@@ -487,6 +510,7 @@ async function buscarICS(url) {
 }
 
 /* ---------- páginas públicas: só os campos conhecidos, cortados no tamanho ---------- */
+const comoChamarTexto = n => String(n || '').trim().split(/\s+/)[0].slice(0, 40); // só o primeiro nome
 function limparPublico(tipo, d) {
   d = d && typeof d === 'object' ? d : {};
   const s = (v, n) => String(v ?? '').trim().slice(0, n), casa = d.casa && typeof d.casa === 'object' ? d.casa : {};
@@ -1339,7 +1363,9 @@ async function rota(req, env) {
       const d = await caixa.lerPagina();
       if (!d) throw new Falha(404, 'Este link não existe mais.');
       if (d.dados.ate && d.dados.ate < hoje()) throw new Falha(410, 'Este link venceu. Peça um novo a quem te mandou.');
-      return json(req, env, d.tipo === 'h' ? { tipo: 'h', dados: d.dados, resposta: d.resposta } : { tipo: 'f', dados: d.dados, feitas: d.feitas });
+      // o link anda por WhatsApp e grupo de família: quem abre vê que já foi preenchido, mas não os documentos nem o telefone de ninguém
+      const resumo = d.resposta ? { nome: comoChamarTexto(d.resposta.nome), acompanhantes: (d.resposta.acompanhantes || []).length, em: d.resposta.em } : null;
+      return json(req, env, d.tipo === 'h' ? { tipo: 'h', dados: d.dados, resposta: resumo } : { tipo: 'f', dados: d.dados, feitas: d.feitas });
     }
     if (m === 'PUT') {
       const c = await corpoJSON(req, 900 * 1024), s = (v, n) => String(v ?? '').trim().slice(0, n);
@@ -1460,25 +1486,41 @@ async function rota(req, env) {
       return json(req, env, { ok: true });
     }
     if (cf[2] === '/publicos') { // as páginas do hóspede e da faxineira desta conta: o que cada link mostra
-      if (m !== 'PUT') throw new Falha(405, 'Método não aceito.');
+      if (m !== 'PUT' && m !== 'POST') throw new Falha(405, 'Método não aceito.');
       exigirAssinante(env, await assinante(env, req), 'os links do hóspede e da faxineira');
-      const { publicos } = await corpoJSON(req, 1024 * 1024);
-      const lista = Object.entries(publicos && typeof publicos === 'object' ? publicos : {}).filter(([t, v]) => ehToken(t) && v && ['h', 'f'].includes(v.tipo)).slice(0, 60);
-      const r = await cofre.trocarPublicos(auth, lista.map(([t]) => t), ap);
-      recusou(r);
-      for (const [t, v] of lista) {
-        const ok = await instancia(env, `publico:${t}`).publicarPagina(id, v.tipo, limparPublico(v.tipo, v.dados));
-        if (!ok) throw new Falha(409, 'Esse link já pertence a outra conta.');
+      if (m === 'POST') { // links novos: o painel guarda alguns para criar o link na hora, mesmo sem internet
+        const { novos } = await corpoJSON(req, 4096);
+        const r = await cofre.cunharPublicos(auth, Math.max(1, Math.min(10, Number(novos) || 1)), ap);
+        recusou(r);
+        return json(req, env, { tokens: r.tokens });
       }
+      // tokens: a lista inteira dos links que ficam no ar; hashes: a marca de cada página; publicos: só as páginas que o servidor
+      // pediu (faltam). O painel antigo manda todas as páginas, sem tokens nem hashes.
+      const c = await corpoJSON(req, 1024 * 1024), publicos = c.publicos && typeof c.publicos === 'object' ? c.publicos : {};
+      const hashes = c.hashes && typeof c.hashes === 'object' ? c.hashes : {};
+      const tokens = [...new Set(Array.isArray(c.tokens) ? c.tokens : Object.keys(publicos))].filter(ehToken);
+      if (tokens.length > PUBLICOS_MAX) throw new Falha(413, `São ${tokens.length} links abertos, e o limite é ${PUBLICOS_MAX}. Os links saem do ar sozinhos 7 dias depois da saída do hóspede; até lá, desligue os links de faxineira que não usa.`);
+      if (Object.keys(publicos).length > 60) throw new Falha(413, 'Páginas demais de uma vez: mande em partes.');
+      const r = await cofre.trocarPublicos(auth, tokens, ap);
+      recusou(r);
+      const feitos = {};
+      for (const t of r.aceitos) {
+        const v = publicos[t];
+        if (!v || !['h', 'f'].includes(v.tipo)) continue;
+        const ok = await instancia(env, `publico:${t}`).publicarPagina(id, v.tipo, limparPublico(v.tipo, v.dados));
+        if (ok) feitos[t] = typeof hashes[t] === 'string' ? hashes[t].slice(0, 40) : null; else r.recusados.push(t);
+      }
+      if (Object.keys(feitos).length) await cofre.marcarPublicados(feitos);
       for (const t of r.sairam) await instancia(env, `publico:${t}`).removerPagina(id);
-      return json(req, env, { ok: true, publicos: lista.length });
+      const faltam = r.aceitos.filter(t => !(t in feitos) && !r.recusados.includes(t) && typeof hashes[t] === 'string' && r.ph[t] !== hashes[t].slice(0, 40));
+      return json(req, env, { ok: true, publicos: r.aceitos.length, recusados: r.recusados, faltam });
     }
     if (cf[2] === '/respostas') { // o que chegou pelos links: a resposta de cada hóspede e as saídas que a faxineira marcou
       if (m !== 'GET') throw new Falha(405, 'Método não aceito.');
       const r = await cofre.listaPublicos(auth, ap);
       recusou(r);
       const out = {};
-      for (const t of r.tokens.slice(0, 60)) { const x = await instancia(env, `publico:${t}`).lerRespostas(); if (x) out[t] = x; }
+      for (const t of r.tokens.slice(0, PUBLICOS_MAX)) { const x = await instancia(env, `publico:${t}`).lerRespostas(); if (x) out[t] = x; }
       return json(req, env, { respostas: out });
     }
     if (cf[2] === '/foto') { // uma foto que a faxineira mandou

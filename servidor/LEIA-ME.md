@@ -144,14 +144,21 @@ As páginas vivem na pasta `h/` e `f/` do repositório (GitHub Pages) e falam co
 
 | Rota | Quem chama | O que faz |
 |---|---|---|
-| `PUT /cofre/:id/publicos` `{ publicos: { token: { tipo: 'h'|'f', dados } } }` | o painel (autenticado) | publica o que cada página mostra (sem cifrar: nome da casa, endereço, Wi-Fi, regras, datas, primeiro nome do hóspede, próximas saídas). Tokens que saem da lista são apagados. No máximo 60 por conta. |
-| `GET /p/:token` | a página pública | devolve `{ tipo, dados, resposta }` (hóspede) ou `{ tipo, dados, feitas }` (faxineira). 410 depois da data `ate`. |
+| `POST /cofre/:id/publicos` `{ novos: 1..10 }` | o painel (autenticado, só quem assina) | sorteia endereços novos (16 bytes, base64url) e guarda na conta como `cunhados` (até 40 à espera, por 60 dias). **Só o servidor cria o endereço de um link**: ninguém escolhe o texto da URL. O painel guarda alguns por aparelho (`painel:publicos:livres`) para criar o link na hora. |
+| `PUT /cofre/:id/publicos` `{ tokens, hashes, publicos }` | o painel (autenticado, só quem assina) | `tokens` é a lista inteira dos links que ficam no ar; `hashes`, a marca de cada página; `publicos`, só as páginas pedidas. O servidor aceita só token desta conta (já publicado ou sorteado para ela) e devolve `recusados`, e `faltam` (páginas que ele não tem como estão no painel): o painel manda essas em seguida, em partes de até 40. Tokens que saem da lista são apagados. Mais de 150 links abertos: 413 com mensagem, sem apagar nada. O painel antigo manda só `publicos` com todas as páginas, e continua valendo para os tokens que já são da conta. |
+| `GET /p/:token` | a página pública | faxineira: `{ tipo, dados, feitas }`. Hóspede: `{ tipo, dados, resposta }`, em que `resposta` é só `{ nome (primeiro nome), acompanhantes (quantos), em }`: **quem abre o link não recebe documento nem telefone**. 410 depois da data `ate`. |
 | `PUT /p/:token` | a página pública | hóspede: `{ nome, doc, fone, chegada, acompanhantes: [{ nome, doc }] }` (40/dia por link). Faxineira: `{ saida, obs, fotos: [dataURL jpeg ≤ 220 KB, até 4] }` (60/dia). As fotos ficam em pedaços de 100 KB na instância `publico:TOKEN`. |
 | `GET /cofre/:id/respostas` | o painel | o que chegou por todos os links da conta. O painel pergunta a cada 90 s quando há links. |
 | `GET /cofre/:id/foto?t=&s=&i=` | o painel | uma foto da faxineira (data URL). |
 
 Instâncias: `publico:<token>` (campos `dono`, `tipo`, `dados`, `resposta`, `feitas`, `foto:<saida>:<i>:<pedaço>`); na conta,
-a lista `publicos`. Apagar a conta apaga as páginas.
+`publicos` (lista), `cunhados` (sorteados à espera) e `publicadoH` (a marca do que está no ar). Apagar a conta apaga as páginas.
+Fotos: cada página da faxineira guarda as fotos das últimas 20 limpezas e apaga as mais antigas.
+
+No painel: o link da faxineira só nasce quando o dono toca em "Criar o link da faxineira" (no formulário da casa), e pode ser
+trocado (o antigo para de abrir) ou desligado; a página mostra as saídas das próximas 2 semanas. A 1ª resposta do hóspede entra
+sozinha; as seguintes ficam em `hNova` até o dono tocar em "Usar os dados novos" (quem tem o link pode ter mexido). As páginas
+`h/` e `f/` trazem uma linha fixa "O Chave não recebe pagamento nem pede senha por esta página" e o link "Denunciar esta página".
 
 **Indicação.** Cada conta ganha um código (`S.indicacao.codigo`, 6 letras) e o link `chavetemporada.com.br/comecar/?ind=CÓDIGO`.
 `PUT /cofre/:id/indicacao { codigo, pid }` registra (instância `indicacao:<código>`: `dono`, `pid`, `indicados`).

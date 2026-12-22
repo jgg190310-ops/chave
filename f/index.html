@@ -140,7 +140,8 @@ function desenhar() {
       ${c.fone ? `<p><a class="zap" href="https://wa.me/${esc(String(c.fone).replace(/\D/g, '').replace(/^(?=\d{10,11}$)/, '55'))}" target="_blank" rel="noopener">Falar com ${dono} no WhatsApp</a></p>` : ''}
     </header>
     <section class="card"><h2>Saídas</h2>${saidas.length ? `<ul>${saidas.map(item).join('')}</ul>` : '<p class="calmo">Nenhuma saída marcada nos próximos dias.</p>'}</section>
-    <p class="nota">Página gerada pelo <a href="https://chavetemporada.com.br" target="_blank" rel="noopener">Chave</a>. Só quem tem este link vê esta página.</p>`;
+    <p class="nota">Página gerada pelo <a href="https://chavetemporada.com.br" target="_blank" rel="noopener">Chave</a>. Só quem tem este link vê esta página.</p>
+    <p class="nota">O Chave não recebe pagamento nem pede senha por esta página. <a href="https://wa.me/553121810827?text=${encodeURIComponent('Quero denunciar esta página do Chave: ' + location.href)}" target="_blank" rel="noopener">Denunciar esta página</a></p>`;
   for (const b of app.querySelectorAll('[data-abrir]')) b.onclick = () => { aberta = b.dataset.abrir; fotosProntas = []; desenhar(); $('#form')?.scrollIntoView({ block: 'center' }); };
   const arq = $('#arq');
   if (arq) {

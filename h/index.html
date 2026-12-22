@@ -86,6 +86,7 @@ const IC = {
 const ic = n => `<svg class="ic" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${IC[n] || ''}</svg>`;
 const MARCA = '<svg viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="7.2" class="marca-bg"/><g transform="translate(4.125 3.94) scale(.04637)"><path class="marca-casa" d="M96 232 256 96l160 136v168a26 26 0 0 1-26 26H122a26 26 0 0 1-26-26Z"/><g class="marca-fura"><circle cx="256" cy="232" r="40"/><path d="M256 272v120M256 332h40M256 384h32"/></g></g></svg>';
 const token = new URLSearchParams(location.search).get('t') || '';
+const DENUNCIA = `https://wa.me/553121810827?text=${encodeURIComponent('Quero denunciar esta página do Chave: ' + location.href)}`;
 const app = $('#app');
 let dados = null, resposta = null;
 
@@ -100,7 +101,8 @@ async function api(metodo, corpo) {
 const linhaAc = (a = { nome: '', doc: '' }, i = 0) => `<div class="ac"><label class="campo"><span class="sr">Nome do acompanhante ${i + 1}</span><input name="ac-nome" maxlength="80" placeholder="Nome" value="${esc(a.nome)}" autocomplete="off"></label><label class="campo"><span class="sr">Documento do acompanhante ${i + 1}</span><input name="ac-doc" maxlength="30" placeholder="RG ou CPF" value="${esc(a.doc)}" autocomplete="off"></label></div>`;
 
 function desenhar() {
-  const c = dados.casa, r = resposta || {}, acs = (r.acompanhantes || []).slice(0, 20), n = Math.max(acs.length + 1, Math.min(20, Math.max(1, (dados.pessoas || 1) - 1)));
+  // quem abre o link vê só que já foi enviado: os documentos e o telefone não voltam do servidor (o link anda por WhatsApp)
+  const c = dados.casa, r = resposta || {}, nAc = Array.isArray(r.acompanhantes) ? r.acompanhantes.length : Number(r.acompanhantes) || 0, n = Math.min(20, Math.max(1, (dados.pessoas || 1) - 1));
   const dono = c.dono ? esc(c.dono) : 'o anfitrião';
   app.innerHTML = `
     <header class="topo">
@@ -109,6 +111,7 @@ function desenhar() {
       <h1>${esc(c.nome || 'Bem-vindo')}</h1>
       <p class="sub">${c.dono ? `${esc(c.dono)} preparou esta página para você.` : 'Aqui está tudo o que você precisa para a chegada.'} Confira os dados e preencha quem vai se hospedar: leva um minuto.</p>
     </header>
+    ${r.em ? `<section class="card enviado" id="enviado"><p class="ok">${ic('check')}<span><b>Dados enviados${r.nome ? ` por ${esc(r.nome)}` : ''}</b> em ${new Date(r.em).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })}${nAc ? `, com ${nAc} ${nAc === 1 ? 'acompanhante' : 'acompanhantes'}` : ''}. Já chegaram para ${dono}.</span></p><p class="calmo">Por segurança, os documentos enviados não aparecem aqui. Se algo mudou, preencha tudo de novo lá embaixo: ${dono} confere antes de trocar.</p></section>` : ''}
     <section class="card"><h2>${ic('cama')}Entrada e saída</h2>
       <dl class="fatos">
         <div><dt>Entrada</dt><dd>${esc(dataFalada(dados.entrada))}${c.entradaHora ? `, a partir das ${esc(c.entradaHora)}` : ''}</dd></div>
@@ -121,16 +124,16 @@ function desenhar() {
     <form class="card" id="f" novalidate>
       <h2>${ic('pessoas')}Quem vai se hospedar</h2>
       <p class="calmo">${dono === 'o anfitrião' ? 'O anfitrião' : esc(c.dono)} usa estes dados para liberar a sua entrada na portaria e no contrato. Vão só para ${dono}.</p>
-      ${r.em ? `<p class="ok">${ic('check')}<span>Enviado em ${new Date(r.em).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })}. Se algo mudou, corrija e envie de novo.</span></p>` : ''}
-      <div class="linha2"><label class="campo"><span>Seu nome</span><input name="nome" maxlength="80" required value="${esc(r.nome || dados.hospede || '')}" autocomplete="name"></label><label class="campo"><span>Documento (RG ou CPF)</span><input name="doc" maxlength="30" value="${esc(r.doc || '')}" autocomplete="off"></label></div>
-      <div class="linha2"><label class="campo"><span>WhatsApp</span><input name="fone" type="tel" inputmode="tel" maxlength="20" value="${esc(r.fone || '')}" autocomplete="tel"></label><label class="campo"><span>Chega por volta das</span><input name="chegada" maxlength="12" placeholder="Ex.: 16:00" value="${esc(r.chegada || '')}"></label></div>
+      <div class="linha2"><label class="campo"><span>Seu nome</span><input name="nome" maxlength="80" required value="${esc(r.em ? '' : dados.hospede || '')}" autocomplete="name"></label><label class="campo"><span>Documento (RG ou CPF)</span><input name="doc" maxlength="30" value="" autocomplete="off"></label></div>
+      <div class="linha2"><label class="campo"><span>WhatsApp</span><input name="fone" type="tel" inputmode="tel" maxlength="20" value="" autocomplete="tel"></label><label class="campo"><span>Chega por volta das</span><input name="chegada" maxlength="12" placeholder="Ex.: 16:00" value=""></label></div>
       <p class="calmo"><b>Acompanhantes</b> · nome e documento de quem vem junto</p>
-      <div class="acs" id="acs">${[...Array(n)].map((_, i) => linhaAc(acs[i], i)).join('')}</div>
+      <div class="acs" id="acs">${[...Array(n)].map((_, i) => linhaAc(undefined, i)).join('')}</div>
       <div><button class="btn-mini" type="button" id="mais">${ic('mais')}Mais um acompanhante</button></div>
       <p class="erro" id="erro" hidden></p>
       <button class="btn largo" type="submit" id="enviar">${ic('check')}${r.em ? 'Enviar de novo' : 'Enviar os dados'}</button>
     </form>
-    <p class="nota">Página gerada pelo <a href="https://chavetemporada.com.br" target="_blank" rel="noopener">Chave</a>, o painel de quem aluga por temporada. Os dados vão só para ${dono}.</p>`;
+    <p class="nota">Página gerada pelo <a href="https://chavetemporada.com.br" target="_blank" rel="noopener">Chave</a>, o painel de quem aluga por temporada. Os dados vão só para ${dono}.</p>
+    <p class="nota nota-golpe">O Chave não recebe pagamento nem pede senha por esta página. Desconfie de pedido de Pix para alguém que você não conhece. <a href="${DENUNCIA}" target="_blank" rel="noopener">Denunciar esta página</a></p>`;
   $('#mais').onclick = () => { const cx = $('#acs'); if (cx.children.length >= 20) return; cx.insertAdjacentHTML('beforeend', linhaAc(undefined, cx.children.length)); cx.lastElementChild.querySelector('input').focus(); };
   const cw = $('#copiar-wifi'); if (cw) cw.onclick = async () => { try { await navigator.clipboard.writeText(c.wifiSenha); cw.textContent = 'Senha copiada'; } catch (e) { cw.textContent = 'Selecione e copie a senha'; } };
   $('#f').onsubmit = async e => {
@@ -140,7 +143,7 @@ function desenhar() {
     const corpo = { nome: String(fd.get('nome') || '').trim(), doc: String(fd.get('doc') || '').trim(), fone: String(fd.get('fone') || '').trim(), chegada: String(fd.get('chegada') || '').trim(), acompanhantes: nomes.map((nm, i) => ({ nome: nm, doc: docs[i] || '' })).filter(a => a.nome || a.doc) };
     if (!corpo.nome) { erro.textContent = 'Escreva o seu nome.'; erro.hidden = false; return; }
     erro.hidden = true; b.disabled = true; b.textContent = 'Enviando…';
-    try { await api('PUT', corpo); resposta = { ...corpo, em: Date.now() }; desenhar(); window.scrollTo(0, 0); }
+    try { await api('PUT', corpo); resposta = { nome: corpo.nome.split(/\s+/)[0], acompanhantes: corpo.acompanhantes.length, em: Date.now() }; desenhar(); const ok = $('#enviado'); if (ok) ok.scrollIntoView({ block: 'start' }); else window.scrollTo(0, 0); }
     catch (er) { erro.textContent = er.message; erro.hidden = false; b.disabled = false; b.innerHTML = `${ic('check')}Enviar os dados`; }
   };
 }

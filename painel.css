@@ -868,6 +868,15 @@ body.travado { overflow: hidden; }
   box-shadow: 0 10px 30px rgba(0, 0, 0, .22);
 }
 .toast.entra { animation: tin .22s ease both; }
+.versao-nova {
+  position: fixed; z-index: 61; inset: calc(10px + env(safe-area-inset-top, 0px)) auto auto 50%; translate: -50% 0;
+  width: max-content; max-width: calc(100vw - 24px); display: flex; align-items: center; gap: 12px;
+  padding: 8px 8px 8px 14px; border-radius: 14px; background: var(--ink); color: var(--on-ink); font-size: .88rem; font-weight: 500;
+}
+.versao-nova .btn-mini { background: var(--on-ink); color: var(--ink); border-color: transparent; }
+.versao-fechar { display: grid; place-items: center; width: 32px; height: 32px; margin-left: -6px; border: 0; border-radius: 10px; background: transparent; color: var(--on-ink); opacity: .75; cursor: pointer; }
+.versao-fechar:hover { opacity: 1; }
+.versao-fechar svg { width: 16px; height: 16px; }
 .toast.sai { animation: tout .2s ease both; }
 @keyframes tin { from { opacity: 0; transform: translateY(10px); } }
 @keyframes tout { to { opacity: 0; transform: translateY(10px); } }

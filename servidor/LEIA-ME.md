@@ -144,36 +144,46 @@ As páginas vivem na pasta `h/` e `f/` do repositório (GitHub Pages) e falam co
 
 | Rota | Quem chama | O que faz |
 |---|---|---|
-| `POST /cofre/:id/publicos` `{ novos: 1..10 }` | o painel (autenticado, só quem assina) | sorteia endereços novos (16 bytes, base64url) e guarda na conta como `cunhados` (até 60 à espera, por 60 dias; cheio, sai o mais antigo; o aparelho só usa os de até 30 dias). **Só o servidor cria o endereço de um link**: ninguém escolhe o texto da URL. O painel guarda alguns por aparelho (`painel:publicos:livres`) para criar o link na hora. |
-| `PUT /cofre/:id/publicos` `{ tokens, hashes, publicos }` | o painel (autenticado, só quem assina) | `tokens` é a lista inteira dos links que ficam no ar; `hashes`, a marca de cada página; `publicos`, só as páginas pedidas. O servidor aceita só token desta conta (já publicado ou sorteado para ela) e devolve `recusados`, e `faltam` (páginas que ele não tem como estão no painel): o painel manda essas em seguida, em partes de até 40. Tokens que saem da lista são apagados. Mais de 150 links abertos: 413 com mensagem, sem apagar nada. O painel antigo manda só `publicos` com todas as páginas, e continua valendo para os tokens que já são da conta. |
-| `GET /p/:token` | a página pública | faxineira: `{ tipo, dados, feitas }`. Hóspede: `{ tipo, dados, resposta }`, em que `resposta` é só `{ nome (primeiro nome), acompanhantes (quantos), em }`: **quem abre o link não recebe documento nem telefone**. 410 depois da data `ate`. |
-| `PUT /p/:token` | a página pública | hóspede: `{ nome, doc, fone, chegada, acompanhantes: [{ nome, doc }] }` (40/dia por link). Faxineira: `{ saida, obs, fotos: [dataURL jpeg ≤ 220 KB, até 4] }` (60/dia). As fotos ficam em pedaços de 100 KB na instância `publico:TOKEN`. |
-| `GET /cofre/:id/respostas` | o painel | o que chegou por todos os links da conta. O painel pergunta a cada 90 s quando há links. |
-| `GET /cofre/:id/foto?t=&s=&i=` | o painel | uma foto da faxineira (data URL). |
+| `POST /cofre/:id/publicos` `{ novos: 1..10 }` | o painel (autenticado, só quem assina) | sorteia endereços novos (16 bytes, base64url) e guarda na conta como `cunhados` (até 200 à espera, por 60 dias; cheio, responde 429 com mensagem e **não apaga nenhum**; o aparelho só usa os de até 30 dias). **Só o servidor cria o endereço de um link**: ninguém escolhe o texto da URL. O painel guarda alguns por aparelho (`painel:publicos:livres`) para criar o link na hora. |
+| `PUT /cofre/:id/publicos` `{ tokens, hashes, publicos, remover }` | o painel (autenticado, só quem assina) | `tokens` são os links que este aparelho conhece; `hashes`, a marca de cada página; `publicos`, só as páginas pedidas; `remover`, os links que o dono tirou do ar (trocou, desligou, apagou a reserva ou a casa). **Um link só sai do ar por `remover` ou quando passa da data `ate`**: um aparelho desatualizado que não manda um link na lista não derruba o link de ninguém. O servidor aceita só token desta conta (já publicado ou sorteado para ela) e devolve `recusados`, `vivos` e `faltam` (páginas que ele não tem como estão no painel): o painel manda essas em seguida, em partes de até 40. Um token tirado do ar vai para `retirados` (para de abrir na hora, as fotos continuam abrindo para o dono, e a página é apagada 90 dias depois) e **nunca volta**. Mais de 150 links abertos: 413 com mensagem, sem apagar nada. O painel antigo manda só `publicos`: vale para os tokens que já são da conta, cortado nas 60 primeiras páginas, e nunca tira nada do ar. |
+| `GET /p/:token` | a página pública | faxineira: `{ tipo, dados, feitas }`. Hóspede: `{ tipo, dados, resposta }`, em que `resposta` é só `{ nome (primeiro nome), quantos, acompanhantes: [], em }` (`acompanhantes` vazio é para a página antiga que ainda está aberta em algum celular): **quem abre o link não recebe documento nem telefone**. Reserva cancelada: `dados.cancelada` e sem endereço nem Wi-Fi (a página diz que foi cancelada; o mesmo link volta ao normal se a reserva for reativada). 410 depois da data `ate`; 404 se o link foi tirado do ar. |
+| `PUT /p/:token` | a página pública | hóspede: `{ nome, doc, fone, chegada, acompanhantes: [{ nome, doc }] }` (40/dia por link; 410 se a reserva foi cancelada). Faxineira: `{ saida, obs, fotos: [dataURL jpeg ≤ 220 KB, até 4] }` (60/dia). As fotos ficam em pedaços de 100 KB na instância `publico:TOKEN`. |
+| `GET /cofre/:id/respostas?v=N` | o painel | o que chegou por todos os links da conta. Cada resposta nova sobe o número `respV` da conta: se o painel manda o `v` que já tem, o servidor responde `{ igual: true }` sem abrir página nenhuma (economiza pedidos à Cloudflare). O painel pergunta a cada 90 s quando há links. |
+| `GET /cofre/:id/foto?t=&s=&i=` | o painel | uma foto da faxineira (data URL), de link no ar ou já tirado do ar. |
 
 Instâncias: `publico:<token>` (campos `dono`, `tipo`, `dados`, `resposta`, `feitas`, `foto:<saida>:<i>:<pedaço>`); na conta,
-`publicos` (lista), `cunhados` (sorteados à espera) e `publicadoH` (a marca do que está no ar). Apagar a conta apaga as páginas.
+`publicos` (lista), `cunhados` (sorteados à espera), `publicadoH` (a marca do que está no ar), `pubAte` (a data de cada página),
+`retirados` (`{ em, desligada }` dos links tirados do ar) e `respV`. Uma página só aceita ser publicada pela conta dona dela
+(`dono`) e nunca depois de desligada. Apagar a conta apaga as páginas.
 Fotos: cada página da faxineira guarda as fotos das últimas 20 limpezas e apaga as mais antigas.
 
 No painel: o link da faxineira só nasce quando o dono toca em "Criar o link da faxineira" (no formulário da casa), e pode ser
-trocado (o antigo para de abrir) ou desligado; a página mostra as saídas das próximas 2 semanas. A 1ª resposta do hóspede entra
+trocado (o antigo para de abrir) ou desligado, os dois com confirmação (o formulário volta com o que estava digitado);
+os links tirados do ar ficam em `S.pubFora` até o servidor confirmar (60 dias), para nenhum aparelho publicar de novo; a página mostra as saídas das próximas 2 semanas. A 1ª resposta do hóspede entra
 sozinha; as seguintes ficam em `hNova` até o dono tocar em "Usar os dados novos" (quem tem o link pode ter mexido). As páginas
 `h/` e `f/` trazem uma linha fixa "O Chave não recebe pagamento nem pede senha por esta página" e o link "Denunciar esta página".
 
 **Indicação.** Cada conta ganha um código (`S.indicacao.codigo`, 6 letras) e o link `chavetemporada.com.br/comecar/?ind=CÓDIGO`.
-`PUT /cofre/:id/indicacao { codigo, pid }` registra (instância `indicacao:<código>`: `dono`, `pid`, `indicados`).
+`PUT /cofre/:id/indicacao { codigo, pid }` registra (instância `indicacao:<código>`: `dono`, `pid`, `indicados`), **só com a prova de
+que o painel é de quem pede**: os cabeçalhos `x-painel` (igual a `pid`) e `x-licenca` com um código de liberação válido desse
+painel (vencido também serve). Sem isso, 403; código de outra conta, 409. Um código apagado (`DELETE`) fica marcado como
+`apagado` e não pode ser registrado por outra conta.
 O checkout da landing e o `/pagar` do painel aceitam `ind`; a assinatura nasce com `indicadoPor`. Quando a **primeira
 mensalidade** do indicado é aplicada (`conferirAssinatura`), `darBonusIndicacao` dá um mês a quem indicou: emite uma licença
 com `ate` + 1 mês em `painel:<pid>` (campo `bonusEm`) e, se ele tem assinatura ativa no cartão, pausa a assinatura no
 Mercado Pago (`status: paused`) e marca um **alarme da Durable Object** (`pausaBonusAte`) que volta a autorizar
-sozinho (`alarm()`); enquanto isso `/assinatura` responde `ativa`. A pausa vai até 2 dias depois de começar o último mês
+sozinho (`alarm()`); enquanto isso `/assinatura` responde `ativa`. O mês entra na liberação e na assinatura **antes** do
+pedido ao Mercado Pago: se a pausa falha, o mês continua valendo e a cobrança do dia soma com ele. Os meses são somados de
+forma atômica (`somarMesBonus`), cada indicado dá mês uma vez só (`reservarBonus` na indicação, `marcarUmaVez` na assinatura),
+e se chega outro mês enquanto o alarme religava o cartão, ele pausa de novo e vai para a pausa nova. Só o plano mensal no
+cartão é pausado. A pausa vai até 2 dias depois de começar o último mês
 ganho (`voltaDoBonus`): com vários bônus os meses se somam e a pausa estica junto, sem um segundo pedido ao Mercado Pago.
 Antes de religar, o alarme confere a assinatura no Mercado Pago: se a pessoa cancelou por lá, não religa; se o Mercado Pago
 falha, tenta de novo a cada 6 horas, por até 7 dias. Só a 1ª mensalidade de valor cheio conta (o painel de teste, R$ 1, não
 dá mês), e indicar o próprio painel também não. Se quem indicou ainda não tem liberação, o mês fica em `bonusPendentes` do
 `painel:<pid>` e entra quando a assinatura dele fica ativa (`bonusGuardados`). `GET /cofre/:id/indicacao?codigo=&pid=` devolve os
-indicados (`teste`, `pagou`, `bonus`) e o código novo (`bonus`), que o painel aplica, só para a conta dona do código e o
-número de painel dela.
+indicados (`teste`, `pagou`, `bonus`) e, só com a mesma prova (`x-painel` e `x-licenca`), o código novo (`bonus`), que o painel
+aplica. Os meses guardados entram um por vez (`tirarBonusPendente`), e voltam para a fila se der erro.
 
 **Avaliações.** `POST /cofre/:id/avaliacao { nota 1-5, texto, publicar, nome, cidade }` guarda na instância `avaliacoes`
 (uma por conta). `GET /avaliacoes` (público, sem autenticação) lista as autorizadas com nota ≥ 4, para a landing mostrar.

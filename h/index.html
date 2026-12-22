@@ -102,7 +102,11 @@ const linhaAc = (a = { nome: '', doc: '' }, i = 0) => `<div class="ac"><label cl
 
 function desenhar() {
   // quem abre o link vê só que já foi enviado: os documentos e o telefone não voltam do servidor (o link anda por WhatsApp)
-  const c = dados.casa, r = resposta || {}, nAc = Array.isArray(r.acompanhantes) ? r.acompanhantes.length : Number(r.acompanhantes) || 0, n = Math.min(20, Math.max(1, (dados.pessoas || 1) - 1));
+  const c = dados.casa, r = resposta || {}, nAc = Number(r.quantos ?? (Array.isArray(r.acompanhantes) ? r.acompanhantes.length : r.acompanhantes)) || 0, n = Math.min(20, Math.max(1, (dados.pessoas || 1) - 1));
+  if (dados.cancelada) { // a reserva foi cancelada: a página fica, sem endereço nem Wi-Fi
+    app.innerHTML = `<header class="topo"><p class="marca">${MARCA}Chave</p><p class="kick">Sua estadia</p><h1>${esc(c.nome || 'Estadia')}</h1><p class="sub">Esta reserva foi cancelada. Se isso for um engano, fale com ${c.dono ? esc(c.dono) : 'quem te mandou este link'}${c.fone ? ` pelo ${esc(c.fone)}` : ''}.</p></header>`;
+    return;
+  }
   const dono = c.dono ? esc(c.dono) : 'o anfitrião';
   app.innerHTML = `
     <header class="topo">
@@ -143,8 +147,8 @@ function desenhar() {
     const corpo = { nome: String(fd.get('nome') || '').trim(), doc: String(fd.get('doc') || '').trim(), fone: String(fd.get('fone') || '').trim(), chegada: String(fd.get('chegada') || '').trim(), acompanhantes: nomes.map((nm, i) => ({ nome: nm, doc: docs[i] || '' })).filter(a => a.nome || a.doc) };
     if (!corpo.nome) { erro.textContent = 'Escreva o seu nome.'; erro.hidden = false; return; }
     erro.hidden = true; b.disabled = true; b.textContent = 'Enviando…';
-    try { await api('PUT', corpo); resposta = { nome: corpo.nome.split(/\s+/)[0], acompanhantes: corpo.acompanhantes.length, em: Date.now() }; desenhar(); const ok = $('#enviado'); if (ok) ok.scrollIntoView({ block: 'start' }); else window.scrollTo(0, 0); }
-    catch (er) { erro.textContent = er.message; erro.hidden = false; b.disabled = false; b.innerHTML = `${ic('check')}Enviar os dados`; }
+    try { await api('PUT', corpo); resposta = { nome: corpo.nome.split(/\s+/)[0], quantos: corpo.acompanhantes.length, em: Date.now() }; desenhar(); const ok = $('#enviado'); if (ok) ok.scrollIntoView({ block: 'start' }); else window.scrollTo(0, 0); }
+    catch (er) { erro.textContent = er.message; erro.hidden = false; b.disabled = false; b.innerHTML = `${ic('check')}${resposta?.em ? 'Enviar de novo' : 'Enviar os dados'}`; }
   };
 }
 (async () => {

@@ -310,6 +310,7 @@ function migrar(s) {
   if (!(s.v >= 2) && out.taxas.airbnb === 3) out.taxas.airbnb = 16;
   out.v = 2;
   for (const k of ['casas', 'leiloes']) if (!Array.isArray(out[k])) out[k] = [];
+  if (!out.pubFora || typeof out.pubFora !== 'object' || Array.isArray(out.pubFora)) out.pubFora = {}; // links tirados do ar: { endereço: dia }
   if (CV) CV.migrar(out);
   return out;
 }
@@ -539,6 +540,22 @@ async function api(caminho, { metodo = 'GET', auth, id, corpo, aceitar = [], esp
   try { d = await res.json(); } catch (e) { /* sem corpo */ }
   if (res.ok || aceitar.includes(res.status)) return { ...d, status: res.status };
   throw Object.assign(new Error(d.erro || `O servidor respondeu com erro ${res.status}.`), { status: res.status, ...(d.gratisUsado ? { gratisUsado: true } : {}) });
+}
+/* versão nova no ar: quem deixou a aba aberta vê o aviso para atualizar */
+const VERSAO_PAGINA = Number((/[?&]v=(\d+)/.exec(document.querySelector('script[src*="painel.js"]')?.src || '') || [])[1]) || 0;
+let versaoVista = Date.now(), versaoNova = false;
+async function olharVersao() {
+  if (!VERSAO_PAGINA || versaoNova || Date.now() - versaoVista < 15 * 60 * 1000) return;
+  versaoVista = Date.now();
+  try {
+    const html = await (await fetch(location.pathname, { cache: 'no-store' })).text();
+    const v = Number((/painel\.js\?v=(\d+)/.exec(html) || [])[1]) || 0;
+    if (v > VERSAO_PAGINA) { versaoNova = true; avisoVersao(); }
+  } catch (e) { /* sem internet: olha de novo depois */ }
+}
+function avisoVersao() {
+  if ($('#versao-nova')) return;
+  document.body.insertAdjacentHTML('beforeend', `<div class="versao-nova" id="versao-nova" role="status"><span>Saiu uma versão nova.</span><button class="btn-mini" type="button" data-a="recarregar">Atualizar agora</button><button class="versao-fechar" type="button" data-a="versao-fechar" aria-label="Fechar o aviso">${ic('x')}</button></div>`);
 }
 async function conferirServidor() {
   // pagamento: só vale se o servidor assina com uma chave que este painel conhece (senão o código dele não abriria nada)
@@ -951,13 +968,18 @@ let pubErro = ''; // a última falha ao publicar os links: aparece nas folhas do
 // cada endereço guardado vale 30 dias aqui (o servidor guarda por 60): um endereço velho nunca vira link que não abre
 function poolDe(id) { try { const x = JSON.parse(lsLer(K_POOL) || '{}'), corte = Date.now() - 30 * 864e5; return x.id === id && Array.isArray(x.t) ? x.t.filter(e => Array.isArray(e) && e[1] > corte).map(e => e[0]) : []; } catch (e) { return []; } }
 const gravarPool = (id, t) => { const antes = (() => { try { return JSON.parse(lsLer(K_POOL) || '{}'); } catch (e) { return {}; } })(), em = new Map((antes.id === id && Array.isArray(antes.t) ? antes.t : []).filter(Array.isArray)); lsGravar(K_POOL, JSON.stringify({ id, t: t.map(x => [x, em.get(x) || Date.now()]) })); };
+let enchendo = null;
 async function encherPool(min = 3) {
   if (!temPublicos() || !liberado()) return [];
   const k = await chaves(); let livres = poolDe(k.id);
   if (livres.length >= min) return livres;
-  const r = await api(`/cofre/${k.id}/publicos`, { metodo: 'POST', auth: k.auth, lic: true, corpo: { novos: 5 } });
-  livres = [...poolDe(k.id), ...(r.tokens || [])]; gravarPool(k.id, livres);
-  return livres;
+  if (enchendo) return enchendo; // um pedido de cada vez: dois juntos sorteariam endereços à toa
+  enchendo = (async () => {
+    const r = await api(`/cofre/${k.id}/publicos`, { metodo: 'POST', auth: k.auth, lic: true, corpo: { novos: 5 } });
+    const todos = [...poolDe(k.id), ...(r.tokens || [])]; gravarPool(k.id, todos);
+    return todos;
+  })().finally(() => { enchendo = null; });
+  return enchendo;
 }
 async function tokenLivre() {
   if (!liberado()) throw new Error('Os links do hóspede e da faxineira são para quem assina o Chave.');
@@ -971,6 +993,16 @@ const urlPublica = (tipo, token) => `${location.origin}${RAIZ_APP}${tipo}/?t=${t
 const primeiroNomeDono = () => String(S.perfil.nome || '').trim().split(/\s+/)[0] || '';
 const msgFaxineira = im => `Oi! Este é o link das limpezas de ${im.nome}: ${urlPublica('f', im.linkF)}\n\nNele você vê as próximas saídas. Quando terminar uma limpeza, toque em "Marcar como feita" e mande as fotos por lá.`;
 const temPublicos = () => !!(nuvem && nuvem.email && !nuvem.pausa && !S.exemplo && !MODO_TESTE);
+const tirarDoAr = (...tokens) => { S.pubFora ||= {}; for (const t of tokens) if (t) S.pubFora[t] = hoje(); }; // o link para de abrir na próxima publicação
+/* os links que o servidor confirmou no ar, guardados neste aparelho: o aviso "ainda não publicado" vale só para os outros */
+const K_PUB_VIVOS = PREFIXO + 'publicos:vivos';
+let publicadosAqui = (() => { try { return new Set(JSON.parse(lsLer(K_PUB_VIVOS) || '[]')); } catch (e) { return new Set(); } })();
+const naoPublicado = t => !!(t && pubErro && !publicadosAqui.has(t));
+function refazerLinks() { // depois de publicar: só as telas dos links mudam (nunca uma folha onde a pessoa está digitando)
+  refazerLinkF();
+  if (dlg.open) { if ($('#folha-t', dlg)?.textContent === 'Link do hóspede') refazerFolha(); }
+  else render();
+}
 function dadosPublicos() {
   const t = hoje(), corte = addDias(t, -7), fim = addDias(t, 14), out = {}; // a faxineira vê só as saídas das próximas 2 semanas
   const casa = im => ({ nome: im.nome, endereco: im.endereco || '', cidade: im.cidade || '', dono: primeiroNomeDono(), fone: S.perfil.fone || '' });
@@ -980,45 +1012,62 @@ function dadosPublicos() {
       const saidas = rs.map(r => ({ id: r.id, data: r.saida, hora: im.saidaHora || '', hospede: comoChamar(r.hospede), pessoas: r.pessoas || 0, proxima: S.reservas.filter(o => ativa(o) && o.imovel === im.id && o.entrada >= r.saida).map(o => o.entrada).sort()[0] || '' }));
       out[im.linkF] = { tipo: 'f', dados: { casa: casa(im), saidas, ate: addDias(t, 90) } };
     }
-    for (const r of S.reservas.filter(r => r.linkH && ativa(r) && !r.bloqueio && r.imovel === im.id && r.saida >= corte)) {
+    for (const r of S.reservas.filter(r => r.linkH && !r.bloqueio && r.imovel === im.id && r.saida >= corte)) {
+      if (!ativa(r)) { out[r.linkH] = { tipo: 'h', dados: { casa: casa(im), entrada: r.entrada, saida: r.saida, hospede: r.hospede, pessoas: 0, cancelada: true, ate: addDias(r.saida, 7) } }; continue; }
       out[r.linkH] = { tipo: 'h', dados: { casa: { ...casa(im), regras: im.regras || '', wifi: im.wifi || '', wifiSenha: im.wifiSenha || '', entradaHora: im.entradaHora || '', saidaHora: im.saidaHora || '' }, entrada: r.entrada, saida: r.saida, hospede: r.hospede, pessoas: r.pessoas || 0, ate: addDias(r.saida, 7) } };
     }
   }
+  for (const t of Object.keys(S.pubFora || {})) delete out[t]; // tirado do ar pelo dono: não volta
   return out;
 }
-let publicando = null;
-function publicarPublicos() { // uma de cada vez: duas publicações juntas trocariam a lista uma da outra
-  if (!publicando) publicando = publicarAgora().finally(() => { publicando = null; });
+let publicando = null, pubFila = null, pubVisto = 0;
+function publicarPublicos() { // uma de cada vez; o que pedir no meio entra numa segunda rodada, que já leva o que mudou
+  if (publicando) return (pubFila ||= publicando.catch(() => {}).then(() => { pubFila = null; return publicarPublicos(); }));
+  publicando = publicarAgora().finally(() => { publicando = null; });
   return publicando;
 }
 async function publicarAgora(tentativa = 0) {
   if (!temPublicos() || !liberado()) return; // o servidor só publica para quem tem liberação válida
-  const k = await chaves(), publicos = dadosPublicos(), tokens = Object.keys(publicos);
+  // tirados do ar há mais de 60 dias: todos os aparelhos já mandaram, a anotação sai
+  const velho = addDias(hoje(), -60), fora = Object.entries(S.pubFora || {});
+  if (fora.some(([, d]) => d < velho)) { for (const [t, d] of fora) if (d < velho) delete S.pubFora[t]; salvar(); }
+  const k = await chaves(), publicos = dadosPublicos(), tokens = Object.keys(publicos), remover = Object.keys(S.pubFora || {});
   const hashes = Object.fromEntries(tokens.map(t => [t, hashTexto(JSON.stringify(publicos[t]))]));
-  const marca = `${k.id}:${hashTexto(JSON.stringify(hashes))}`;
-  if (lsLer(K_PUB) === marca) return;
+  const marca = `${k.id}:${hashTexto(JSON.stringify([hashes, remover]))}`;
+  // nada mudou aqui: confere com o servidor no máximo a cada 10 minutos (outro aparelho pode ter publicado uma versão mais velha)
+  if (lsLer(K_PUB) === marca && Date.now() - pubVisto < 10 * 60 * 1000) return;
   try {
     // 1º manda só a lista e a marca de cada página; o servidor responde quais páginas ele não tem como estão aqui
-    let r = await api(`/cofre/${k.id}/publicos`, { metodo: 'PUT', auth: k.auth, lic: true, corpo: { tokens, hashes, publicos: {} } });
-    for (let volta = 0; r.faltam?.length && !r.recusados?.length && volta < 8; volta++) {
+    let r = await api(`/cofre/${k.id}/publicos`, { metodo: 'PUT', auth: k.auth, lic: true, corpo: { tokens, hashes, publicos: {}, remover } });
+    for (let volta = 0; r.faltam?.length && volta < 8; volta++) {
       const parte = Object.fromEntries(r.faltam.slice(0, 40).map(t => [t, publicos[t]]).filter(([, v]) => v));
-      r = await api(`/cofre/${k.id}/publicos`, { metodo: 'PUT', auth: k.auth, lic: true, corpo: { tokens, hashes, publicos: parte } });
+      if (!Object.keys(parte).length) break;
+      const recusados = r.recusados || [];
+      r = await api(`/cofre/${k.id}/publicos`, { metodo: 'PUT', auth: k.auth, lic: true, corpo: { tokens, hashes, publicos: parte, remover } });
+      r.recusados = [...new Set([...recusados, ...(r.recusados || [])])];
     }
-    if (r.recusados?.length && tentativa < 2) {
-      // um link que o servidor não reconhece nunca foi ao ar (criado por um painel antigo): o do hóspede, que o dono pediu,
-      // ganha um endereço novo; o da faxineira, que o painel antigo criava sozinho, sai (o dono cria quando quiser)
-      for (const t of r.recusados) {
+    const recusados = (r.recusados || []).filter(t => !remover.includes(t));
+    pubVisto = Date.now();
+    publicadosAqui = new Set(r.vivos || []); lsGravar(K_PUB_VIVOS, JSON.stringify([...publicadosAqui]));
+    if (recusados.length && tentativa < 2) {
+      // o servidor não reconhece o link: nunca foi ao ar (painel antigo) ou foi tirado do ar em outro aparelho.
+      // O do hóspede ganha um endereço novo, e o dono fica sabendo que precisa mandar de novo; o da faxineira sai.
+      for (const t of recusados) {
         S.imoveis.forEach(im => { if (im.linkF === t) delete im.linkF; });
-        if (S.reservas.some(x => x.linkH === t)) { const novo = await tokenLivre(); S.reservas.forEach(x => { if (x.linkH === t) x.linkH = novo; }); }
+        if (S.reservas.some(x => x.linkH === t)) {
+          const novo = await tokenLivre();
+          S.reservas.forEach(x => { if (x.linkH === t) { x.linkH = novo; x.linkTrocadoEm = Date.now(); if (ativa(x)) toast(`O link do hóspede de ${comoChamar(x.hospede)} mudou. Se você já tinha mandado, mande o novo.`); } }); // o painel antigo não guardava se o link foi mandado: avisa sempre
+        }
       }
-      salvar(); if (dlg.open) refazerFolha(); else render();
+      salvar(); refazerLinks();
       return publicarAgora(tentativa + 1);
     }
-    pubErro = '';
-    lsGravar(K_PUB, marca);
+    const tinhaErro = !!pubErro; pubErro = '';
+    if (!recusados.length) lsGravar(K_PUB, marca);
+    if (tinhaErro) refazerLinks();
   } catch (e) {
     pubErro = e.message || 'Não consegui publicar os links agora.';
-    if (dlg.open) { refazerFolha(); refazerLinkF(); }
+    refazerLinks();
     throw e;
   }
 }
@@ -1027,7 +1076,7 @@ const respostaLimpa = a => ({ em: a.em, nome: String(a.nome || '').slice(0, 80),
 const mesmaResposta = (r, a) => (a.nome || r.hospede) === r.hospede && (a.doc || r.doc || '') === (r.doc || '') && (a.chegada || r.chegada || '') === (r.chegada || '')
   && JSON.stringify(a.acompanhantes) === JSON.stringify((r.acompanhantes || []).map(y => ({ nome: y.nome || '', doc: y.doc || '' })));
 function aplicarResposta(res, a) {
-  res.hRespEm = a.em; if (a.nome) res.hospede = a.nome; if (a.doc) res.doc = a.doc; if (a.fone && !res.fone) res.fone = a.fone; if (a.chegada) res.chegada = a.chegada;
+  res.hRespEm = a.em; res.hAplicadoEm = a.em; if (a.nome) res.hospede = a.nome; if (a.doc) res.doc = a.doc; if (a.fone && !res.fone) res.fone = a.fone; if (a.chegada) res.chegada = a.chegada;
   res.acompanhantes = a.acompanhantes.map(y => ({ ...y }));
   if (res.acompanhantes.length + 1 > (res.pessoas || 0)) res.pessoas = res.acompanhantes.length + 1;
   const lim = limpezaDa(res); if (lim && !lim.feita) lim.titulo = `Limpeza depois de ${res.hospede}`;
@@ -1050,8 +1099,10 @@ async function buscarRespostas({ forcar = false, avisar = true } = {}) {
   if (!S.imoveis.some(im => im.linkF) && !S.reservas.some(r => r.linkH)) return [];
   buscandoResp = true;
   try {
-    const k = await chaves(), r = await api(`/cofre/${k.id}/respostas`, { auth: k.auth });
+    const k = await chaves(), vk = PREFIXO + 'respostas:v:' + k.id, v0 = lsLer(vk);
+    const r = await api(`/cofre/${k.id}/respostas${v0 !== null && v0 !== '' && !forcar ? `?v=${encodeURIComponent(v0)}` : ''}`, { auth: k.auth });
     respEm = Date.now();
+    if (r.igual) return [];
     const avisos = []; let mudou = false;
     for (const [token, x] of Object.entries(r.respostas || {})) {
       if (x.tipo === 'h' && x.resposta) {
@@ -1078,7 +1129,8 @@ async function buscarRespostas({ forcar = false, avisar = true } = {}) {
         }
       }
     }
-    if (mudou) { salvar(); if (dlg.open) refazerFolha(); else render(); novidadesEm = Date.now(); novidadesUlt = avisos; if (avisar) toast(avisosTxt(avisos)); }
+    if (r.v !== undefined) lsGravar(vk, String(r.v));
+    if (mudou) { salvar(); refazerLinks(); novidadesEm = Date.now(); novidadesUlt = avisos; if (avisar) toast(avisosTxt(avisos)); }
     return avisos;
   } finally { buscandoResp = false; }
 }
@@ -1093,14 +1145,17 @@ async function registrarIndicacao() { // o código nasce com a conta e é regist
   if (!temPublicos() || !S.pid) return;
   if (!S.indicacao) { S.indicacao = { codigo: novoCodigoInd() }; salvar(); }
   if (S.indicacao.ok) return;
+  if (!S.licenca) return; // a prova de que o painel é desta pessoa é o código de liberação dele
   const k = await chaves();
-  await api(`/cofre/${k.id}/indicacao`, { metodo: 'PUT', auth: k.auth, corpo: { codigo: S.indicacao.codigo, pid: S.pid } });
+  try { await api(`/cofre/${k.id}/indicacao`, { metodo: 'PUT', auth: k.auth, lic: true, corpo: { codigo: S.indicacao.codigo, pid: S.pid } }); }
+  catch (e) { if (e.status === 409) { S.indicacao = { codigo: novoCodigoInd() }; salvar(); } throw e; } // o código já era de alguém: sorteia outro na próxima
   S.indicacao.ok = true; salvar();
+  if (!dlg.open && ui.aba === 'ajustes') render();
 }
 async function olharIndicacoes({ forcar = false } = {}) { // quem veio pelo link, e o mês grátis que pode ter chegado
   if (!temPublicos() || !S.indicacao?.ok || !S.pid || (!forcar && Date.now() - indVisto < 10 * 60 * 1000)) return indCache;
   const k = await chaves();
-  const r = await api(`/cofre/${k.id}/indicacao?codigo=${S.indicacao.codigo}&pid=${S.pid}`, { auth: k.auth });
+  const r = await api(`/cofre/${k.id}/indicacao?codigo=${S.indicacao.codigo}&pid=${S.pid}`, { auth: k.auth, lic: true });
   indVisto = Date.now(); indCache = r;
   if (r.bonus?.codigo && liberado()) { // o mês grátis chegou: entra se estende a liberação
     const novo = await codigoVale(S.pid, r.bonus.codigo);
@@ -1111,6 +1166,8 @@ async function olharIndicacoes({ forcar = false } = {}) { // quem veio pelo link
 }
 function blocoIndicacao() {
   if (!temPublicos() || !S.indicacao?.codigo) return '';
+  // o link só aparece depois que o código está registrado no servidor: antes disso, alguém poderia tomar o código
+  if (!S.indicacao.ok) { registrarIndicacao().catch(() => {}); return bloco('Indique e ganhe um mês grátis', '<p class="calmo">Preparando o seu link de indicação…</p>'); }
   const ind = indCache?.indicados || [], teste = ind.filter(x => x.status === 'teste').length, pagos = ind.filter(x => x.status === 'pagou' || x.status === 'bonus').length, meses = ind.filter(x => x.status === 'bonus').length;
   if (!indCache && S.indicacao.ok) olharIndicacoes().catch(() => {});
   return bloco('Indique e ganhe um mês grátis', `<p class="calmo">Cada pessoa que assinar o Chave pelo seu link e pagar a primeira mensalidade te dá <b>um mês grátis</b>. Sem limite: indicou cinco, ganhou cinco meses.</p>
@@ -1141,6 +1198,15 @@ async function enviarAvaliacao(f) {
     mudar(() => { S.avaliacao = { nota, em: hoje(), publicar }; }, nota >= 4 ? 'Obrigado! Isso ajuda muito.' : 'Obrigado pela sinceridade. A gente vai melhorar.', false);
   } catch (e) { if (b) { b.disabled = false; b.textContent = 'Enviar'; } toast(e.message); }
 }
+let casaGuardada = null;
+function confirmarNaCasa(id, titulo, texto, botao, fn) {
+  // guarda o que está digitado no formulário da casa, pergunta, e volta para o formulário (com o link já trocado)
+  const f = $('#folha-form', dlg), valores = f ? [...f.elements].filter(e => e.name).map(e => [e.name, e.type === 'checkbox' || e.type === 'radio' ? e.checked : e.value]) : [];
+  const voltar = () => { formImovel(id); const g = $('#folha-form', dlg); if (!g) return; const usados = {}; for (const [n, v] of valores) { const els = [...g.elements].filter(e => e.name === n), i = usados[n] = (usados[n] ?? -1) + 1, e = els[i]; if (!e) continue; if (e.type === 'checkbox' || e.type === 'radio') e.checked = v; else e.value = v; } refazerLinkF(); };
+  casaGuardada = voltar;
+  folha(titulo, `<p class="calmo">${esc(texto)}</p>`, { rodape: `<footer class="folha-pe duplo"><button class="btn btn-sec" type="button" data-a="casa-voltar">Voltar</button><button class="btn" type="button" data-a="confirmar-ok">${esc(botao)}</button></footer>` });
+  confirmarFn = async () => { casaGuardada = null; await fn(); voltar(); };
+}
 function refazerLinkF() { // troca só o bloco do link no formulário da casa: o que a pessoa já digitou fica
   const el = $('#linkf-bloco', dlg); if (!el) return;
   const im = imovelPor(el.dataset.id); if (im) el.outerHTML = blocoLinkF(im);
@@ -1148,13 +1214,24 @@ function refazerLinkF() { // troca só o bloco do link no formulário da casa: o
 async function linkFNovo(id, aviso) {
   const im = imovelPor(id); if (!im || !temPublicos()) return;
   if (!liberado()) { toast('O link da faxineira é para quem assina o Chave.'); return; }
-  try { const t = await tokenLivre(); mudar(() => { im.linkF = t; }, aviso, false); refazerLinkF(); await publicarPublicos(); }
-  catch (e) { toast(e.message); } finally { refazerLinkF(); }
+  try {
+    const t = await tokenLivre(), antigo = im.linkF;
+    mudar(() => { if (antigo) tirarDoAr(antigo); im.linkF = t; }, aviso, false); refazerLinkF();
+    await publicarPublicos();
+  } catch (e) { toast(e.message); } finally { refazerLinkF(); }
+}
+async function linkFDesligar(id) {
+  const im = imovelPor(id); if (!im || !im.linkF) return;
+  const antigo = im.linkF;
+  mudar(() => { tirarDoAr(antigo); delete im.linkF; }, 'Link da faxineira desligado', false); refazerLinkF();
+  try { await publicarPublicos(); } catch (e) { toast('Desligado aqui. A página sai do ar assim que o painel conseguir falar com o servidor.'); }
 }
 /* o link de uma reserva nasce na hora em que o dono pede, e sai do ar 7 dias depois da saída */
 async function garantirLinkH(r) {
   if (r.linkH) return true;
   if (!temPublicos()) return false;
+  if (!ativa(r)) throw new Error('Esta reserva está cancelada: o link do hóspede não vale para ela.');
+  if (r.saida < addDias(hoje(), -7)) throw new Error('Esta estadia já acabou: o link do hóspede vale até 7 dias depois da saída.');
   const t = await tokenLivre();
   if (r.linkH) return true; // outro toque chegou antes
   r.linkH = t; salvar();
@@ -1224,10 +1301,14 @@ function aplicarCalendarios(lidos, avisar = false) {
     if (!imovelPor(imovel) || !(imovelPor(imovel).calendarios || []).some(x => x.id === c.id)) continue;
     const p = planoICS(eventos, imovel, c.canal, c.id);
     for (const n of p.novos) S.reservas.push(n);
-    for (const [r, ev] of p.mudaram) { r.entrada = ev.entrada; r.saida = ev.saida; const lim = limpezaDa(r); if (lim && !lim.feita) lim.data = ev.saida; }
+    for (const [r, ev] of p.mudaram) {
+      if (r.canal !== c.canal) continue; // venda de outro canal presa por engano a este calendário: a data dela não muda por causa dele
+      r.entrada = ev.entrada; r.saida = ev.saida; const lim = limpezaDa(r); if (lim && !lim.feita) lim.data = ev.saida;
+    }
     for (const [r, id] of p.ligar) { r.uid = id; r.fonte = c.id; }
-    novos += p.novos.filter(r => !r.bloqueio).length; mudaram += p.mudaram.length;
-    if (p.novos.length || p.mudaram.length) canais.add((CANAIS[c.canal] || CANAIS.outro).nome);
+    const mudouDeVerdade = p.mudaram.filter(([r]) => r.canal === c.canal).length;
+    novos += p.novos.filter(r => !r.bloqueio).length; mudaram += mudouDeVerdade;
+    if (p.novos.length || mudouDeVerdade) canais.add((CANAIS[c.canal] || CANAIS.outro).nome);
     // o que sumiu do calendário: reserva futura cancelada, bloqueio apagado
     if (!eventos.length) continue; // calendário vazio de repente: melhor não cancelar nada
     const vivos = new Set(eventos.map(ev => ev.uid || `${ev.entrada}/${ev.saida}`));
@@ -1236,8 +1317,9 @@ function aplicarCalendarios(lidos, avisar = false) {
       if (r.bloqueio) { S.reservas = S.reservas.filter(x => x.id !== r.id); continue; }
       // uma venda direta presa por engano ao calendário (painel antigo): solta, nunca cancela
       if (r.canal !== c.canal) { delete r.uid; delete r.fonte; delete r.sumiuCal; continue; }
-      // com dinheiro anotado, quem decide é o dono: fica o alerta "sumiu do calendário"
-      if ((r.recebido || 0) > 0) { if (!r.sumiuCal) { r.sumiuCal = { em: t, canal: c.canal }; sumiram++; } continue; }
+      // com dinheiro anotado na mão do dono, quem decide é ele: fica o alerta "sumiu do calendário".
+      // Airbnb e Booking: o calendário deles é quem manda, e sumir é cancelamento (o dinheiro nunca passou pelo dono)
+      if (pagoPeloHospede(r)) { if (!r.sumiuCal) { r.sumiuCal = { em: t, canal: c.canal }; sumiram++; } continue; }
       r.status = 'cancelada';
       r.obs = `${r.obs ? r.obs + '\n' : ''}Saiu do calendário do ${(CANAIS[c.canal] || CANAIS.outro).nome} em ${rotDataBR(t)}.`;
       S.tarefas = S.tarefas.filter(x => !(x.reserva === r.id && !x.feita));
@@ -1363,6 +1445,7 @@ const fechada = r => ehReserva(r) && !ehPre(r);
 const liquido = r => r2((r.total || 0) - (r.taxa || 0));
 /* Airbnb e Booking cobram o hóspede e repassam ao dono: nessas reservas não existe sinal nem saldo a cobrar do hóspede */
 const plataforma = r => r.canal === 'airbnb' || r.canal === 'booking';
+const pagoPeloHospede = r => !plataforma(r) && (r.recebido || 0) > 0; // sinal ou pagamento anotado numa reserva direta ou de outro canal
 const falta = r => (plataforma(r) ? 0 : Math.max(0, r2((r.total || 0) - (r.recebido || 0))));
 /* ---------- pré-reserva: o prazo do sinal ---------- */
 const PRAZOS_PRE = [['24', '24 horas'], ['48', '48 horas']];
@@ -1382,7 +1465,7 @@ function expirarPreReservas() {
   const agora = Date.now(), noPrazo = S.reservas.filter(r => ehPre(r) && r.prazo && r.prazo <= agora);
   if (!noPrazo.length) return false;
   // com dinheiro recebido, a pré-reserva não some: o sinal caiu, então ela vira reserva confirmada
-  const pagas = noPrazo.filter(r => (r.recebido || 0) > 0), vencidas = noPrazo.filter(r => !((r.recebido || 0) > 0));
+  const pagas = noPrazo.filter(pagoPeloHospede), vencidas = noPrazo.filter(r => !pagoPeloHospede(r));
   for (const r of pagas) virarConfirmada(r);
   for (const r of vencidas) { r.status = 'expirada'; r.expirouEm = agora; S.tarefas = S.tarefas.filter(x => !(x.reserva === r.id && !x.feita)); }
   salvar();
@@ -1431,9 +1514,10 @@ function resumoAno(ano) {
   for (let m = 1; m <= 12; m++) { const r = resumoMes(`${ano}-${pad(m)}`); bruto += r.bruto; taxas += r.taxas; desp += r.desp; }
   return { bruto: r2(bruto), taxas: r2(taxas), desp: r2(desp), lucro: r2(bruto - taxas - desp) };
 }
-function conflitoDe(r, lista = S.reservas) {
-  if (!ativa(r)) return null;
-  return lista.find(o => o.id !== r.id && ativa(o) && o.imovel === r.imovel && o.entrada < r.saida && r.entrada < o.saida) || null;
+function conflitoDe(r, lista = S.reservas) { return conflitosDe(r, lista)[0] || null; }
+function conflitosDe(r, lista = S.reservas) {
+  if (!ativa(r)) return [];
+  return lista.filter(o => o.id !== r.id && ativa(o) && o.imovel === r.imovel && o.entrada < r.saida && r.entrada < o.saida);
 }
 const vencimento = (c, ym) => `${ym}-${pad(Math.min(c.dia || 1, diasNoMes(ym)))}`;
 function statusConta(c, ym) {
@@ -1472,8 +1556,10 @@ function alertas() {
   }
   for (const r of S.reservas) {
     if (!fechada(r)) continue;
+    if (r.linkTrocadoEm && ativa(r) && r.saida >= hoje() && !(r.linkMandadoEm > r.linkTrocadoEm) && !(r.hRespEm > r.linkTrocadoEm) && !(r.linkTrocadoVisto > r.linkTrocadoEm)) out.push({ nivel: 'aviso', titulo: `O link do hóspede mudou: ${r.hospede}`, sub: `${nomeImovel(r.imovel)} · ${rotPeriodo(r.entrada, r.saida)} · o endereço anterior parou de abrir. Se você já tinha mandado, mande o novo.`, acao: 'link-hospede', id: r.id, botao: 'Ver link' });
+    if (r.hNova) out.push({ nivel: 'aviso', titulo: `Dados novos dos hóspedes: ${r.hospede}`, sub: `${nomeImovel(r.imovel)} · ${rotPeriodo(r.entrada, r.saida)} · chegaram pelo link e só valem se você aceitar`, acao: 'link-hospede', id: r.id, botao: 'Conferir' });
     const f = falta(r), d = difDias(r.entrada, t), direto = !plataforma(r);
-    if (r.sumiuCal) out.push({ nivel: 'serio', titulo: `Sumiu do calendário do ${(CANAIS[r.sumiuCal.canal] || CANAIS.outro).nome}: ${r.hospede}`, sub: `${nomeImovel(r.imovel)} · ${rotPeriodo(r.entrada, r.saida)} · tem pagamento anotado. Foi cancelada?`, acao: 'ver-reserva', id: r.id, botao: 'Ver' });
+    if (r.sumiuCal && ativa(r)) out.push({ nivel: 'serio', titulo: `Sumiu do calendário do ${(CANAIS[r.sumiuCal.canal] || CANAIS.outro).nome}: ${r.hospede}`, sub: `${nomeImovel(r.imovel)} · ${rotPeriodo(r.entrada, r.saida)} · tem pagamento anotado. Foi cancelada?`, acao: 'ver-reserva', id: r.id, botao: 'Ver' });
     if (f > 0 && r.saida < t) out.push({ nivel: 'serio', titulo: `Falta receber ${din0(f)} de ${r.hospede}`, sub: `${nomeImovel(r.imovel)} · saiu ${rotDia(r.saida).toLowerCase()}`, acao: 'pagamento', id: r.id, botao: 'Registrar' });
     else if (f > 0 && direto && d >= 0 && d <= 3) out.push({ nivel: 'serio', titulo: `Saldo pendente: ${din0(f)} de ${r.hospede}`, sub: `${nomeImovel(r.imovel)} · entra ${rotDia(r.entrada).toLowerCase()} · ${r.recebido > 0 ? `sinal de ${din0(r.recebido)} pago, falta o restante` : 'nada recebido ainda'}`, acao: 'pagamento', id: r.id, botao: 'Registrar' });
     else if (f > 0 && direto && d < 0 && r.saida >= t) out.push({ nivel: 'serio', titulo: `Saldo pendente: ${din0(f)} de ${r.hospede}`, sub: `${nomeImovel(r.imovel)} · já está na casa`, acao: 'pagamento', id: r.id, botao: 'Registrar' });
@@ -3231,7 +3317,8 @@ function refazerFolha() {
 dlg.addEventListener('click', e => { if (e.target === dlg) fechar(); });
 // o navegador avisa o fechamento um instante depois: se outra folha já abriu nesse meio-tempo (fechar e abrir em seguida, como
 // entrar e logo as boas-vindas), o aviso atrasado não pode desligar o botão da folha nova
-dlg.addEventListener('close', () => { if (dlg.open) return; document.documentElement.classList.remove('folha-aberta'); aoEnviar = null; folhaAtual = null; voltar = null; acomodarToast(); });
+let renderAoFechar = false; // algo que aparece no Início mudou dentro de uma folha: redesenha quando ela fechar
+dlg.addEventListener('close', () => { if (dlg.open) return; document.documentElement.classList.remove('folha-aberta'); aoEnviar = null; folhaAtual = null; voltar = null; acomodarToast(); if (renderAoFechar) { renderAoFechar = false; render(); } });
 /* No iPhone, "overflow: hidden" não segura a rolagem por toque: o dedo só pode rolar o miolo da folha, e só até onde ele tem conteúdo.
    Fora do miolo (ou quando ele não tem o que rolar), o arrasto é cancelado, senão a página de trás e a barra do Safari se mexem junto. */
 let toqueX = 0, toqueY = 0;
@@ -3276,13 +3363,15 @@ const inputValor = (nome, v, extra = '') => `<input name="${nome}" inputmode="de
 function blocoLinkF(im) {
   if (!im || S.exemplo) return '';
   const cab = '<p class="rot">Link da faxineira</p>';
+  if (MODO_TESTE) return `<div class="link-publico" id="linkf-bloco" data-id="${im.id}">${cab}<p class="dica">Na versão de teste não tem link da faxineira. Quem assina o Chave cria um link para quem limpa a casa: ela vê as saídas das próximas 2 semanas e marca "feita" com fotos.</p></div>`;
+  if (!temPublicos() && im.linkF && nuvem?.pausa) return `<div class="link-publico" id="linkf-bloco" data-id="${im.id}">${cab}<code>${esc(urlPublica('f', im.linkF))}</code><p class="dica">Entre de novo na conta para trocar ou desligar este link.</p></div>`;
   if (!temPublicos()) return `<div class="link-publico" id="linkf-bloco" data-id="${im.id}">${cab}<p class="dica">Com a sua conta ligada, você pode criar um link para quem limpa a casa: ela vê as saídas das próximas 2 semanas e marca "feita" com fotos.</p></div>`;
   if (!im.linkF) return `<div class="link-publico" id="linkf-bloco" data-id="${im.id}">${cab}<p class="calmo">Um link para quem limpa a casa: ela vê as saídas das próximas 2 semanas, o endereço e o seu WhatsApp, e marca "feita" com fotos. Você vê tudo aqui no painel.</p><div class="botoes"><button class="btn-mini" type="button" data-a="linkf-criar" data-id="${im.id}">${ic('mais')}Criar o link da faxineira</button></div></div>`;
   const url = urlPublica('f', im.linkF);
   return `<div class="link-publico" id="linkf-bloco" data-id="${im.id}">${cab}<p class="calmo">Mande uma vez para quem limpa a casa. Nele aparecem as saídas das próximas 2 semanas, e ela marca "feita" e manda fotos: você vê aqui no painel.</p><code>${esc(url)}</code>
     <div class="botoes"><button class="btn-mini" type="button" data-a="copiar-link" data-link="${esc(url)}">${ic('copiar')}Copiar o link</button><a class="btn-mini" href="${esc(linkWhats('', msgFaxineira(im)))}" target="_blank" rel="noopener" data-a="lic-link-livre">${ic('balao')}Mandar no WhatsApp</a></div>
-    ${pubErro ? `<p class="erro-linha">${ic('alerta')}<span>O link ainda não foi publicado: ${esc(pubErro)}</span></p>` : ''}
-    <p class="dica">Trocou de faxineira ou o link foi parar onde não devia? <button type="button" class="link" data-a="linkf-trocar" data-id="${im.id}">Trocar o link</button> (o antigo para de abrir) ou <button type="button" class="link" data-a="linkf-desligar" data-id="${im.id}">desligar</button>.</p></div>`;
+    ${naoPublicado(im.linkF) ? `<p class="erro-linha">${ic('alerta')}<span>O link ainda não foi publicado: ${esc(pubErro)}</span></p>` : ''}
+    <p class="dica">Trocou de faxineira ou o link foi parar onde não devia? <button type="button" class="link" data-a="linkf-trocar" data-id="${im.id}">Trocar o link</button> (o antigo para de abrir; as fotos que já chegaram ficam) ou <button type="button" class="link" data-a="linkf-desligar" data-id="${im.id}">desligar o link</button>.</p></div>`;
 }
 function formImovel(id) {
   if (!id && !podeNovoImovel()) { abrirMais(); return; } // a liberação cobre um número de imóveis: para ter mais, paga a diferença
@@ -3373,35 +3462,44 @@ function formReserva(id, pre = {}) {
     if (taxa > total) { erro('A taxa da plataforma está maior que o total da reserva.'); return false; }
     const dados = { imovel, hospede, fone: bloqueio ? '' : String(fd.get('fone') || '').trim(), canal: bloqueio ? 'outro' : (CANAIS[fd.get('canal')] ? fd.get('canal') : 'outro'), entrada, saida, pessoas: bloqueio ? 0 : Math.max(0, parseInt(fd.get('pessoas'), 10) || 0), total, taxa, recebido, sinal, obs: String(fd.get('obs') || '').trim(), bloqueio };
     // datas ocupadas por qualquer canal: não salva. Só passa quando as datas (e a casa) são as que já estavam guardadas nesta reserva.
-    const conf = conflitoDe({ id: r ? r.id : '', ...dados, status: 'confirmada' });
+    const confs = conflitosDe({ id: r ? r.id : '', ...dados, status: 'confirmada' });
     const mesmasDatas = r && ativa(r) && r.imovel === imovel && r.entrada === entrada && r.saida === saida;
-    const forcado = conf && f.dataset.forcar === conf.id && (conf.fonte || conf.bloqueio);
-    if (conf && !mesmasDatas && !forcado) { mostrarConflito(f, conf); return false; }
+    // "salvar mesmo assim" só vale quando todos os conflitos são fechamentos (do calendário ou bloqueio) e são os mesmos que a pessoa viu
+    const forcado = confs.length && confs.every(c => c.fonte || c.bloqueio) && f.dataset.forcar === confs.map(c => c.id).join(',');
+    if (confs.length && !mesmasDatas && !forcado) { mostrarConflito(f, confs); return false; }
     const horas = Number(fd.get('prazoH')) || 0;
+    const pagaJa = !bloqueio && !plat && recebido > 0, preVira = pagaJa && ((r && ehPre(r)) || (!r && ehPreNova));
     mudar(() => {
       if (r) {
         Object.assign(r, dados);
         if (ehPre(r) && horas) { r.prazo = Date.now() + horas * 36e5; r.preH = horas; }
+        if (preVira) virarConfirmada(r); // o sinal já caiu: a pré-reserva vira reserva
         const lim = limpezaDa(r);
         if (lim && !lim.feita) { lim.data = saida; lim.imovel = imovel; lim.titulo = `Limpeza depois de ${hospede}`; }
       } else {
-        const nova = { id: uid(), ...dados, status: ehPreNova ? 'pre' : 'confirmada', chkE: {}, chkS: {}, msgs: [], criada: hoje() };
-        if (ehPreNova) { const h = horas || 24; nova.prazo = Date.now() + h * 36e5; nova.preH = h; if (fd.get('limpeza')) nova.limpezaDepois = true; }
+        const nova = { id: uid(), ...dados, status: ehPreNova && !preVira ? 'pre' : 'confirmada', chkE: {}, chkS: {}, msgs: [], criada: hoje() };
+        if (ehPreNova && !preVira) { const h = horas || 24; nova.prazo = Date.now() + h * 36e5; nova.preH = h; if (fd.get('limpeza')) nova.limpezaDepois = true; }
         S.reservas.push(nova);
-        if (!bloqueio && !ehPreNova && fd.get('limpeza')) criarLimpeza(nova);
+        if (!bloqueio && (!ehPreNova || preVira) && fd.get('limpeza')) criarLimpeza(nova);
       }
       if (ui.aba === 'calendario' && mesDe(entrada) !== ui.mes) { ui.mes = mesDe(entrada); ui.calScroll = null; }
-    }, r ? (ehPre(r) ? 'Pré-reserva atualizada' : 'Reserva atualizada') : bloqueio ? 'Datas bloqueadas' : ehPreNova ? `Pré-reserva anotada. As datas estão seguras por ${horas || 24} horas.` : 'Reserva anotada');
+    }, preVira ? 'O sinal já caiu: a pré-reserva virou reserva confirmada' : r ? (ehPre(r) ? 'Pré-reserva atualizada' : 'Reserva atualizada') : bloqueio ? 'Datas bloqueadas' : ehPreNova ? `Pré-reserva anotada. As datas estão seguras por ${horas || 24} horas.` : 'Reserva anotada');
     if (!r && ehPreNova) { const nova = S.reservas[S.reservas.length - 1]; if (nova && ehPre(nova)) setTimeout(() => verReserva(nova.id), 50); } // já abre a reserva: o próximo passo é cobrar o sinal
   } });
   atualizarFormReserva($('#folha-form'));
 }
 /* a caixa do conflito: diz quem está nas datas e leva até a reserva */
-function mostrarConflito(f, conf) {
+function mostrarConflito(f, confs) {
   const cx = $('#res-conflito', f); if (!cx) return;
-  cx.innerHTML = `<p><b>Essas datas já estão ocupadas.</b> Batem com ${esc(quemOcupa(conf))}. Escolha outras datas ou mexa na outra reserva primeiro.</p><button class="btn-mini" type="button" data-a="ver-reserva" data-id="${conf.id}">${ic('dir')}Ver ${conf.bloqueio ? 'o bloqueio' : ehPre(conf) ? 'a pré-reserva' : 'a reserva'} de ${esc(conf.hospede)}</button>`;
+  confs = [].concat(confs); const conf = confs[0];
+  const outras = confs.length > 1 ? ` e com mais ${plural(confs.length - 1, 'reserva', 'reservas')} (${esc(lista(confs.slice(1).map(c => c.hospede)))})` : '';
+  cx.innerHTML = `<p><b>Essas datas já estão ocupadas.</b> Batem com ${esc(quemOcupa(conf))}${outras}. Escolha outras datas ou mexa na outra reserva primeiro.</p><button class="btn-mini" type="button" data-a="ver-reserva" data-id="${conf.id}">${ic('dir')}Ver ${conf.bloqueio ? 'o bloqueio' : ehPre(conf) ? 'a pré-reserva' : 'a reserva'} de ${esc(conf.hospede)}</button>`;
   // fechou as datas à mão no Airbnb ou no Booking por causa desta venda: o calendário trouxe o fechamento como reserva
-  if (conf.fonte || conf.bloqueio) cx.insertAdjacentHTML('beforeend', `<p class="dica">Se ${conf.bloqueio ? 'esse bloqueio' : 'essa reserva'} é só o fechamento que você fez à mão ${conf.fonte ? `no ${esc(canalDe(conf).nome)}` : ''} por causa desta venda, salve mesmo assim: as duas ficam no painel e você apaga a outra quando quiser.</p><button class="btn-mini" type="button" data-a="res-forcar" data-id="${conf.id}">Salvar mesmo assim</button>`);
+  if (confs.every(c => c.fonte || c.bloqueio)) {
+    const onde = conf.fonte ? ` no ${esc(canalDe(conf).nome)}` : '';
+    const isso = confs.length > 1 ? 'esses fechamentos são' : conf.bloqueio ? 'esse bloqueio é' : 'essa reserva é';
+    cx.insertAdjacentHTML('beforeend', `<p class="dica">Se ${isso} só o fechamento que você fez à mão${onde} por causa desta venda, salve mesmo assim: as duas ficam no painel. Um fechamento que veio do calendário continua aparecendo enquanto as datas estiverem fechadas lá.</p><button class="btn-mini" type="button" data-a="res-forcar" data-id="${esc(confs.map(c => c.id).join(','))}">Salvar mesmo assim</button>`);
+  }
   cx.hidden = false; cx.scrollIntoView({ block: 'nearest' });
 }
 function atualizarFormReserva(f, alvo) {
@@ -3481,7 +3579,7 @@ function verReserva(id) {
   folha(esc(r.hospede), `
     <div class="det-topo">${pillCanal(r)}${tagPagamento(r)}${voltou ? `<span class="tag tag-ok">${ic('estrela')}Já voltou</span>` : ''}<span class="det-sit">${situacao(r)}</span></div>
     ${conf ? `<p class="det-linha falta">${ic('alerta')}<span>Datas em conflito com ${esc(quemOcupa(conf))}.</span></p>` : ''}
-    ${r.sumiuCal ? `<p class="det-linha falta">${ic('alerta')}<span>Sumiu do calendário do ${esc((CANAIS[r.sumiuCal.canal] || CANAIS.outro).nome)} em ${rotDataBR(r.sumiuCal.em)}. Como tem pagamento anotado, o painel não cancelou sozinho. Se foi cancelada, toque em Editar e cancele; se não, <button type="button" class="link" data-a="sumiu-manter" data-id="${r.id}">mantenha a reserva</button>.</span></p>` : ''}
+    ${r.sumiuCal && ativa(r) ? `<p class="det-linha falta">${ic('alerta')}<span>Sumiu do calendário do ${esc((CANAIS[r.sumiuCal.canal] || CANAIS.outro).nome)} em ${rotDataBR(r.sumiuCal.em)}. Como tem pagamento anotado, o painel não cancelou sozinho. Se foi cancelada, toque em <b>Cancelar reserva</b>, lá embaixo; se não, <button type="button" class="link" data-a="sumiu-manter" data-id="${r.id}">mantenha a reserva</button>.</span></p>` : ''}
     ${preCaixa}
     <dl class="fatos">
       ${fato('Imóvel', esc(im.nome || 'Imóvel apagado'))}
@@ -3503,7 +3601,7 @@ function verReserva(id) {
 function cancelarReserva(r) {
   const eraPre = ehPre(r), pago = !plataforma(r) && r.recebido > 0 ? r.recebido : 0, id = r.id;
   const fazer = retido => {
-    mudar(() => { r.status = 'cancelada'; r.canceladaEm = hoje(); if (retido > 0) r.retido = retido; else delete r.retido; S.tarefas = S.tarefas.filter(x => !(x.reserva === r.id && !x.feita)); },
+    mudar(() => { r.status = 'cancelada'; r.canceladaEm = hoje(); delete r.sumiuCal; if (retido > 0) r.retido = retido; else delete r.retido; S.tarefas = S.tarefas.filter(x => !(x.reserva === r.id && !x.feita)); },
       `${eraPre ? 'Pré-reserva cancelada' : 'Reserva cancelada'}. As datas ficaram livres.${retido > 0 ? ` ${din0(retido)} continuam no financeiro.` : ''}`);
     fechar(); setTimeout(() => verReserva(id), 0);
   };
@@ -3550,6 +3648,8 @@ function formPagamento(id) {
   folha('Pagamento da reserva', `
     <dl class="conta-res"><div><dt>${esc(r.hospede)}</dt><dd>${din(r.total)}</dd></div><div><dt>Já recebido</dt><dd id="pg-ja">${din(r.recebido)}</dd></div><div class="forte"><dt>Falta receber</dt><dd id="pg-falta">${din(falta(r))}</dd></div></dl>
     ${campo('Recebido até agora (R$)', inputValor('recebido', r.recebido || 0), 'some tudo o que já caiu, mesmo que seja parte. As caixinhas abaixo preenchem sozinhas.')}
+    <p class="erro-linha" id="pg-aviso" hidden>${ic('alerta')}<span>Passou do total da reserva (${din(r.total)}).</span></p>
+    ${r.status === 'expirada' ? `<p class="dica">O prazo desta pré-reserva acabou. Se o sinal caiu, registre aqui: ela volta a valer, se as datas ainda estiverem livres.</p>` : ''}
     <h3 class="folha-sub">Sinal</h3>
     <div class="linha2">${campo('Valor do sinal (R$)', inputValor('sinal', sinal, sinal ? '' : 'autofocus'))}${campo('Recebido em', data('sinalEm', r.sinalEm || (sinalPago ? '' : ''), sinalPago ? '' : 'disabled'))}</div>
     <label class="marcar"><input type="checkbox" name="sinalOk" ${sinalPago ? 'checked' : ''}><span>Sinal recebido</span></label>
@@ -3563,29 +3663,56 @@ function formPagamento(id) {
     <fieldset class="campo"><legend>Situação da caução</legend><div class="chips">${radios('caucaoSit', [['', 'Não pedi'], ['combinada', 'Combinada, ainda não recebi'], ['em-maos', 'Está comigo'], ['devolvida', 'Devolvida'], ['retida', 'Ficou comigo']], r.caucaoSit || (r.caucao > 0 ? 'combinada' : ''), 'chip')}</div></fieldset>`,
   { attrs: `data-form="pagamento" data-id="${r.id}"`, enviar: fd => {
     const t = r.total, s = Math.min(t, valorOu0(fd.get('sinal')));
-    const sinalEm = fd.get('sinalOk') ? (ehData(fd.get('sinalEm')) ? fd.get('sinalEm') : hoje()) : '';
-    const saldoEm = fd.get('saldoOk') ? (ehData(fd.get('saldoEm')) ? fd.get('saldoEm') : hoje()) : '';
-    const recebido = Math.min(t, r2(valorOu0(fd.get('recebido')))); // o que está no campo: o pagamento parcial não some
+    const digitado = r2(valorOu0(fd.get('recebido'))); // o que está no campo: o pagamento parcial não some
+    if (digitado > t) { erro(`O recebido passou do total da reserva (${din(t)}). Confira o valor.`); return false; }
+    let recebido = digitado;
+    if (fd.get('saldoOk')) recebido = t;
+    else if (fd.get('sinalOk')) { if (!(s > 0) && !(recebido > 0)) { erro('Escreva o valor do sinal que caiu.'); return false; } recebido = Math.max(recebido, s); }
+    // as datas acompanham o dinheiro: sinal "recebido" só com o sinal no recebido, restante só com tudo pago
+    const dataOu = n => (ehData(fd.get(n)) ? fd.get(n) : (n === 'sinalEm' ? r.sinalEm : r.saldoEm) || hoje());
+    const sinalEm = recebido > 0 && (fd.get('sinalOk') || (s > 0 && recebido >= s)) ? dataOu('sinalEm') : '';
+    const saldoEm = recebido >= t ? dataOu('saldoEm') : '';
+    const vencida = r.status === 'expirada' && pagoPeloHospede({ ...r, recebido });
+    if (vencida) { const c = conflitoDe({ ...r, status: 'confirmada' }); if (c) { erro(`O prazo desta pré-reserva acabou e as datas já estão com ${quemOcupa(c)}. Mude as datas ou fale com o hóspede antes de registrar o sinal.`); return false; } }
     const caucao = valorOu0(fd.get('caucao')), sit = caucao > 0 ? (['combinada', 'em-maos', 'devolvida', 'retida'].includes(fd.get('caucaoSit')) ? fd.get('caucaoSit') : 'combinada') : '';
     if (sit && !ehData(fd.get('caucaoEm') || hoje())) { erro('Confira a data da caução.'); return false; }
-    const confirma = ehPre(r) && recebido > 0;
+    const confirma = (ehPre(r) || vencida) && pagoPeloHospede({ ...r, recebido });
     mudar(() => {
       r.sinal = s; r.sinalEm = sinalEm; r.saldoEm = saldoEm; r.recebido = recebido;
       r.caucao = caucao; r.caucaoSit = sit; r.caucaoEm = sit ? (ehData(fd.get('caucaoEm')) ? fd.get('caucaoEm') : hoje()) : '';
       if (confirma) virarConfirmada(r); // o sinal caiu: a pré-reserva vira reserva e as datas não liberam mais
-    }, confirma ? 'Sinal registrado e reserva confirmada' : recebido >= t ? 'Reserva paga' : sinalEm ? 'Sinal registrado' : 'Pagamento guardado');
+    }, confirma ? 'Sinal registrado e reserva confirmada' : recebido >= t ? 'Reserva paga' : sinalEm ? 'Sinal registrado' : recebido > 0 ? `Pagamento guardado: ${din(recebido)} recebidos` : 'Pagamento guardado');
   } });
 }
 /* o pagamento por dentro: marcou "recebido", a data de hoje entra sozinha; o que falta se recalcula na hora */
 function atualizarFormPagamento(f, alvo) {
   const el = f.elements, r = reservaPor(f.dataset.id); if (!r) return;
-  const s = Math.min(r.total, valorOu0(el.sinal.value));
-  for (const [cx, dt] of [[el.sinalOk, el.sinalEm], [el.saldoOk, el.saldoEm]]) { dt.disabled = !cx.checked; if (alvo === cx) dt.value = cx.checked ? (dt.value || hoje()) : ''; }
-  // marcar ou desmarcar uma caixinha preenche o "recebido até agora"; digitar no campo vale como está
-  if (alvo === el.sinalOk || alvo === el.saldoOk) el.recebido.value = numCampo(r2(el.saldoOk.checked ? r.total : el.sinalOk.checked ? Math.max(s, Math.min(r.total, valorOu0(el.recebido.value))) : 0));
-  const recebido = Math.min(r.total, r2(valorOu0(el.recebido.value)));
-  $('#pg-resto', f).textContent = din(Math.max(0, r2(r.total - s)));
-  $('#pg-ja', f).textContent = din(recebido); $('#pg-falta', f).textContent = din(Math.max(0, r2(r.total - recebido)));
+  const t = r.total, s = Math.min(t, valorOu0(el.sinal.value)), campo = () => r2(valorOu0(el.recebido.value));
+  const pos = v => { el.recebido.value = numCampo(r2(Math.max(0, Math.min(t, v)))); };
+  // a caixinha mudou: o campo acompanha, e desmarcar volta ao que estava antes de marcar
+  if (alvo === el.saldoOk) {
+    if (el.saldoOk.checked) { f.dataset.antesSaldo = String(campo()); pos(t); }
+    else pos(f.dataset.antesSaldo != null && f.dataset.antesSaldo !== '' ? Number(f.dataset.antesSaldo) : el.sinalOk.checked ? s : 0);
+    f.dataset.antesSaldo = el.saldoOk.checked ? f.dataset.antesSaldo : '';
+  }
+  if (alvo === el.sinalOk && !el.saldoOk.checked) {
+    if (el.sinalOk.checked) { const v = campo(); f.dataset.antesSinal = String(v); if (v <= s) { pos(s); f.dataset.segue = '1'; } } // o campo passa a seguir o valor do sinal
+    else { pos(f.dataset.antesSinal != null && f.dataset.antesSinal !== '' ? Number(f.dataset.antesSinal) : Math.max(0, campo() - s)); f.dataset.antesSinal = ''; f.dataset.segue = ''; }
+  }
+  // mudou o valor do sinal com a caixinha marcada: o recebido acompanha (se foi a caixinha que preencheu)
+  if (alvo === el.sinal && el.sinalOk.checked && !el.saldoOk.checked && f.dataset.segue === '1') pos(s);
+  // digitou no recebido: as caixinhas passam a mostrar o que o número diz
+  if (alvo === el.recebido) {
+    f.dataset.segue = ''; f.dataset.antesSinal = ''; f.dataset.antesSaldo = '';
+    const v = campo();
+    el.saldoOk.checked = t > 0 && v >= t;
+    if (s > 0) el.sinalOk.checked = v >= s;
+  }
+  for (const [cx, dt] of [[el.sinalOk, el.sinalEm], [el.saldoOk, el.saldoEm]]) { dt.disabled = !cx.checked; if (cx.checked && !dt.value) dt.value = hoje(); }
+  const recebido = Math.min(t, campo());
+  $('#pg-resto', f).textContent = din(Math.max(0, r2(t - s)));
+  $('#pg-ja', f).textContent = din(recebido); $('#pg-falta', f).textContent = din(Math.max(0, r2(t - recebido)));
+  const aviso = $('#pg-aviso', f); if (aviso) aviso.hidden = !(campo() > t);
 }
 /* hóspedes da reserva: quem é o responsável e quem vem junto, com documento, para a portaria e o contrato */
 function formHospedesDoc(id) {
@@ -3641,21 +3768,26 @@ function verPortaria(id) {
 function folhaLinkHospede(id) {
   const r = reservaPor(id); if (!r || r.bloqueio) return;
   if (S.exemplo) { toast('No exemplo não dá para criar o link. No seu painel, cada reserva tem o seu.'); return; }
+  if (MODO_TESTE) { toast('Na versão de teste não tem link do hóspede. Quem assina o Chave manda um link para cada reserva.'); return; }
   if (!temPublicos()) { toast(nuvem?.pausa ? 'Entre de novo na conta para criar o link.' : 'O link precisa da sua conta.'); return; }
   if (!liberado()) { toast('O link do hóspede é para quem assina o Chave.'); return; }
   if (!r.linkH) {
-    folha('Link do hóspede', '<p class="calmo">Criando o link…</p>', { rodape: `<footer class="folha-pe"><button class="btn btn-sec largo" type="button" data-a="ver-reserva" data-id="${r.id}">Voltar para a reserva</button></footer>` });
-    garantirLinkH(r).then(ok => { if (ok && dlg.open && $('#folha-t', dlg)?.textContent === 'Link do hóspede') folhaLinkHospede(id); })
-      .catch(e => { const c = $('.folha-corpo', dlg) || dlg; const p = c.querySelector('p.calmo'); if (p) p.textContent = e.message; });
+    folha('Link do hóspede', '<p class="calmo" id="link-criando">Criando o link…</p>', { rodape: `<footer class="folha-pe"><button class="btn btn-sec largo" type="button" data-a="ver-reserva" data-id="${r.id}">Voltar para a reserva</button></footer>` });
+    const aqui = () => dlg.open && $('#folha-t', dlg)?.textContent === 'Link do hóspede' && $('#link-criando', dlg);
+    const falhou = msg => { const el = aqui(); if (el) el.innerHTML = `${esc(msg)} <button type="button" class="link" data-a="link-hospede" data-id="${r.id}">Tentar de novo</button>`; };
+    garantirLinkH(r).then(ok => { if (!aqui()) return; if (ok) folhaLinkHospede(id); else falhou('Não deu para criar o link agora.'); })
+      .catch(e => falhou(e.message || 'Não deu para criar o link agora.'));
     return;
   }
+  if (r.linkTrocadoEm && !(r.linkTrocadoVisto > r.linkTrocadoEm)) { r.linkTrocadoVisto = Date.now(); salvar(); renderAoFechar = true; } // viu o aviso: sai do Início (a linha vermelha fica aqui até mandar)
   const im = imovelPor(r.imovel) || {}, url = urlPublica('h', r.linkH), acs = (r.acompanhantes || []).filter(a => a.nome || a.doc);
   const falta = [!im.endereco ? 'o endereço' : '', !im.wifi && !im.wifiSenha ? 'o Wi-Fi' : '', !im.regras ? 'as regras da casa' : ''].filter(Boolean);
   folha('Link do hóspede', `<p class="calmo">Mande este link para ${esc(comoChamar(r.hospede))}. Nele ${esc(comoChamar(r.hospede))} preenche o nome, o documento e os acompanhantes, e vê o endereço, o Wi-Fi e as regras da casa. O que for preenchido entra sozinho aqui, no contrato e na lista da portaria.</p>
     <div class="link-publico"><code>${esc(url)}</code><div class="botoes"><button class="btn-mini" type="button" data-a="copiar-link" data-link="${esc(url)}">${ic('copiar')}Copiar o link</button><button class="btn-mini" type="button" data-a="msg-link" data-id="${r.id}">${ic('balao')}Mandar no WhatsApp</button></div></div>
-    ${r.hRespEm ? `<p class="ok-linha">${ic('check')}<span>Preenchido ${quando(r.hRespEm)}: ${esc(r.hospede)}${r.doc ? ` (${esc(r.doc)})` : ''}${acs.length ? ` e ${plural(acs.length, 'acompanhante', 'acompanhantes')}` : ''}${r.chegada ? ` · chega por volta das ${esc(r.chegada)}` : ''}.</span></p>` : '<p class="dica">Ainda não preenchido. Quando preencher, aparece aqui e na lista da portaria.</p>'}
+    ${r.linkTrocadoEm && !(r.hRespEm > r.linkTrocadoEm) && !(r.linkMandadoEm > r.linkTrocadoEm) ? `<p class="erro-linha">${ic('alerta')}<span>Este link é novo: o endereço anterior parou de abrir. Se você já tinha mandado para ${esc(comoChamar(r.hospede))}, mande este.</span></p>` : ''}
+    ${r.hRespEm ? `<p class="ok-linha">${ic('check')}<span>Preenchido ${quando(r.hAplicadoEm || r.hRespEm)}: ${esc(r.hospede)}${r.doc ? ` (${esc(r.doc)})` : ''}${acs.length ? ` e ${plural(acs.length, 'acompanhante', 'acompanhantes')}` : ''}${r.chegada ? ` · chega por volta das ${esc(r.chegada)}` : ''}.</span></p>` : '<p class="dica">Ainda não preenchido. Quando preencher, aparece aqui e na lista da portaria.</p>'}
     ${r.hNova ? blocoDadosNovos(r) : ''}
-    ${pubErro ? `<p class="erro-linha">${ic('alerta')}<span>O link ainda não foi publicado: ${esc(pubErro)}</span></p>` : ''}
+    ${naoPublicado(r.linkH) ? `<p class="erro-linha">${ic('alerta')}<span>O link ainda não foi publicado: ${esc(pubErro)}</span></p>` : ''}
     ${falta.length ? `<p class="dica">Para a página ficar completa, cadastre ${esc(lista(falta))} em Ajustes › ${esc(im.nome || 'imóvel')}.</p>` : ''}
     <p class="dica">O link vale até 7 dias depois da saída. Quem abre o link não vê os documentos já enviados: para corrigir, o hóspede preenche de novo, e você confere aqui antes de valer.</p>`,
   { refazer: () => folhaLinkHospede(id), rodape: `<footer class="folha-pe"><button class="btn btn-sec largo" type="button" data-a="ver-reserva" data-id="${r.id}">Voltar para a reserva</button></footer>` });
@@ -4473,9 +4605,11 @@ function iniciarNuvem() {
     if (nuvem && !sinc.rodando && Date.now() - (nuvem.ultimo || 0) > 50 * 1000) sincronizar();
     atualizarCalendarios().catch(() => {});
     if (nuvem) pedirResumoIA();
+    olharVersao().catch(() => {}); // aba que fica aberta o dia todo também fica sabendo da versão nova (no máximo a cada 15 min)
   }, 60 * 1000);
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState !== 'visible' || !pronto) return;
+    olharVersao().catch(() => {});
     if (!nuvem) { expirarPreReservas(); atualizarCalendarios().catch(() => {}); return; }
     sincronizar().finally(() => expirarPreReservas()).then(() => { atualizarCalendarios().catch(() => {}); pedirResumoIA(); });
   });
@@ -4605,6 +4739,7 @@ const ACOES = {
   'excluir-reserva': b => {
     const r = reservaPor(idDe(b)); if (!r) return;
     excluirCom(r.bloqueio ? 'Excluir este bloqueio?' : `Excluir a reserva de ${esc(r.hospede)}?`, r.bloqueio ? 'As datas voltam a ficar livres.' : 'Ela sai do calendário e do financeiro. Para guardar o histórico, prefira cancelar.', () => {
+      tirarDoAr(r.linkH);
       S.reservas = S.reservas.filter(x => x.id !== r.id);
       S.tarefas = S.tarefas.filter(x => !(x.reserva === r.id && !x.feita));
     }, r.bloqueio ? 'Bloqueio excluído' : 'Reserva excluída');
@@ -4618,13 +4753,18 @@ const ACOES = {
     }
     const eraPre = ehPre(r);
     if (cancelar) { cancelarReserva(r); return; } // cancelar pergunta antes (e o que fazer com o que já foi pago)
-    mudar(() => { r.status = 'confirmada'; delete r.retido; delete r.canceladaEm; if (r.limpezaDepois) { delete r.limpezaDepois; if (!limpezaDa(r)) criarLimpeza(r); } }, eraPre ? 'Reserva reativada' : 'Reserva reativada');
+    mudar(() => { r.status = 'confirmada'; delete r.retido; delete r.canceladaEm; delete r.sumiuCal; if (r.limpezaDepois) { delete r.limpezaDepois; if (!limpezaDa(r)) criarLimpeza(r); } }, eraPre ? 'Reserva reativada' : 'Reserva reativada');
     refazerFolha();
   },
   'cobrar-pre': b => abrirDentro(() => formMensagem(idDe(b), 'pre')),
   'confirmar-pre': b => confirmarPre(idDe(b)),
   'res-forcar': b => { const f = b.closest('form[data-form="reserva"]'); if (!f) return; f.dataset.forcar = idDe(b); f.requestSubmit(); },
-  'sumiu-manter': b => { const r = reservaPor(idDe(b)); if (!r) return; mudar(() => { delete r.sumiuCal; delete r.uid; delete r.fonte; }, 'A reserva fica. O calendário não mexe mais nela.', false); refazerFolha(); },
+  'sumiu-manter': b => {
+    const r = reservaPor(idDe(b)); if (!r || !ativa(r)) return;
+    const lugar = r.sumiuCal && r.sumiuCal.canal === r.canal ? (CANAIS[r.canal] || CANAIS.outro).nome : '';
+    mudar(() => { delete r.sumiuCal; delete r.uid; delete r.fonte; }, lugar ? `A reserva fica. Confira se as datas continuam fechadas no ${lugar}: lá ela não aparece mais.` : 'A reserva fica. O calendário não mexe mais nela.', false);
+    refazerFolha();
+  },
   'hospedes-doc': b => formHospedesDoc(idDe(b)),
   'mais-acompanhante': b => {
     const cx = $('#acs', b.closest('form')); if (!cx || cx.children.length >= 20) return;
@@ -4635,11 +4775,12 @@ const ACOES = {
   portaria: b => verPortaria(idDe(b)),
   'link-hospede': b => folhaLinkHospede(idDe(b)),
   'linkf-criar': async b => linkFNovo(idDe(b), 'Link da faxineira criado'),
-  'linkf-trocar': async b => linkFNovo(idDe(b), 'Link trocado: o antigo não abre mais'),
-  'linkf-desligar': b => { const im = imovelPor(idDe(b)); if (!im || !im.linkF) return; mudar(() => { delete im.linkF; }, 'Link da faxineira desligado', false); refazerLinkF(); publicarPublicos().catch(() => {}); },
+  'linkf-trocar': b => { const id = idDe(b), im = imovelPor(id); if (!im || !im.linkF) return; confirmarNaCasa(id, 'Trocar o link da faxineira?', 'O link de agora para de abrir na hora: quem tem ele não vê mais as saídas. As fotos que já chegaram continuam aqui no painel. Depois, mande o link novo para quem limpa a casa.', 'Trocar o link', () => linkFNovo(id, 'Link trocado: o antigo não abre mais')); },
+  'linkf-desligar': b => { const id = idDe(b), im = imovelPor(id); if (!im || !im.linkF) return; confirmarNaCasa(id, 'Desligar o link da faxineira?', 'O link para de abrir na hora. As fotos que já chegaram continuam aqui no painel. Dá para criar outro quando quiser.', 'Desligar', () => linkFDesligar(id)); },
+  'casa-voltar': () => { const f = casaGuardada; casaGuardada = null; if (f) f(); },
   'h-aceitar': b => { const r = reservaPor(idDe(b)); if (!r || !r.hNova) return; mudar(() => aplicarResposta(r, r.hNova), 'Dados dos hóspedes atualizados', false); refazerFolha(); },
   'h-recusar': b => { const r = reservaPor(idDe(b)); if (!r || !r.hNova) return; mudar(() => { delete r.hNova; }, 'Ficaram os dados de antes', false); refazerFolha(); },
-  'msg-link': async b => { const r = reservaPor(idDe(b)); if (!r) return; try { await garantirLinkH(r); } catch (e) { toast(e.message); } formMensagem(r.id, 'link'); },
+  'msg-link': async b => { const r = reservaPor(idDe(b)); if (!r) return; try { await garantirLinkH(r); } catch (e) { toast(e.message); return; } if (r.linkH) { r.linkMandadoEm = Date.now(); salvar(); } formMensagem(r.id, 'link'); },
   'ver-fotos': b => { verFotos(idDe(b)); },
   'respostas-buscar': () => { buscarRespostas({ forcar: true }).then(() => toast('Conferido.')).catch(e => toast(e.message)); },
   'ind-atualizar': b => { b.disabled = true; olharIndicacoes({ forcar: true }).catch(e => toast(e.message)).finally(() => { b.disabled = false; }); },
@@ -4710,6 +4851,7 @@ const ACOES = {
     const im = imovelPor(idDe(b)); if (!im) return;
     const n = S.reservas.filter(r => r.imovel === im.id).length;
     excluirCom(`Excluir ${esc(im.nome)}?`, n ? `Junto vão ${plural(n, 'reserva', 'reservas')}, as tarefas, as despesas e as contas deste imóvel.` : 'O imóvel sai do painel.', () => {
+      tirarDoAr(im.linkF, ...S.reservas.filter(x => x.imovel === im.id).map(x => x.linkH));
       S.imoveis = S.imoveis.filter(x => x.id !== im.id);
       for (const k of ['reservas', 'tarefas', 'despesas', 'contas', 'epocas']) S[k] = S[k].filter(x => x.imovel !== im.id);
     }, 'Imóvel excluído');
@@ -4745,7 +4887,9 @@ const ACOES = {
     } catch (e) { toast(e.message); b.disabled = false; }
   },
   'sem-plataformas': () => mudar(() => { S.perfil.semCal = true; }, 'Combinado. Para ligar depois, vá em Ajustes.'),
-  'copiar-link': b => copiar(b.dataset.link, 'Link copiado'),
+  'recarregar': () => location.reload(),
+  'versao-fechar': () => { $('#versao-nova')?.remove(); versaoNova = false; versaoVista = Date.now(); }, // continua na versão de agora; o aviso volta em 15 min
+  'copiar-link': b => { const r = S.reservas.find(x => x.linkH && b.dataset.link?.endsWith(x.linkH)); if (r) { r.linkMandadoEm = Date.now(); salvar(); } copiar(b.dataset.link, 'Link copiado'); },
 
   'criar-conta': () => (codigoLigado() && !nuvem?.codigo ? formEntrar() : formCriarConta(nuvem?.codigo ? { migrar: true } : {})),
   'criar-conta-inicio': () => (codigoLigado() ? formEntrar({ inicio: true }) : formCriarConta({ inicio: true })),

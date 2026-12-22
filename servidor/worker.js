@@ -31,7 +31,9 @@
  *   POST   /ia                       { fatos }   headers x-cofre-id, x-cofre-auth, x-painel e x-licenca (só para quem assina: veja assinante())
  *   POST   /assistente               { pergunta, historico, fatos }   mesmos headers: conversa com a Assistente (IA especialista em temporada)
  *   POST   /cofre/:id/publicos       { novos }   header x-cofre-auth, x-painel e x-licenca: endereços novos de link, sorteados aqui
- *   PUT    /cofre/:id/publicos       { tokens, hashes, publicos }   mesmos headers: o que os links do hóspede e da faxineira mostram
+ *   PUT    /cofre/:id/publicos       { tokens, hashes, publicos, remover }   mesmos headers: o que os links do hóspede e da faxineira mostram;
+ *                                     um link só sai do ar por remover (ou pela data), nunca por faltar na lista
+ *   GET    /cofre/:id/respostas?v=N  o que os hóspedes e a faxineira mandaram ({ igual: true } se nada mudou)
  *   POST   /pagar                    { pid, modo, q, plano, licenca, volta }  →  { pedido, url, valor }
  *   POST   /mp/aviso                 aviso do Mercado Pago (webhook)
  *   GET    /liberacao?pedido=ID      →  { situacao: 'aberto' | 'recusado' | 'pago', codigo }
@@ -71,7 +73,8 @@ const hoje = () => new Date(Date.now() - 3 * 3600 * 1000).toISOString().slice(0,
 const ehId = s => /^[a-f0-9]{32}$/.test(s || '');
 const ehToken = s => /^[A-Za-z0-9_-]{16,64}$/.test(s || '');
 const tokenNovo = () => btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(16)))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
-const PUBLICOS_MAX = 150, CUNHADOS_MAX = 60, FOTOS_SAIDAS = 20; // links abertos por conta; links sorteados à espera de uso; limpezas com foto guardada
+const PUBLICOS_MAX = 150, CUNHADOS_MAX = 200, FOTOS_SAIDAS = 20; // links abertos por conta; links sorteados à espera de uso; limpezas com foto guardada
+const RETIRADO_DIAS = 90, LEGADO_MAX = 60; // link tirado do ar: as fotos e a resposta ficam 90 dias para o dono; o painel antigo manda até 60 páginas
 const ehData = s => /^\d{4}-\d{2}-\d{2}$/.test(s || '');
 
 /* a conta não deixou entrar: não existe (404), descansando por senha errada (429, com "trava") ou senha errada (403) */
@@ -237,6 +240,19 @@ export class Cofre extends DurableObject {
 
   /* pagamento automático: um pedido (ou um painel) guarda poucos campos soltos */
   async guardar(campos) { await this.ctx.storage.put(campos); return true; }
+  async marcarUmaVez(chave) { if (await this.ctx.storage.get(chave)) return false; await this.ctx.storage.put(chave, Date.now()); return true; }
+  /* o mês grátis na liberação do painel: lê e grava de uma vez, para dois meses ao mesmo tempo não virarem um só */
+  async somarMesBonus(baseAte, baseN) {
+    const ate0 = (await this.ctx.storage.get('ate')) || baseAte, n = Number(await this.ctx.storage.get('n')) || baseN;
+    if (!ate0 || !n) return null;
+    const d = new Date(Date.now() - 3 * 3600 * 1000).toISOString().slice(0, 10), inicio = ate0 > d ? ate0 : d;
+    const ate = maisMeses(inicio, 1);
+    await this.ctx.storage.put({ ate, n, bonusEm: Date.now() });
+    return { inicio, ate, n };
+  }
+  async tirarBonusPendente() { const f = (await this.ctx.storage.get('bonusPendentes')) || []; if (!f.length) return null; await this.ctx.storage.put('bonusPendentes', f.slice(1)); return f[0]; }
+  async devolverBonusPendente(b) { const f = (await this.ctx.storage.get('bonusPendentes')) || []; if (!f.some(x => x.pid === b.pid)) await this.ctx.storage.put('bonusPendentes', [b, ...f].slice(0, 24)); }
+  async guardarBonusPendente(b) { const f = ((await this.ctx.storage.get('bonusPendentes')) || []).filter(x => x.pid !== b.pid); await this.ctx.storage.put('bonusPendentes', [...f, b].slice(-24)); }
   /* uma cobrança aprovada da assinatura soma um período ao fim da mensalidade, e só uma vez por cobrança. Tudo numa chamada só,
      para duas conferências ao mesmo tempo nunca contarem a mesma cobrança duas vezes. */
   async somarPeriodo(idPag, meses, dia) {
@@ -285,54 +301,93 @@ export class Cofre extends DurableObject {
   async cunharPublicos(auth, n, ap) { // links novos só nascem aqui: o endereço é sorteado pelo servidor, ninguém escolhe o texto
     const s = await this._situacao(auth, ap);
     if (s !== 'ok') return recusa(s);
+    // cada endereço sorteado vale 60 dias (o aparelho usa os de até 30): nenhum é descartado antes, para nunca virar link que não abre
     const agora = Date.now(), livres = ((await this.ctx.storage.get('cunhados')) || []).filter(x => agora - x.em < 60 * 864e5);
+    if (livres.length + n > CUNHADOS_MAX) return { status: 429 };
     const novos = [];
     while (novos.length < n) { const x = { t: tokenNovo(), em: agora }; livres.push(x); novos.push(x.t); }
-    await this.ctx.storage.put('cunhados', livres.slice(-CUNHADOS_MAX)); // cheio: sai o mais antigo (o aparelho só usa os de até 30 dias)
+    await this.ctx.storage.put('cunhados', livres);
     return { status: 200, tokens: novos };
   }
-  async trocarPublicos(auth, tokens, ap) {
+  /* tokens: os links que este aparelho conhece (entram os que são da conta). remover: os que o dono tirou do ar. ates: até quando
+     cada página vale. Um link que não veio na lista NÃO sai: outro aparelho pode ter criado e este ainda não sabe. */
+  async trocarPublicos(auth, { tokens, remover = [], ates = {} }, ap) {
     const s = await this._situacao(auth, ap);
     if (s !== 'ok') return recusa(s);
-    const antes = (await this.ctx.storage.get('publicos')) || [], cunhados = (await this.ctx.storage.get('cunhados')) || [], ph = (await this.ctx.storage.get('publicadoH')) || {};
+    const agora = Date.now(), d = hoje();
+    const antes = (await this.ctx.storage.get('publicos')) || [], ph = (await this.ctx.storage.get('publicadoH')) || {};
+    const cunhados = ((await this.ctx.storage.get('cunhados')) || []).filter(x => agora - x.em < 60 * 864e5);
+    const ret = (await this.ctx.storage.get('retirados')) || {}, pubAte = (await this.ctx.storage.get('pubAte')) || {};
     const meus = new Set([...antes, ...cunhados.map(x => x.t)]);
     const aceitos = tokens.filter(t => meus.has(t)), recusados = tokens.filter(t => !meus.has(t));
-    const fica = Object.fromEntries(aceitos.filter(t => t in ph).map(t => [t, ph[t]])); // a marca do que está no ar em cada página
-    await this.ctx.storage.put({ publicos: aceitos, cunhados: cunhados.filter(x => !aceitos.includes(x.t)), publicadoH: fica });
-    return { status: 200, aceitos, recusados, sairam: antes.filter(t => !aceitos.includes(t)), ph: fica };
+    for (const t of aceitos) if (ehData(ates[t])) pubAte[t] = ates[t];
+    const tirar = new Set(remover.filter(t => meus.has(t)));
+    // venceu (a página passou do "até") e este aparelho não mandou de novo: sai do ar sozinho
+    for (const t of antes) if (pubAte[t] && pubAte[t] < d && !aceitos.includes(t)) tirar.add(t);
+    const lista = [...new Set([...antes, ...aceitos])].filter(t => !tirar.has(t));
+    if (lista.length > PUBLICOS_MAX) return { status: 413, n: lista.length };
+    for (const t of tirar) { ret[t] = { em: agora, desligada: !antes.includes(t) }; delete ph[t]; delete pubAte[t]; } // sorteado e nunca publicado: não tem página para desligar
+    // os retirados há mais de 90 dias são apagados de vez (até 30 por vez; o que falhar fica para a próxima)
+    const apagar = Object.entries(ret).filter(([, x]) => agora - x.em > RETIRADO_DIAS * 864e5).map(([t]) => t).slice(0, 30);
+    const desligar = Object.entries(ret).filter(([t, x]) => !x.desligada && !apagar.includes(t)).map(([t]) => t).slice(0, PUBLICOS_MAX); // tirou do ar: para de abrir já
+    const fica = Object.fromEntries(lista.filter(t => t in ph).map(t => [t, ph[t]]));
+    const ates2 = Object.fromEntries(lista.filter(t => t in pubAte).map(t => [t, pubAte[t]]));
+    await this.ctx.storage.put({ publicos: lista, cunhados: cunhados.filter(x => !lista.includes(x.t) && !tirar.has(x.t)), publicadoH: fica, retirados: ret, pubAte: ates2 });
+    return { status: 200, aceitos, recusados, lista, ph: fica, desligar, apagar };
   }
   async marcarPublicados(mapa) { // depois de publicar: guarda a marca de cada página, para o painel só mandar o que mudou
     const lista = (await this.ctx.storage.get('publicos')) || [], ph = (await this.ctx.storage.get('publicadoH')) || {};
     for (const [t, h] of Object.entries(mapa)) if (lista.includes(t)) ph[t] = h;
     await this.ctx.storage.put('publicadoH', ph);
   }
+  async soltarPublicos(tokens) { // links de outra conta que entraram na lista por engano: saem sem mexer na página de ninguém
+    const lista = (await this.ctx.storage.get('publicos')) || [];
+    await this.ctx.storage.put('publicos', lista.filter(t => !tokens.includes(t)));
+  }
+  async marcarRetirados(desligados, apagados) { // a página do link tirado do ar já não abre (ou já foi apagada de vez)
+    const ret = (await this.ctx.storage.get('retirados')) || {};
+    for (const t of desligados) if (ret[t]) ret[t].desligada = true;
+    for (const t of apagados) delete ret[t];
+    await this.ctx.storage.put('retirados', ret);
+  }
   async listaPublicos(auth, ap) {
     const s = await this._situacao(auth, ap);
     if (s !== 'ok') return recusa(s);
-    return { status: 200, tokens: (await this.ctx.storage.get('publicos')) || [] };
+    const m = await this.ctx.storage.get(['publicos', 'retirados', 'respV']);
+    return { status: 200, tokens: m.get('publicos') || [], retirados: Object.keys(m.get('retirados') || {}), respV: m.get('respV') || 0 };
+  }
+  async novidadePublica() { // o hóspede ou a faxineira mandou alguma coisa: o painel sabe que precisa olhar
+    await this.ctx.storage.put('respV', ((await this.ctx.storage.get('respV')) || 0) + 1);
   }
   async publicarPagina(dono, tipo, dados) {
-    const atual = await this.ctx.storage.get('dono');
-    if (atual && atual !== dono) return false;
+    const m = await this.ctx.storage.get(['dono', 'desligada']);
+    if (m.get('dono') && m.get('dono') !== dono) return false;
+    if (m.get('desligada')) return false; // link tirado do ar não volta
     await this.ctx.storage.put({ dono, tipo, dados, atualizado: Date.now() });
     return true;
   }
+  async desligarPagina(dono) { // sai do ar para quem tem o link; a resposta e as fotos ficam para o dono até serem apagadas
+    const atual = await this.ctx.storage.get('dono');
+    if (atual && atual !== dono) return false;
+    await this.ctx.storage.put('desligada', Date.now());
+    return true;
+  }
   async lerPagina() {
-    const m = await this.ctx.storage.get(['tipo', 'dados', 'resposta', 'feitas']);
-    if (!m.has('dados')) return null;
-    return { tipo: m.get('tipo'), dados: m.get('dados'), resposta: m.get('resposta') || null, feitas: m.get('feitas') || {} };
+    const m = await this.ctx.storage.get(['tipo', 'dados', 'resposta', 'feitas', 'desligada', 'dono']);
+    if (!m.has('dados') || m.get('desligada')) return null;
+    return { tipo: m.get('tipo'), dados: m.get('dados'), resposta: m.get('resposta') || null, feitas: m.get('feitas') || {}, dono: m.get('dono') || '' };
   }
   async responder(resposta, limite) { // o hóspede preencheu (de novo, se quiser corrigir): no máximo `limite` vezes por dia
-    const m = await this.ctx.storage.get(['dados', 'tipo']);
-    if (!m.has('dados') || m.get('tipo') !== 'h') return { status: 404 };
+    const m = await this.ctx.storage.get(['dados', 'tipo', 'desligada']);
+    if (!m.has('dados') || m.get('tipo') !== 'h' || m.get('desligada')) return { status: 404 };
     const chave = `resp:${hoje()}`, n = ((await this.ctx.storage.get(chave)) || 0) + 1;
     if (n > limite) return { status: 429 };
     await this.ctx.storage.put({ resposta: { ...resposta, em: Date.now() }, [chave]: n });
     return { status: 200 };
   }
   async marcarFeita(saida, obs, fotos, limite) { // a faxineira terminou: data, observação e até 4 fotos (guardadas em pedaços)
-    const m = await this.ctx.storage.get(['dados', 'tipo', 'feitas']);
-    if (!m.has('dados') || m.get('tipo') !== 'f') return { status: 404 };
+    const m = await this.ctx.storage.get(['dados', 'tipo', 'feitas', 'desligada']);
+    if (!m.has('dados') || m.get('tipo') !== 'f' || m.get('desligada')) return { status: 404 };
     if (!(m.get('dados').saidas || []).some(x => x.id === saida)) return { status: 404 };
     const chave = `feita:${hoje()}`, n = ((await this.ctx.storage.get(chave)) || 0) + 1;
     if (n > limite) return { status: 429 };
@@ -347,7 +402,8 @@ export class Cofre extends DurableObject {
     for (let i = fotos.length; i < antes; i++) { const q = (await this.ctx.storage.get(`foto:${saida}:${i}:n`)) || 0; await this.ctx.storage.delete([`foto:${saida}:${i}:n`, ...[...Array(q)].map((_, k) => `foto:${saida}:${i}:${k}`)]); }
     return { status: 200, em: feitas[saida].em };
   }
-  async lerFoto(saida, i) {
+  async lerFoto(dono, saida, i) {
+    if ((await this.ctx.storage.get('dono')) !== dono) return '';
     const q = (await this.ctx.storage.get(`foto:${saida}:${i}:n`)) || 0;
     if (!q) return '';
     const chaves = [...Array(q)].map((_, k) => `foto:${saida}:${i}:${k}`), mapa = await this.ctx.storage.get(chaves);
@@ -359,8 +415,9 @@ export class Cofre extends DurableObject {
     await this.ctx.storage.deleteAll();
     return true;
   }
-  async lerRespostas() { // o que o dono precisa saber: a resposta do hóspede ou as saídas marcadas pela faxineira
-    const m = await this.ctx.storage.get(['tipo', 'resposta', 'feitas']);
+  async lerRespostas(dono) { // o que o dono precisa saber: a resposta do hóspede ou as saídas marcadas pela faxineira
+    const m = await this.ctx.storage.get(['tipo', 'resposta', 'feitas', 'dono']);
+    if (m.get('dono') !== dono) return null; // a página é de outra conta
     return m.get('tipo') === 'h' ? { tipo: 'h', resposta: m.get('resposta') || null } : m.get('tipo') === 'f' ? { tipo: 'f', feitas: m.get('feitas') || {} } : null;
   }
 
@@ -368,11 +425,25 @@ export class Cofre extends DurableObject {
   async registrarIndicacao(dono, pid) {
     const atual = await this.ctx.storage.get('dono');
     if (atual && atual !== dono) return false;
+    if (await this.ctx.storage.get('apagado')) return false; // código de conta apagada não volta: quem tem o link antigo não indica para outra pessoa
     await this.ctx.storage.put({ dono, pid, criado: (await this.ctx.storage.get('criado')) || Date.now() });
     return true;
   }
   async lerIndicacao() { return Object.fromEntries(await this.ctx.storage.list({ limit: 40 })); }
-  async apagarIndicacao(dono) { if ((await this.ctx.storage.get('dono')) === dono) await this.ctx.storage.deleteAll(); }
+  async apagarIndicacao(dono) { if ((await this.ctx.storage.get('dono')) === dono) { await this.ctx.storage.deleteAll(); await this.ctx.storage.put('apagado', Date.now()); } }
+  async reservarBonus(pid) { // o mês deste painel indicado: só uma vez, mesmo que ele assine de novo
+    const lista = (await this.ctx.storage.get('indicados')) || [];
+    if (!(await this.ctx.storage.get('dono'))) return false;
+    const i = lista.findIndex(x => x.pid === pid);
+    if (i >= 0 && (lista[i].reservado || lista[i].status === 'bonus')) return false;
+    if (i < 0) lista.push({ pid, em: Date.now(), status: 'pagou', reservado: Date.now() }); else lista[i] = { ...lista[i], reservado: Date.now() };
+    await this.ctx.storage.put('indicados', lista.slice(-200));
+    return true;
+  }
+  async soltarBonus(pid) { // deu erro antes de dar o mês: libera para tentar de novo
+    const lista = (await this.ctx.storage.get('indicados')) || [], i = lista.findIndex(x => x.pid === pid);
+    if (i >= 0 && lista[i].status !== 'bonus') { const { reservado, ...resto } = lista[i]; lista[i] = resto; await this.ctx.storage.put('indicados', lista); }
+  }
   async anotarIndicado(pid, status) {
     const lista = (await this.ctx.storage.get('indicados')) || [];
     if (!(await this.ctx.storage.get('dono'))) return false; // código que não existe
@@ -410,6 +481,12 @@ export class Cofre extends DurableObject {
         if (t < 28) { await this.ctx.storage.put('voltaTentativas', t); await this.ctx.storage.setAlarm(Date.now() + 6 * 3600 * 1000); return; }
         console.error('assinatura pausada pelo bônus não voltou a cobrar', a.mpAssinatura, String(e));
       }
+    }
+    // chegou outro mês grátis enquanto o Mercado Pago respondia: a pausa nova vale (pausa de novo, se der) e o alarme vai para ela
+    const depois = await this.ctx.storage.get('pausaBonusAte');
+    if (depois && depois !== ate && depois > Date.now() + 3600 * 1000) {
+      if (a.mpAssinatura && this.env.MP_ACCESS_TOKEN && a.status !== 'cancelada') { try { await mercadoPago(this.env, 'PUT', `/preapproval/${encodeURIComponent(a.mpAssinatura)}`, { status: 'paused' }); } catch (e) { console.error('pausa do bônus novo falhou', String(e)); } }
+      await this.ctx.storage.delete('voltaTentativas'); await this.ctx.storage.setAlarm(depois); return;
     }
     await this.ctx.storage.delete(['pausaBonusAte', 'voltaTentativas']);
     await this.ctx.storage.put({ bonusVoltou: Date.now(), buscado: 0 });
@@ -515,6 +592,7 @@ function limparPublico(tipo, d) {
   d = d && typeof d === 'object' ? d : {};
   const s = (v, n) => String(v ?? '').trim().slice(0, n), casa = d.casa && typeof d.casa === 'object' ? d.casa : {};
   const base = { nome: s(casa.nome, 60), endereco: s(casa.endereco, 120), cidade: s(casa.cidade, 60), dono: s(casa.dono, 40), fone: s(casa.fone, 20) };
+  if (tipo === 'h' && d.cancelada) return { casa: { nome: base.nome, cidade: base.cidade, dono: base.dono, fone: base.fone }, entrada: ehData(d.entrada) ? d.entrada : '', saida: ehData(d.saida) ? d.saida : '', hospede: s(d.hospede, 80), pessoas: 0, cancelada: true, ate: ehData(d.ate) ? d.ate : '' };
   if (tipo === 'h') return { casa: { ...base, regras: s(casa.regras, 1500), wifi: s(casa.wifi, 60), wifiSenha: s(casa.wifiSenha, 60), entradaHora: s(casa.entradaHora, 5), saidaHora: s(casa.saidaHora, 5) }, entrada: ehData(d.entrada) ? d.entrada : '', saida: ehData(d.saida) ? d.saida : '', hospede: s(d.hospede, 80), pessoas: Math.max(0, Math.min(99, Number(d.pessoas) || 0)), ate: ehData(d.ate) ? d.ate : '' };
   const saidas = (Array.isArray(d.saidas) ? d.saidas : []).slice(0, 60).map(x => ({ id: s(x?.id, 40), data: ehData(x?.data) ? x.data : '', hora: s(x?.hora, 5), hospede: s(x?.hospede, 40), pessoas: Math.max(0, Math.min(99, Number(x?.pessoas) || 0)), proxima: ehData(x?.proxima) ? x.proxima : '' })).filter(x => x.id && x.data);
   return { casa: base, saidas, ate: ehData(d.ate) ? d.ate : '' };
@@ -959,24 +1037,24 @@ async function indicacaoValida(env, codigo, pid) {
    novo sozinho. Com vários bônus, os meses se somam e a pausa vai junto (antes a pausa era sempre de 31 dias, e o cartão voltava a
    cobrar no meio dos meses ganhos). Quem indicou e ainda não tem liberação fica com o mês guardado, e ele entra quando assinar. */
 const BONUS_VALOR_MINIMO = 49.9; // a mensalidade mais barata: o painel de teste (R$ 1) não dá mês a ninguém
-const voltaDoBonus = ate => Math.max(Date.now() + 864e5, Date.parse(`${somaDias(maisMeses(ate, -1), 2)}T15:00:00Z`)); // 2 dias depois de começar o último mês grátis
+const voltaDoBonus = inicio => Math.max(Date.now() + 864e5, Date.parse(`${somaDias(inicio, 2)}T15:00:00Z`)); // 2 dias depois de começar o último mês grátis
 async function mesGratisNoPainel(env, pid) { // devolve false se o painel ainda não tem liberação
   const painel = instancia(env, `painel:${pid}`), p = await painel.campos();
   const ac = p.assinatura ? instancia(env, `assinatura:${p.assinatura}`) : null, a = ac ? await ac.campos() : null;
   const baseAte = p.ate || (a && (a.codigoAte || a.ate)) || '', baseN = Number(p.n) || (a && Number(a.n)) || 0; // a liberação de quem indicou (nos dias grátis ela ainda está só na assinatura)
-  if (!baseAte || !baseN) return false;
-  const atual = baseAte > hoje() ? baseAte : hoje(), ate = maisMeses(atual, 1), n = baseN;
-  const cod = await emitirLicenca(env, pid, n, ate);
-  await painel.guardar({ codigo: cod, n, ate, em: Date.now(), bonusEm: Date.now() });
+  const m = await painel.somarMesBonus(baseAte, baseN); // lê e grava de uma vez: dois meses ao mesmo tempo somam dois
+  if (!m) return false;
+  const cod = await emitirLicenca(env, pid, m.n, m.ate);
+  await painel.guardar({ codigo: cod, n: m.n, ate: m.ate, em: Date.now() });
   if (ac && a) {
-    const pausadaPeloBonus = Number(a.pausaBonusAte) > Date.now();
-    if (a.mpAssinatura && env.MP_ACCESS_TOKEN && (a.status === 'ativa' || pausadaPeloBonus)) {
-      try {
-        if (!pausadaPeloBonus) await mercadoPago(env, 'PUT', `/preapproval/${encodeURIComponent(a.mpAssinatura)}`, { status: 'paused' });
-        await ac.pausarPorBonus(Math.max(voltaDoBonus(ate), Number(a.pausaBonusAte) || 0));
-        await ac.guardar({ ate, codigoAte: ate, codigo: cod });
-      } catch (e) { console.error('bonus indicacao: pausa falhou', String(e)); }
-    } else await ac.guardar({ ate, codigoAte: ate, codigo: cod });
+    // a mensalidade também anda um mês (assim, se a pausa no cartão falhar, a próxima cobrança soma a partir do mês grátis)
+    await ac.guardar({ ate: m.ate, codigoAte: m.ate, codigo: cod });
+    // só o plano mensal pausa o cartão: no de 3 meses ou 1 ano, pular uma cobrança tiraria meses demais; ali o mês entra no fim
+    const mensal = (Number(a.meses) || 1) === 1, jaPausada = !!a.pausaBonusAte;
+    if (mensal && a.mpAssinatura && env.MP_ACCESS_TOKEN && (a.status === 'ativa' || jaPausada)) {
+      await ac.pausarPorBonus(Math.max(voltaDoBonus(m.inicio), Number(a.pausaBonusAte) || 0)); // antes do Mercado Pago: o alarme confere e religa se precisar
+      if (!jaPausada) try { await mercadoPago(env, 'PUT', `/preapproval/${encodeURIComponent(a.mpAssinatura)}`, { status: 'paused' }); } catch (e) { console.error('bonus indicacao: pausa falhou (o mês entra no fim da mensalidade)', String(e)); }
+    }
   }
   return true;
 }
@@ -984,19 +1062,20 @@ async function darBonusIndicacao(env, codigo, pidIndicado) {
   const cx = instancia(env, `indicacao:${codigo}`), i = await cx.lerIndicacao();
   if (!i.dono || !ehPid(i.pid)) return;
   if (i.pid === pidIndicado || ehTeste(env, pidIndicado)) { await cx.anotarIndicado(pidIndicado, 'pagou'); return; } // indicar o próprio painel, ou o de teste, não dá mês
-  if (await mesGratisNoPainel(env, i.pid)) { await cx.anotarIndicado(pidIndicado, 'bonus'); return; }
-  const painel = instancia(env, `painel:${i.pid}`), p = await painel.campos(); // quem indicou ainda não assinou: o mês fica guardado
-  const fila = (Array.isArray(p.bonusPendentes) ? p.bonusPendentes : []).filter(x => x.pid !== pidIndicado);
-  await painel.guardar({ bonusPendentes: [...fila, { codigo, pid: pidIndicado }].slice(-24) });
-  await cx.anotarIndicado(pidIndicado, 'pagou');
+  if (!(await cx.reservarBonus(pidIndicado))) return; // este painel indicado já deu o mês dele (assinou de novo, por exemplo)
+  try {
+    if (await mesGratisNoPainel(env, i.pid)) { await cx.anotarIndicado(pidIndicado, 'bonus'); return; }
+    await instancia(env, `painel:${i.pid}`).guardarBonusPendente({ codigo, pid: pidIndicado }); // quem indicou ainda não assinou: o mês fica guardado
+  } catch (e) { await cx.soltarBonus(pidIndicado); throw e; }
 }
-async function bonusGuardados(env, pid) { // quem indicou acabou de ter liberação: os meses que esperavam entram agora
-  const painel = instancia(env, `painel:${pid}`), p = await painel.campos();
-  const fila = Array.isArray(p.bonusPendentes) ? p.bonusPendentes : [];
-  if (!fila.length || !p.codigo) return;
-  await painel.guardar({ bonusPendentes: [] }); // tira da fila antes, para um erro no meio não dar o mesmo mês duas vezes
-  for (const b of fila) {
-    if (!(await mesGratisNoPainel(env, pid))) return;
+async function bonusGuardados(env, pid) { // quem indicou acabou de ter liberação: os meses que esperavam entram agora, um de cada vez
+  const painel = instancia(env, `painel:${pid}`);
+  for (let n = 0; n < 24; n++) {
+    const b = await painel.tirarBonusPendente(); // tira um da fila de uma vez só: duas conferências juntas não pegam o mesmo
+    if (!b) return;
+    let deu = false;
+    try { deu = await mesGratisNoPainel(env, pid); } catch (e) { await painel.devolverBonusPendente(b); throw e; }
+    if (!deu) { await painel.devolverBonusPendente(b); return; }
     if (ehCodigoInd(b.codigo) && ehPid(b.pid)) await instancia(env, `indicacao:${b.codigo}`).anotarIndicado(b.pid, 'bonus');
   }
 }
@@ -1161,7 +1240,7 @@ async function conferirAssinatura(env, id, a) {
     await caixa.guardar({ mpAssinatura: subId });
   }
   const sub = await mercadoPago(env, 'GET', `/preapproval/${encodeURIComponent(subId)}`);
-  const pausaBonus = Number(a.pausaBonusAte) > Date.now(); // pausada de propósito, pelo mês grátis da indicação: para o painel continua ativa
+  const pausaBonus = !!a.pausaBonusAte; // pausada de propósito, pelo mês grátis da indicação: para o painel continua ativa até o alarme religar
   const status = ({ authorized: 'ativa', paused: pausaBonus ? 'ativa' : 'pausada', cancelled: 'cancelada', pending: 'aberta' })[sub && sub.status] || a.status;
   const proxima = String((sub && sub.next_payment_date) || '').slice(0, 10);
   const cs = await mercadoPago(env, 'GET', `/authorized_payments/search?preapproval_id=${encodeURIComponent(subId)}`);
@@ -1181,8 +1260,7 @@ async function conferirAssinatura(env, id, a) {
     await caixa.guardar({ codigo, codigoAte: atual.ate });
     await instancia(env, `painel:${a.pid}`).guardar({ codigo, n, ate: atual.ate, em: Date.now(), assinatura: id });
   }
-  if (atual.indicadoPor && !atual.bonusDado && (atual.aplicados || []).length >= 1) { // a 1ª mensalidade de quem foi indicado caiu: quem indicou ganha o mês
-    await caixa.guardar({ bonusDado: Date.now() });
+  if (atual.indicadoPor && !atual.bonusDado && (atual.aplicados || []).length >= 1 && (await caixa.marcarUmaVez('bonusDado'))) { // a 1ª mensalidade de quem foi indicado caiu: quem indicou ganha o mês
     const vale = !ehTeste(env, a.pid) && centavos(a.valor) >= centavos(BONUS_VALOR_MINIMO);
     if (vale) try { await darBonusIndicacao(env, atual.indicadoPor, a.pid); } catch (e) { console.error('bonus indicacao', String(e)); }
   }
@@ -1364,7 +1442,8 @@ async function rota(req, env) {
       if (!d) throw new Falha(404, 'Este link não existe mais.');
       if (d.dados.ate && d.dados.ate < hoje()) throw new Falha(410, 'Este link venceu. Peça um novo a quem te mandou.');
       // o link anda por WhatsApp e grupo de família: quem abre vê que já foi preenchido, mas não os documentos nem o telefone de ninguém
-      const resumo = d.resposta ? { nome: comoChamarTexto(d.resposta.nome), acompanhantes: (d.resposta.acompanhantes || []).length, em: d.resposta.em } : null;
+      // acompanhantes: lista vazia (a página antiga lê uma lista); quantos: o número, para a página nova
+      const resumo = d.resposta ? { nome: comoChamarTexto(d.resposta.nome), acompanhantes: [], quantos: (d.resposta.acompanhantes || []).length, em: d.resposta.em } : null;
       return json(req, env, d.tipo === 'h' ? { tipo: 'h', dados: d.dados, resposta: resumo } : { tipo: 'f', dados: d.dados, feitas: d.feitas });
     }
     if (m === 'PUT') {
@@ -1373,18 +1452,21 @@ async function rota(req, env) {
       if (!d) throw new Falha(404, 'Este link não existe mais.');
       if (d.dados.ate && d.dados.ate < hoje()) throw new Falha(410, 'Este link venceu. Peça um novo a quem te mandou.');
       if (d.tipo === 'h') {
+        if (d.dados.cancelada) throw new Falha(410, 'Esta reserva foi cancelada. Fale com quem te mandou o link.');
         const acs = (Array.isArray(c.acompanhantes) ? c.acompanhantes : []).slice(0, 20).map(a => ({ nome: s(a?.nome, 80), doc: s(a?.doc, 30) })).filter(a => a.nome || a.doc);
         const nome = s(c.nome, 80);
         if (!nome) throw new Falha(400, 'Escreva o seu nome.');
         const r = await caixa.responder({ nome, doc: s(c.doc, 30), fone: s(c.fone, 20), chegada: s(c.chegada, 12), acompanhantes: acs }, 40);
         if (r.status === 404) throw new Falha(404, 'Este link não existe mais.');
         if (r.status === 429) throw new Falha(429, 'Muitas mudanças hoje. Tente de novo amanhã.');
+        if (ehId(d.dono)) await instancia(env, `cofre:${d.dono}`).novidadePublica();
         return json(req, env, { ok: true });
       }
       const fotos = (Array.isArray(c.fotos) ? c.fotos : []).slice(0, 4).filter(f => typeof f === 'string' && /^data:image\/jpeg;base64,[A-Za-z0-9+/=]{100,}$/.test(f) && f.length <= 220000);
       const r = await caixa.marcarFeita(s(c.saida, 40), s(c.obs, 300), fotos, 60);
       if (r.status === 404) throw new Falha(404, 'Não achei essa saída. Atualize a página.');
       if (r.status === 429) throw new Falha(429, 'Muitas marcações hoje. Tente de novo amanhã.');
+      if (ehId(d.dono)) await instancia(env, `cofre:${d.dono}`).novidadePublica();
       return json(req, env, { ok: true, em: r.em });
     }
     throw new Falha(405, 'Método não aceito.');
@@ -1491,45 +1573,59 @@ async function rota(req, env) {
       if (m === 'POST') { // links novos: o painel guarda alguns para criar o link na hora, mesmo sem internet
         const { novos } = await corpoJSON(req, 4096);
         const r = await cofre.cunharPublicos(auth, Math.max(1, Math.min(10, Number(novos) || 1)), ap);
+        if (r.status === 429 && !r.trava) throw new Falha(429, 'Muitos links esperando uso nesta conta. Use os que o painel já tem ou tente de novo amanhã.');
         recusou(r);
         return json(req, env, { tokens: r.tokens });
       }
-      // tokens: a lista inteira dos links que ficam no ar; hashes: a marca de cada página; publicos: só as páginas que o servidor
-      // pediu (faltam). O painel antigo manda todas as páginas, sem tokens nem hashes.
+      // tokens: os links que este aparelho conhece; hashes: a marca de cada página; publicos: só as páginas que o servidor pediu (faltam);
+      // remover: os links que o dono tirou do ar. O painel antigo manda todas as páginas, sem tokens, hashes nem remover.
       const c = await corpoJSON(req, 1024 * 1024), publicos = c.publicos && typeof c.publicos === 'object' ? c.publicos : {};
-      const hashes = c.hashes && typeof c.hashes === 'object' ? c.hashes : {};
-      const tokens = [...new Set(Array.isArray(c.tokens) ? c.tokens : Object.keys(publicos))].filter(ehToken);
-      if (tokens.length > PUBLICOS_MAX) throw new Falha(413, `São ${tokens.length} links abertos, e o limite é ${PUBLICOS_MAX}. Os links saem do ar sozinhos 7 dias depois da saída do hóspede; até lá, desligue os links de faxineira que não usa.`);
-      if (Object.keys(publicos).length > 60) throw new Falha(413, 'Páginas demais de uma vez: mande em partes.');
-      const r = await cofre.trocarPublicos(auth, tokens, ap);
+      const hashes = c.hashes && typeof c.hashes === 'object' ? c.hashes : {}, legado = !Array.isArray(c.tokens);
+      let tokens = [...new Set(legado ? Object.keys(publicos) : c.tokens)].filter(ehToken);
+      if (legado) tokens = tokens.slice(0, LEGADO_MAX); // o painel antigo: como antes, até 60
+      else if (tokens.length > PUBLICOS_MAX) throw new Falha(413, `São ${tokens.length} links abertos, e o limite é ${PUBLICOS_MAX}. Os links saem do ar sozinhos 7 dias depois da saída do hóspede; até lá, desligue os links de faxineira que não usa.`);
+      if (!legado && Object.keys(publicos).length > 60) throw new Falha(413, 'Páginas demais de uma vez: mande em partes.'); // o painel antigo manda tudo: vale o corte das 60 primeiras
+      const remover = (Array.isArray(c.remover) ? c.remover : []).filter(ehToken).slice(0, 300);
+      const ates = {}; for (const t of tokens) { const v = publicos[t]?.dados?.ate ?? c.ates?.[t]; if (ehData(v)) ates[t] = v; }
+      const r = await cofre.trocarPublicos(auth, { tokens, remover, ates }, ap);
+      if (r.status === 413) throw new Falha(413, `São ${r.n} links abertos, e o limite é ${PUBLICOS_MAX}. Os links saem do ar sozinhos 7 dias depois da saída do hóspede; até lá, desligue os links de faxineira que não usa.`);
       recusou(r);
-      const feitos = {};
+      const feitos = {}, deOutro = [];
       for (const t of r.aceitos) {
         const v = publicos[t];
         if (!v || !['h', 'f'].includes(v.tipo)) continue;
         const ok = await instancia(env, `publico:${t}`).publicarPagina(id, v.tipo, limparPublico(v.tipo, v.dados));
-        if (ok) feitos[t] = typeof hashes[t] === 'string' ? hashes[t].slice(0, 40) : null; else r.recusados.push(t);
+        if (ok) feitos[t] = typeof hashes[t] === 'string' ? hashes[t].slice(0, 40) : ''; else deOutro.push(t);
       }
       if (Object.keys(feitos).length) await cofre.marcarPublicados(feitos);
-      for (const t of r.sairam) await instancia(env, `publico:${t}`).removerPagina(id);
+      if (deOutro.length) { await cofre.soltarPublicos(deOutro); r.recusados.push(...deOutro); }
+      // tirar do ar: a página para de abrir já (o que falhar fica marcado e tenta de novo na próxima)
+      const desligados = [], apagados = [];
+      for (const t of r.desligar) { try { if (await instancia(env, `publico:${t}`).desligarPagina(id)) desligados.push(t); } catch (e) { /* na próxima */ } }
+      for (const t of r.apagar) { try { await instancia(env, `publico:${t}`).removerPagina(id); apagados.push(t); } catch (e) { /* na próxima */ } }
+      if (desligados.length || apagados.length) await cofre.marcarRetirados(desligados, apagados);
+      const vivos = r.lista.filter(t => !deOutro.includes(t));
       const faltam = r.aceitos.filter(t => !(t in feitos) && !r.recusados.includes(t) && typeof hashes[t] === 'string' && r.ph[t] !== hashes[t].slice(0, 40));
-      return json(req, env, { ok: true, publicos: r.aceitos.length, recusados: r.recusados, faltam });
+      return json(req, env, { ok: true, publicos: vivos.length, vivos, recusados: r.recusados, faltam });
     }
     if (cf[2] === '/respostas') { // o que chegou pelos links: a resposta de cada hóspede e as saídas que a faxineira marcou
       if (m !== 'GET') throw new Falha(405, 'Método não aceito.');
       const r = await cofre.listaPublicos(auth, ap);
       recusou(r);
+      // nada chegou desde a última olhada: responde sem abrir link nenhum (cada link aberto conta como uma chamada)
+      const v = url.searchParams.get('v');
+      if (v !== null && Number(v) === r.respV) return json(req, env, { igual: true, v: r.respV });
       const out = {};
-      for (const t of r.tokens.slice(0, PUBLICOS_MAX)) { const x = await instancia(env, `publico:${t}`).lerRespostas(); if (x) out[t] = x; }
-      return json(req, env, { respostas: out });
+      for (const t of r.tokens.slice(0, PUBLICOS_MAX)) { const x = await instancia(env, `publico:${t}`).lerRespostas(id); if (x) out[t] = x; }
+      return json(req, env, { respostas: out, v: r.respV });
     }
     if (cf[2] === '/foto') { // uma foto que a faxineira mandou
       if (m !== 'GET') throw new Falha(405, 'Método não aceito.');
       const t = url.searchParams.get('t') || '', sd = String(url.searchParams.get('s') || '').slice(0, 40), i = Math.max(0, Math.min(3, Number(url.searchParams.get('i')) || 0));
       const r = await cofre.listaPublicos(auth, ap);
       recusou(r);
-      if (!ehToken(t) || !r.tokens.includes(t)) throw new Falha(404, 'Foto não encontrada.');
-      const foto = await instancia(env, `publico:${t}`).lerFoto(sd, i);
+      if (!ehToken(t) || !(r.tokens.includes(t) || r.retirados.includes(t))) throw new Falha(404, 'Foto não encontrada.'); // link trocado: as fotos antigas continuam abrindo
+      const foto = await instancia(env, `publico:${t}`).lerFoto(id, sd, i);
       if (!foto) throw new Falha(404, 'Foto não encontrada.');
       return json(req, env, { foto });
     }
@@ -1540,14 +1636,22 @@ async function rota(req, env) {
       const r = await cofre.listaPublicos(auth, ap); // só confere a senha
       recusou(r);
       const cx = instancia(env, `indicacao:${codigo}`);
-      if (m === 'PUT') { if (!(await cx.registrarIndicacao(id, pid))) throw new Falha(409, 'Esse código já é de outra conta.'); return json(req, env, { ok: true }); }
+      // o painel é desta pessoa: ela tem o código de liberação dele (vencido também serve, é só a prova)
+      const xp = String(req.headers.get('x-painel') || '').toUpperCase(), xl = String(req.headers.get('x-licenca') || '').toUpperCase();
+      const provou = xp === pid && xl.length > 0 && xl.length <= 160 && !!(await licencaVale(env, pid, xl));
+      if (m === 'PUT') {
+        if (!provou) throw new Falha(403, 'Recarregue a página para ativar o seu link de indicação.');
+        if (!(await cx.registrarIndicacao(id, pid))) throw new Falha(409, 'Esse código já é de outra conta.');
+        return json(req, env, { ok: true });
+      }
       if (m === 'DELETE') { await cx.apagarIndicacao(id); return json(req, env, { ok: true }); } // a conta vai embora: o código some junto
       if (m !== 'GET') throw new Falha(405, 'Método não aceito.');
       const i = await cx.lerIndicacao();
       if (i.dono && i.dono !== id) throw new Falha(409, 'Esse código já é de outra conta.');
       if (i.dono !== id || i.pid !== pid) return json(req, env, { indicados: [] }); // o código ainda não é desta conta, ou é de outro painel: nada de liberação de ninguém
+      if (provou) try { await bonusGuardados(env, pid); } catch (e) { console.error('bonus guardado', String(e)); } // liberação por Pix ou código à mão: o mês guardado entra também
       const painel = await instancia(env, `painel:${pid}`).campos();
-      return json(req, env, { indicados: (i.indicados || []).map(x => ({ em: x.em, status: x.status })), ...(painel.bonusEm && painel.codigo ? { bonus: { codigo: painel.codigo, ate: painel.ate, em: painel.bonusEm } } : {}) });
+      return json(req, env, { indicados: (i.indicados || []).map(x => ({ em: x.em, status: x.status })), ...(provou && painel.bonusEm && painel.codigo ? { bonus: { codigo: painel.codigo, ate: painel.ate, em: painel.bonusEm } } : {}) });
     }
     if (cf[2] === '/avaliacao') { // nota e comentário de quem usa, com a permissão (ou não) de mostrar na página
       if (m !== 'POST') throw new Falha(405, 'Método não aceito.');

@@ -378,10 +378,17 @@ export class Cofre extends DurableObject {
     if (Date.now() < ate - 60000) { await this.ctx.storage.setAlarm(ate); return; }
     const a = Object.fromEntries(await this.ctx.storage.list({ limit: 40 }));
     if (a.mpAssinatura && this.env.MP_ACCESS_TOKEN && a.status !== 'cancelada') {
-      try { await mercadoPago(this.env, 'PUT', `/preapproval/${encodeURIComponent(a.mpAssinatura)}`, { status: 'authorized' }); }
-      catch (e) { await this.ctx.storage.setAlarm(Date.now() + 6 * 3600 * 1000); return; } // o Mercado Pago não respondeu: tenta de novo em 6 horas
+      try {
+        const sub = await mercadoPago(this.env, 'GET', `/preapproval/${encodeURIComponent(a.mpAssinatura)}`);
+        if (sub && sub.status === 'cancelled') await this.ctx.storage.put({ status: 'cancelada', canceladaEm: Date.now() }); // a pessoa cancelou no Mercado Pago: não religa
+        else if (sub && sub.status === 'paused') await mercadoPago(this.env, 'PUT', `/preapproval/${encodeURIComponent(a.mpAssinatura)}`, { status: 'authorized' });
+      } catch (e) { // o Mercado Pago não respondeu: tenta de novo em 6 horas, por até 7 dias
+        const t = (Number(a.voltaTentativas) || 0) + 1;
+        if (t < 28) { await this.ctx.storage.put('voltaTentativas', t); await this.ctx.storage.setAlarm(Date.now() + 6 * 3600 * 1000); return; }
+        console.error('assinatura pausada pelo bônus não voltou a cobrar', a.mpAssinatura, String(e));
+      }
     }
-    await this.ctx.storage.delete('pausaBonusAte');
+    await this.ctx.storage.delete(['pausaBonusAte', 'voltaTentativas']);
     await this.ctx.storage.put({ bonusVoltou: Date.now(), buscado: 0 });
   }
 }
@@ -923,25 +930,51 @@ async function indicacaoValida(env, codigo, pid) {
   const i = await instancia(env, `indicacao:${c}`).lerIndicacao();
   return i.dono && i.pid !== pid ? c : '';
 }
-/* a primeira mensalidade de quem foi indicado caiu: quem indicou ganha um mês. A liberação dele ganha 1 mês; se ele paga no
-   cartão, a assinatura dele fica pausada por 31 dias (o Mercado Pago não cobra) e o despertador liga de novo sozinho. */
+/* a primeira mensalidade cheia de quem foi indicado caiu: quem indicou ganha um mês. A liberação dele ganha 1 mês; se ele paga
+   no cartão, a assinatura dele fica pausada (o Mercado Pago não cobra) até perto do fim dos meses grátis, e o despertador liga de
+   novo sozinho. Com vários bônus, os meses se somam e a pausa vai junto (antes a pausa era sempre de 31 dias, e o cartão voltava a
+   cobrar no meio dos meses ganhos). Quem indicou e ainda não tem liberação fica com o mês guardado, e ele entra quando assinar. */
+const BONUS_VALOR_MINIMO = 49.9; // a mensalidade mais barata: o painel de teste (R$ 1) não dá mês a ninguém
+const voltaDoBonus = ate => Math.max(Date.now() + 864e5, Date.parse(`${somaDias(maisMeses(ate, -1), 2)}T15:00:00Z`)); // 2 dias depois de começar o último mês grátis
+async function mesGratisNoPainel(env, pid) { // devolve false se o painel ainda não tem liberação
+  const painel = instancia(env, `painel:${pid}`), p = await painel.campos();
+  const ac = p.assinatura ? instancia(env, `assinatura:${p.assinatura}`) : null, a = ac ? await ac.campos() : null;
+  const baseAte = p.ate || (a && (a.codigoAte || a.ate)) || '', baseN = Number(p.n) || (a && Number(a.n)) || 0; // a liberação de quem indicou (nos dias grátis ela ainda está só na assinatura)
+  if (!baseAte || !baseN) return false;
+  const atual = baseAte > hoje() ? baseAte : hoje(), ate = maisMeses(atual, 1), n = baseN;
+  const cod = await emitirLicenca(env, pid, n, ate);
+  await painel.guardar({ codigo: cod, n, ate, em: Date.now(), bonusEm: Date.now() });
+  if (ac && a) {
+    const pausadaPeloBonus = Number(a.pausaBonusAte) > Date.now();
+    if (a.mpAssinatura && env.MP_ACCESS_TOKEN && (a.status === 'ativa' || pausadaPeloBonus)) {
+      try {
+        if (!pausadaPeloBonus) await mercadoPago(env, 'PUT', `/preapproval/${encodeURIComponent(a.mpAssinatura)}`, { status: 'paused' });
+        await ac.pausarPorBonus(Math.max(voltaDoBonus(ate), Number(a.pausaBonusAte) || 0));
+        await ac.guardar({ ate, codigoAte: ate, codigo: cod });
+      } catch (e) { console.error('bonus indicacao: pausa falhou', String(e)); }
+    } else await ac.guardar({ ate, codigoAte: ate, codigo: cod });
+  }
+  return true;
+}
 async function darBonusIndicacao(env, codigo, pidIndicado) {
   const cx = instancia(env, `indicacao:${codigo}`), i = await cx.lerIndicacao();
   if (!i.dono || !ehPid(i.pid)) return;
-  const painel = instancia(env, `painel:${i.pid}`), p = await painel.campos();
-  const ac = p.assinatura ? instancia(env, `assinatura:${p.assinatura}`) : null, a = ac ? await ac.campos() : null;
-  const baseAte = p.ate || (a && (a.codigoAte || a.ate)) || '', baseN = Number(p.n) || (a && Number(a.n)) || 0; // a liberação de quem indicou (nos dias grátis ela ainda está só na assinatura)
-  if (!baseAte || !baseN) { await cx.anotarIndicado(pidIndicado, 'pagou'); return; } // quem indicou ainda não tem liberação: o bônus espera
-  const atual = baseAte > hoje() ? baseAte : hoje(), ate = maisMeses(atual, 1), n = baseN;
-  const cod = await emitirLicenca(env, i.pid, n, ate);
-  await painel.guardar({ codigo: cod, n, ate, em: Date.now(), bonusEm: Date.now() });
-  if (ac && a) {
-    if (a.mpAssinatura && a.status === 'ativa' && env.MP_ACCESS_TOKEN) {
-      try { await mercadoPago(env, 'PUT', `/preapproval/${encodeURIComponent(a.mpAssinatura)}`, { status: 'paused' }); await ac.pausarPorBonus(Date.now() + 31 * 864e5); await ac.guardar({ ate, codigoAte: ate, codigo: cod }); }
-      catch (e) { console.error('bonus indicacao: pausa falhou', String(e)); }
-    } else await ac.guardar({ ate, codigoAte: ate, codigo: cod });
+  if (i.pid === pidIndicado || ehTeste(env, pidIndicado)) { await cx.anotarIndicado(pidIndicado, 'pagou'); return; } // indicar o próprio painel, ou o de teste, não dá mês
+  if (await mesGratisNoPainel(env, i.pid)) { await cx.anotarIndicado(pidIndicado, 'bonus'); return; }
+  const painel = instancia(env, `painel:${i.pid}`), p = await painel.campos(); // quem indicou ainda não assinou: o mês fica guardado
+  const fila = (Array.isArray(p.bonusPendentes) ? p.bonusPendentes : []).filter(x => x.pid !== pidIndicado);
+  await painel.guardar({ bonusPendentes: [...fila, { codigo, pid: pidIndicado }].slice(-24) });
+  await cx.anotarIndicado(pidIndicado, 'pagou');
+}
+async function bonusGuardados(env, pid) { // quem indicou acabou de ter liberação: os meses que esperavam entram agora
+  const painel = instancia(env, `painel:${pid}`), p = await painel.campos();
+  const fila = Array.isArray(p.bonusPendentes) ? p.bonusPendentes : [];
+  if (!fila.length || !p.codigo) return;
+  await painel.guardar({ bonusPendentes: [] }); // tira da fila antes, para um erro no meio não dar o mesmo mês duas vezes
+  for (const b of fila) {
+    if (!(await mesGratisNoPainel(env, pid))) return;
+    if (ehCodigoInd(b.codigo) && ehPid(b.pid)) await instancia(env, `indicacao:${b.codigo}`).anotarIndicado(b.pid, 'bonus');
   }
-  await cx.anotarIndicado(pidIndicado, 'bonus');
 }
 
 /* o pedido: quanto custa e o que ele libera. A validade só é fechada na hora em que o pagamento é aprovado. */
@@ -1126,7 +1159,8 @@ async function conferirAssinatura(env, id, a) {
   }
   if (atual.indicadoPor && !atual.bonusDado && (atual.aplicados || []).length >= 1) { // a 1ª mensalidade de quem foi indicado caiu: quem indicou ganha o mês
     await caixa.guardar({ bonusDado: Date.now() });
-    try { await darBonusIndicacao(env, atual.indicadoPor, a.pid); } catch (e) { console.error('bonus indicacao', String(e)); }
+    const vale = !ehTeste(env, a.pid) && centavos(a.valor) >= centavos(BONUS_VALOR_MINIMO);
+    if (vale) try { await darBonusIndicacao(env, atual.indicadoPor, a.pid); } catch (e) { console.error('bonus indicacao', String(e)); }
   }
   if (a.pedido && status === 'ativa') { // o cartão ficou na assinatura: agora o código pode sair
     const pedCaixa = instancia(env, `pedido:${a.pedido}`), ped = await pedCaixa.campos();
@@ -1142,6 +1176,7 @@ async function conferirAssinatura(env, id, a) {
     }
   }
   await caixa.guardar({ status, proxima });
+  if (status === 'ativa') try { await bonusGuardados(env, a.pid); } catch (e) { console.error('bonus guardado', String(e)); } // depois da liberação gravada: o mês guardado de quem indicou entra já
   return caixa.campos();
 }
 

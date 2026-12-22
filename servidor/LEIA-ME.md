@@ -158,9 +158,15 @@ a lista `publicos`. Apagar a conta apaga as páginas.
 O checkout da landing e o `/pagar` do painel aceitam `ind`; a assinatura nasce com `indicadoPor`. Quando a **primeira
 mensalidade** do indicado é aplicada (`conferirAssinatura`), `darBonusIndicacao` dá um mês a quem indicou: emite uma licença
 com `ate` + 1 mês em `painel:<pid>` (campo `bonusEm`) e, se ele tem assinatura ativa no cartão, pausa a assinatura no
-Mercado Pago (`status: paused`) e marca um **alarme da Durable Object** (`pausaBonusAte`, 31 dias) que volta a autorizar
-sozinho (`alarm()`); enquanto isso `/assinatura` responde `ativa`. `GET /cofre/:id/indicacao?codigo=&pid=` devolve os
-indicados (`teste`, `pagou`, `bonus`) e o código novo (`bonus`), que o painel aplica.
+Mercado Pago (`status: paused`) e marca um **alarme da Durable Object** (`pausaBonusAte`) que volta a autorizar
+sozinho (`alarm()`); enquanto isso `/assinatura` responde `ativa`. A pausa vai até 2 dias depois de começar o último mês
+ganho (`voltaDoBonus`): com vários bônus os meses se somam e a pausa estica junto, sem um segundo pedido ao Mercado Pago.
+Antes de religar, o alarme confere a assinatura no Mercado Pago: se a pessoa cancelou por lá, não religa; se o Mercado Pago
+falha, tenta de novo a cada 6 horas, por até 7 dias. Só a 1ª mensalidade de valor cheio conta (o painel de teste, R$ 1, não
+dá mês), e indicar o próprio painel também não. Se quem indicou ainda não tem liberação, o mês fica em `bonusPendentes` do
+`painel:<pid>` e entra quando a assinatura dele fica ativa (`bonusGuardados`). `GET /cofre/:id/indicacao?codigo=&pid=` devolve os
+indicados (`teste`, `pagou`, `bonus`) e o código novo (`bonus`), que o painel aplica, só para a conta dona do código e o
+número de painel dela.
 
 **Avaliações.** `POST /cofre/:id/avaliacao { nota 1-5, texto, publicar, nome, cidade }` guarda na instância `avaliacoes`
 (uma por conta). `GET /avaliacoes` (público, sem autenticação) lista as autorizadas com nota ≥ 4, para a landing mostrar.

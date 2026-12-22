@@ -525,9 +525,10 @@ async function decifrar(s, chave) {
   return new TextDecoder().decode(bytes);
 }
 
-async function api(caminho, { metodo = 'GET', auth, id, corpo, aceitar = [], espera = 30000 } = {}) {
+async function api(caminho, { metodo = 'GET', auth, id, corpo, aceitar = [], espera = 30000, lic = false } = {}) {
   const h = {};
   if (auth) { h['x-cofre-auth'] = auth; h['x-cofre-aparelho'] = aparelho(); }
+  if (lic && S.pid && S.licenca && !S.exemplo) { h['x-painel'] = S.pid; h['x-licenca'] = S.licenca; } // o servidor confere a assinatura antes do que custa dinheiro ou fica público
   if (id) h['x-cofre-id'] = id;
   if (corpo) h['content-type'] = 'application/json';
   let res;
@@ -572,6 +573,7 @@ async function confirmarCodigo({ email, codigo, inicio, nome, modo }) {
   return { entrou: true };
 }
 async function entrarComMestre(email, mestre, modo) {
+  if (MODO_TESTE) throw new Error(SEM_NUVEM_TESTE);
   const k = await chavesDeEmail(email, mestre);
   const r = await api(`/cofre/${k.id}`, { auth: k.auth, aceitar: [403, 404, 429] });
   if (r.status === 404) throw new Error('Não achei essa conta. Confira o e-mail.');
@@ -672,6 +674,7 @@ function guardarNuvem() {
 }
 function guardarBase() { idbGravar(baseNuvem ? JSON.stringify(baseNuvem) : '', K_BASE).catch(() => {}); }
 async function carregarNuvem() {
+  if (MODO_TESTE) return; // a versão de teste fica só neste aparelho: sem conta, sem IA e sem links
   let n = lerJSON(lsLer(K_NUVEM));
   if (!n) { try { n = lerJSON(await comPrazo(idbLer(K_NUVEM), 2000)); } catch (e) { /* sem IndexedDB */ } }
   const codigo = limparCodigo(n?.codigo), email = limparEmail(n?.email);
@@ -742,7 +745,9 @@ async function passoSinc() {
 const JA_EXISTE = 'Já existe uma conta com esse e-mail. Se ela é sua, feche aqui e toque em "Já tenho conta".';
 const MUITAS_SENHAS = 'Muitas tentativas com a senha errada. Espere 15 minutos e tente de novo.';
 const FORA_DE_DIA = 'Chegaram mudanças de outro aparelho que ainda não entraram neste. Feche esta janela, toque em Sincronizar agora e tente de novo.';
+const SEM_NUVEM_TESTE = 'Na versão de teste não tem conta na nuvem: o que você anota fica só neste aparelho. A conta, a IA e os links funcionam no painel de verdade.';
 async function criarContaEmail(email, senha, mestre = '', comRec = true) {
+  if (MODO_TESTE) throw new Error(SEM_NUVEM_TESTE);
   if (S.exemplo) throw new Error('Comece o seu painel antes de criar a conta: o exemplo não vai para a conta.');
   mestre ||= await mestreDe(email, senha);
   const k = await chavesDeEmail(email, mestre), dados = paraNuvem(S);
@@ -758,6 +763,7 @@ async function criarContaEmail(email, senha, mestre = '', comRec = true) {
   catch (e) { return ''; }
 }
 async function entrarComEmail(email, senha, modo) {
+  if (MODO_TESTE) throw new Error(SEM_NUVEM_TESTE);
   const mestre = await mestreDe(email, senha), k = await chavesDeEmail(email, mestre);
   const r = await api(`/cofre/${k.id}`, { auth: k.auth, aceitar: [403, 404, 429] });
   if (r.status === 404) throw new Error('Não achei conta com esse e-mail. Confira se digitou igual ao do cadastro.');
@@ -943,7 +949,7 @@ const K_PUB = PREFIXO + 'publicos';
 const urlPublica = (tipo, token) => `${location.origin}${RAIZ_APP}${tipo}/?t=${token}`;
 const primeiroNomeDono = () => String(S.perfil.nome || '').trim().split(/\s+/)[0] || '';
 const msgFaxineira = im => `Oi! Este é o link das limpezas de ${im.nome}: ${urlPublica('f', im.linkF)}\n\nNele você vê as próximas saídas. Quando terminar uma limpeza, toque em "Marcar como feita" e mande as fotos por lá.`;
-const temPublicos = () => !!(nuvem && nuvem.email && !nuvem.pausa && !S.exemplo);
+const temPublicos = () => !!(nuvem && nuvem.email && !nuvem.pausa && !S.exemplo && !MODO_TESTE);
 function dadosPublicos() {
   const t = hoje(), corte = addDias(t, -7), fim = addDias(t, 45), out = {};
   const casa = im => ({ nome: im.nome, endereco: im.endereco || '', cidade: im.cidade || '', dono: primeiroNomeDono(), fone: S.perfil.fone || '' });
@@ -960,13 +966,13 @@ function dadosPublicos() {
   return out;
 }
 async function publicarPublicos() {
-  if (!temPublicos()) return;
+  if (!temPublicos() || !liberado()) return; // o servidor só publica para quem tem liberação válida
   const semLink = S.imoveis.filter(im => !im.linkF);
   if (semLink.length) { for (const im of semLink) im.linkF = novoToken(); salvar(); if (!dlg.open) render(); else refazerFolha(); } // cada casa ganha o link da faxineira sozinha
   const k = await chaves(), publicos = dadosPublicos();
   const marca = `${k.id}:${hashTexto(JSON.stringify(publicos))}`;
   if (lsLer(K_PUB) === marca) return;
-  await api(`/cofre/${k.id}/publicos`, { metodo: 'PUT', auth: k.auth, corpo: { publicos } });
+  await api(`/cofre/${k.id}/publicos`, { metodo: 'PUT', auth: k.auth, lic: true, corpo: { publicos } });
   lsGravar(K_PUB, marca);
 }
 let respEm = 0, buscandoResp = false, novidadesEm = 0, novidadesUlt = [];
@@ -1220,7 +1226,7 @@ function fatosIA() {
   };
 }
 const chaveFatos = () => hashTexto(JSON.stringify(fatosIA()));
-const iaLigada = () => !!(nuvem && S.perfil.ia !== false && !S.exemplo && S.imoveis.length && infoServidor?.ia);
+const iaLigada = () => !!(nuvem && S.perfil.ia !== false && !S.exemplo && !MODO_TESTE && S.imoveis.length && infoServidor?.ia);
 function pedirResumoIA({ forcar = false } = {}) {
   if (iaPedindo || !iaLigada()) return iaPedindo;
   const fatos = fatosIA(), chave = hashTexto(JSON.stringify(fatos)), t = hoje(), atual = S.ia;
@@ -1229,7 +1235,7 @@ function pedirResumoIA({ forcar = false } = {}) {
   iaPedindo = (async () => {
     try {
       const k = await chaves();
-      const r = await api('/ia', { metodo: 'POST', id: k.id, auth: k.auth, corpo: { fatos } });
+      const r = await api('/ia', { metodo: 'POST', id: k.id, auth: k.auth, lic: true, corpo: { fatos } });
       if (!r.resumo) throw new Error('A IA não mandou o resumo.');
       S.ia = { dia: t, resumo: String(r.resumo), dicas: (Array.isArray(r.dicas) ? r.dicas : []).slice(0, 3).map(String), em: Date.now(), chave };
       salvar();
@@ -1586,7 +1592,7 @@ function bannerExemplo() {
   return `<div class="exemplo-faixa" role="note"><p><b>Você está no exemplo.</b> O que você anotar aqui não fica guardado.</p><button class="btn-mini" type="button" data-a="comecar-zero">Começar o meu painel</button></div>`;
 }
 /* a faixa da versão de teste: fica em todas as telas, para ninguém confundir com o painel de verdade */
-const bannerTeste = () => (MODO_TESTE ? `<div class="exemplo-faixa faixa-teste" role="note"><p><b>Versão de teste, liberada.</b> Nada é cobrado, e o que você anota aqui fica separado do painel de verdade.</p><a class="btn-mini" href="${RAIZ_APP}">Painel de verdade</a></div>` : '');
+const bannerTeste = () => (MODO_TESTE ? `<div class="exemplo-faixa faixa-teste" role="note"><p><b>Versão de teste, liberada.</b> Nada é cobrado, e o que você anota aqui fica só neste aparelho, separado do painel de verdade. Aqui não tem conta na nuvem, IA, links nem pedido do Modelo 3D.</p><a class="btn-mini" href="${RAIZ_APP}">Painel de verdade</a></div>` : '');
 function primeiroPasso() {
   const passos = [
     ['Cadastre o seu imóvel', 'Nome, diária e os horários de entrada e saída.', false],
@@ -1618,7 +1624,7 @@ function itemTarefa(x, comData = true) {
 /* ---------- conta obrigatória ----------
    O painel só abre com e-mail e senha. Quem já usava sem conta (ou com o código antigo de 20 letras) cria a conta aqui,
    e o que está no aparelho vai junto. O exemplo continua aberto para quem só quer olhar. */
-const precisaConta = () => pronto && !S.boasVindas && !S.exemplo && !nuvem?.email;
+const precisaConta = () => pronto && !S.boasVindas && !S.exemplo && !MODO_TESTE && !nuvem?.email; // a versão de teste não tem conta: fica só no aparelho
 function viewPrecisaConta() {
   const tem = S.imoveis.length > 0 || S.reservas.length > 0;
   return `<section class="bv intro bv-t bv-conta">
@@ -1649,7 +1655,7 @@ function viewBoasVindas() {
           <p class="bvt-dica">${codigoLigado() ? 'Para entrar ou criar a conta, basta o e-mail: chega um código nele, sem senha. O exemplo são duas casas inventadas, para mexer à vontade.' : 'Duas casas inventadas, com meses de reservas, para você mexer à vontade. Não pede cadastro e não cobra nada.'}</p>
         </div>
       </form>
-      ${codigoLigado() ? '' : `<p class="bvt-entrar-linha"><button class="bvt-entrar" type="button" data-a="entrar-conta">${ic('usuario')}Já tenho conta</button></p>`}
+      ${codigoLigado() || MODO_TESTE ? '' : `<p class="bvt-entrar-linha"><button class="bvt-entrar" type="button" data-a="entrar-conta">${ic('usuario')}Já tenho conta</button></p>`}
     </div>
 
     <div class="bvt-palco">
@@ -1684,7 +1690,8 @@ function viewBoasVindas() {
         <li><span><b>Escolha o plano.</b> ${esc(preco)}.</span></li>
       </ol>
       <div class="bv-botoes">
-        <button class="btn largo" type="button" data-a="${codigoLigado() ? 'entrar-email' : 'criar-conta-inicio'}" data-inicio="1">${codigoLigado() ? 'Entrar com e-mail' : 'Criar minha conta'}</button>
+        ${MODO_TESTE ? '<button class="btn largo" type="submit" form="bv-form" name="modo" value="zero">Começar o teste</button>' // na versão de teste não há conta: o painel começa direto neste aparelho
+          : `<button class="btn largo" type="button" data-a="${codigoLigado() ? 'entrar-email' : 'criar-conta-inicio'}" data-inicio="1">${codigoLigado() ? 'Entrar com e-mail' : 'Criar minha conta'}</button>`}
         <button class="btn btn-sec largo" type="submit" form="bv-form" name="modo" value="exemplo">Ver o exemplo</button>
       </div>
     </div>
@@ -1997,7 +2004,7 @@ function viewAjustes() {
 const M3D_EXTERNAS = [['piscina', 'Piscina'], ['area-gourmet', 'Área gourmet ou churrasqueira'], ['varanda', 'Varanda ou deck'], ['jardim', 'Jardim ou quintal'], ['garagem', 'Garagem'], ['vista', 'Vista para mar, lago ou montanha']];
 const M3D_VALOR = 479.9;
 function pago3d() { // a 1ª mensalidade já entrou?
-  if (S.exemplo || !liberado()) return false;
+  if (S.exemplo || MODO_TESTE || !liberado()) return false;
   const a = assinaturaAuto();
   if (a) return (a.pagas || 0) >= 1;
   return !LIC.ate || LIC.ate > addDias(hoje(), 20); // sem assinatura no cartão: liberação paga por Pix ou antiga
@@ -2053,7 +2060,7 @@ function pedirModelo3d(id) {
   const plano = PIX.casas.find(x => x.n >= (LIC.n || 1));
   const ext = (m.externas || []).map(v => (M3D_EXTERNAS.find(x => x[0] === v) || [, v])[1]).join(', ') || 'nenhuma';
   const txt = m.entregueEm ? `Olá! Quero falar sobre o modelo 3D da casa "${im.nome}" (conta ${nuvem?.email || ''}).`
-    : `Olá! Quero o meu modelo 3D da casa "${im.nome}".\nConta: ${nuvem?.email || ''}${plano ? ` · plano ${plano.nome}` : ''}\nQuartos: ${m.quartos} · Banheiros: ${m.banheiros} · Andares: ${m.andares}${m.area ? ` · Área: ${m.area} m²` : ''}\nÁrea externa: ${ext}\nPlanta: ${{ sim: 'tenho a planta', desenho: 'tenho um desenho com medidas', nao: 'não tenho' }[m.planta] || 'não informado'}${m.obs ? `\nObs.: ${m.obs}` : ''}\nVou mandar a planta e as fotos aqui.`;
+    : `Olá! Quero o meu modelo 3D da casa "${im.nome}".\nConta: ${nuvem?.email || ''} · painel ${fmtPid(S.pid)}${plano ? ` · plano ${plano.nome}` : ''}\nQuartos: ${m.quartos} · Banheiros: ${m.banheiros} · Andares: ${m.andares}${m.area ? ` · Área: ${m.area} m²` : ''}\nÁrea externa: ${ext}\nPlanta: ${{ sim: 'tenho a planta', desenho: 'tenho um desenho com medidas', nao: 'não tenho' }[m.planta] || 'não informado'}${m.obs ? `\nObs.: ${m.obs}` : ''}\nVou mandar a planta e as fotos aqui.`;
   window.open(whatsPix(txt), '_blank', 'noopener');
   if (!m.pedidoEm && !m.entregueEm) mudar(() => { S.modelos3d[id] = { ...m, pedidoEm: hoje() }; }, 'Pedido aberto no WhatsApp. Mande a planta e as fotos por lá.', false);
 }
@@ -2273,8 +2280,8 @@ function asLigar() {
 }
 async function asEnviar(texto) {
   texto = String(texto || '').trim().slice(0, 1000); if (!texto || AS.ocupado) return;
-  if (S.exemplo || !nuvem) { // sem conta não há para onde perguntar: a tela explica, em vez de um aviso que some
-    AS.itens.push({ tipo: 'eu', texto, novo: true }, { tipo: 'aviso', novo: true, texto: S.exemplo ? 'No exemplo a Assistente não responde. Comece o seu painel para conversar com ela sobre as suas casas.' : 'Entre na sua conta para conversar com a Assistente.', acao: S.exemplo ? 'comecar-zero' : 'criar-conta', botao: S.exemplo ? 'Começar o meu painel' : 'Entrar na conta' });
+  if (S.exemplo || MODO_TESTE || !nuvem) { // sem conta não há para onde perguntar: a tela explica, em vez de um aviso que some
+    AS.itens.push({ tipo: 'eu', texto, novo: true }, { tipo: 'aviso', novo: true, texto: MODO_TESTE ? 'Na versão de teste a Assistente não responde. Ela funciona no painel de verdade, para quem assina o Chave.' : S.exemplo ? 'No exemplo a Assistente não responde. Comece o seu painel para conversar com ela sobre as suas casas.' : 'Entre na sua conta para conversar com a Assistente.', acao: S.exemplo ? 'comecar-zero' : 'criar-conta', botao: S.exemplo ? 'Começar o meu painel' : 'Entrar na conta' });
     asRender(); return;
   }
   if (infoServidor && !infoServidor.assistente) { toast('A Assistente ainda não está ligada no servidor.'); return; }
@@ -2288,11 +2295,11 @@ async function asEnviar(texto) {
   const busca = setTimeout(() => { AS.buscando = true; rotulo('Está demorando um pouco mais. Pode ser uma busca na internet…'); }, 9000);
   try {
     const k = await chaves();
-    const r = await api('/assistente', { metodo: 'POST', id: k.id, auth: k.auth, espera: 120000, corpo: { pergunta: texto, historico: AS.hist.slice(-10), fatos: fatosAssistente() } });
+    const r = await api('/assistente', { metodo: 'POST', id: k.id, auth: k.auth, lic: true, espera: 120000, corpo: { pergunta: texto, historico: AS.hist.slice(-10), fatos: fatosAssistente() } });
     if (!r.texto && !r.mensagem && !r.lista?.length) throw new Error('A Assistente não respondeu. Tente de novo.');
     AS.hist.push({ papel: 'eu', texto }, { papel: 'ia', texto: String(r.texto || '') + (r.mensagem ? '\n[texto pronto escrito]' : '') });
     AS.itens.push({ tipo: 'ia', novo: true, res: { ...r, em: Date.now() } }); asGuardar();
-  } catch (e) { AS.itens.push({ tipo: 'erro', novo: true, texto: e.message || 'Não consegui responder agora.', pergunta: e.status === 429 ? '' : texto }); }
+  } catch (e) { AS.itens.push({ tipo: 'erro', novo: true, texto: e.message || 'Não consegui responder agora.', pergunta: e.status === 429 || e.status === 402 ? '' : texto }); }
   finally { clearInterval(fases); clearTimeout(busca); AS.ocupado = false; AS.buscando = false; if (ui.aba === 'assistente') asRender(); }
 }
 /* voz: reconhecimento do próprio navegador (nada de áudio vai para o servidor da Chave) */
@@ -3800,6 +3807,7 @@ function previaICS(f) {
 
 /* ---------- conta: telas ---------- */
 function blocoNuvem() {
+  if (MODO_TESTE) return bloco('Sua conta', `<p class="calmo">${SEM_NUVEM_TESTE}</p>`);
   if (!nuvem) {
     return bloco('Sua conta', `<p class="calmo">No seu painel, você entra com o seu e-mail em qualquer celular ou computador e não perde nada se trocar de aparelho${infoServidor?.ia ? '. Ele também fecha as datas no Airbnb e no Booking e escreve o resumo do dia com IA' : '. Ele também fecha as datas no Airbnb e no Booking'}.</p>
       <p class="nota-ic">${ic('cadeado')}<span>${codigoLigado() ? 'Os dados ficam cifrados na sua conta. Para entrar, chega um código no seu e-mail.' : 'Os dados vão cifrados com a sua senha.'}</span></p>
@@ -3888,6 +3896,7 @@ function depoisDeEntrar(opc) { // também é chamada direto como resposta de env
 }
 /* as folhas da conta deixam o navegador oferecer para guardar a senha (as outras folhas não têm preenchimento automático) */
 function folhaConta(titulo, corpo, opcoes) {
+  if (MODO_TESTE) { folha('Versão de teste', `<p class="calmo">${SEM_NUVEM_TESTE}</p>`, { rodape: `<footer class="folha-pe"><a class="btn largo" href="${RAIZ_APP}">Ir para o painel de verdade</a></footer>` }); return; }
   folha(titulo, corpo, opcoes);
   $('#folha-form', dlg).setAttribute('autocomplete', 'on');
 }
@@ -3973,6 +3982,7 @@ function formSenhaUmaVez(ctx) {
 }
 /* os botões de entrar: com o código ligado no servidor, um botão só; sem ele, criar conta e já tenho conta */
 function botoesEntrar(onde) {
+  if (MODO_TESTE) return `<p class="dica">${SEM_NUVEM_TESTE}</p>`;
   if (codigoLigado()) return `<button class="btn largo" type="button" data-a="entrar-email" data-inicio="${onde === 'inicio' ? '1' : ''}">${ic('usuario')}Entrar com e-mail</button>${onde === 'inicio' ? '' : '<p class="bvt-dica">Se ainda não tem conta, ela é criada na hora. Sem senha: chega um código no seu e-mail.</p>'}`;
   return onde === 'inicio' ? `<button class="btn largo" type="button" data-a="criar-conta-inicio">${ic('usuario')}Criar minha conta</button>`
     : `<button class="btn largo" type="button" data-a="criar-conta">${ic('usuario')}Criar minha conta</button><button class="btn btn-sec largo" type="button" data-a="entrar-conta">${ic('chave')}Já tenho conta</button>`;

@@ -67,7 +67,8 @@ O worker lê os secrets como variáveis de ambiente (`env.MP_ACCESS_TOKEN`, `env
 | Variável | Hoje | Para quê |
 |---|---|---|
 | `ORIGENS` | github.io, painelchave.com.br, www | Sites que podem chamar o servidor pelo navegador (CORS). Se o painel mudar de endereço, mude aqui. |
-| `IA_LIMITE_DIA` / `IA_LIMITE_CONTA` | 60 / 12 | Resumos com IA por dia, no total e por conta. |
+| `EXIGIR_ASSINATURA` | `"sim"` | A IA, a Assistente e a publicação dos links do hóspede e da faxineira só respondem a quem manda um código de liberação válido (pago ou nos dias grátis), com 3 dias de folga depois do vencimento. Sem ele: recusa com 402. Vazio desliga a conferência (só para emergência). |
+| `IA_LIMITE_DIA` / `IA_LIMITE_CONTA` | 2000 / 12 | Resumos com IA por dia: o primeiro é só um disjuntor do servidor inteiro; o segundo vale por conta e por número de painel. |
 | `PAGAMENTO_ABERTO` | `"sim"` | Pagamento automático para todos os painéis. Vazio = só o painel de teste. |
 | `ASSINATURA_ABERTA` | `"sim"` | Renovação sozinha no cartão para todos. Vazio = só o painel de teste. |
 | `MES_GRATIS` | `""` | Promoção de fim de ano: 1º imóvel grátis, cada imóvel a mais R$ 89,90, mensalidade só depois de `PROMO_ATE`; o código só sai com o cartão cadastrado. Vazio = sem promoção. |
@@ -218,7 +219,8 @@ texto pronto, botão do Google Maps e páginas consultadas. Usa o mesmo secret `
 
 - Modelo: `ASSISTENTE_MODELO` em `wrangler.toml` (hoje `claude-haiku-5-5`; para o Sonnet, `claude-sonnet-5-5`). O Haiku não aceita o
   "plano B automático", então o código só o liga nos outros modelos.
-- Limites por conta: `ASSISTENTE_LIMITE_CONTA` por dia e `ASSISTENTE_LIMITE_MES` por mês; teto do servidor: `ASSISTENTE_LIMITE_DIA`.
+- Só para quem assina: o painel manda o número dele (`x-painel`) e o código de liberação (`x-licenca`), e o servidor confere (veja `EXIGIR_ASSINATURA`).
+- Limites por conta e por número de painel (o mesmo código copiado em várias contas divide a cota): `ASSISTENTE_LIMITE_CONTA` por dia e `ASSISTENTE_LIMITE_MES` por mês; teto do servidor, só como disjuntor: `ASSISTENTE_LIMITE_DIA`.
 - `ASSISTENTE_BUSCA = "nao"` desliga a busca na internet.
-- A aba aparece para todos os clientes (e na versão de teste). O resumo do dia usa o modelo de `RESUMO_MODELO` (hoje `claude-haiku-5-5`). O texto do prompt NÃO fica no repositório (ele é público): crie o secret `ASSISTENTE_PROMPT` em GitHub, Settings, Secrets and variables, Actions. Sem ele a Assistente fica desligada (`assistente: false` no /ping). Para testar no computador, ponha o texto num arquivo `servidor/.dev.vars` (ignorado pelo git): `ASSISTENTE_PROMPT="..."`.
+- A aba aparece para todos os clientes. Na versão de teste ela não responde (lá não há conta na nuvem, e o servidor não aceita a liberação de teste). O resumo do dia usa o modelo de `RESUMO_MODELO` (hoje `claude-haiku-5-5`). O texto do prompt NÃO fica no repositório (ele é público): crie o secret `ASSISTENTE_PROMPT` em GitHub, Settings, Secrets and variables, Actions. Sem ele a Assistente fica desligada (`assistente: false` no /ping). Para testar no computador, ponha o texto num arquivo `servidor/.dev.vars` (ignorado pelo git): `ASSISTENTE_PROMPT="..."`.
 

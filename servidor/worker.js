@@ -28,8 +28,9 @@
  *   PUT    /cofre/:id/agendas        { agendas: { token: { nome, eventos: [[entrada, saida, canal]] } } }
  *   GET    /agenda/:token.ics?sem=airbnb|booking
  *   GET    /ics?url=https://...
- *   POST   /ia                       { fatos }   headers x-cofre-id e x-cofre-auth
+ *   POST   /ia                       { fatos }   headers x-cofre-id, x-cofre-auth, x-painel e x-licenca (só para quem assina: veja assinante())
  *   POST   /assistente               { pergunta, historico, fatos }   mesmos headers: conversa com a Assistente (IA especialista em temporada)
+ *   PUT    /cofre/:id/publicos       { publicos }   header x-cofre-auth, x-painel e x-licenca: o que os links do hóspede e da faxineira mostram
  *   POST   /pagar                    { pid, modo, q, plano, licenca, volta }  →  { pedido, url, valor }
  *   POST   /mp/aviso                 aviso do Mercado Pago (webhook)
  *   GET    /liberacao?pedido=ID      →  { situacao: 'aberto' | 'recusado' | 'pago', codigo }
@@ -38,7 +39,7 @@
  *   GET    /assinatura?id=ID         →  { situacao: 'aberta' | 'ativa' | 'pausada' | 'cancelada', proxima, ate, codigo }
  *   POST   /assinatura/cancelar      { id, pid }  →  { ok, canceladas }: a conta vai ser apagada, a renovação no cartão para
  *
- * Variáveis (wrangler.toml): ORIGENS, IA_LIMITE_DIA, IA_LIMITE_CONTA, ASSISTENTE_LIMITE_DIA, ASSISTENTE_LIMITE_CONTA, ASSISTENTE_LIMITE_MES,
+ * Variáveis (wrangler.toml): ORIGENS, EXIGIR_ASSINATURA, IA_LIMITE_DIA, IA_LIMITE_CONTA, ASSISTENTE_LIMITE_DIA, ASSISTENTE_LIMITE_CONTA, ASSISTENTE_LIMITE_MES,
  *   ASSISTENTE_MODELO (troca o modelo só da Assistente), RESUMO_MODELO (o do resumo do dia) e ASSISTENTE_BUSCA ("nao" desliga a busca na internet).
  * Secrets: ANTHROPIC_API_KEY, MP_ACCESS_TOKEN, ASSISTENTE_PROMPT (o texto do prompt da Assistente, que não fica no repositório público).
  */
@@ -191,6 +192,15 @@ export class Cofre extends DurableObject {
     if (n > limite) return { status: 429 };
     await this.ctx.storage.put(chave, n);
     return { status: 200, usadas: n };
+  }
+  /* uso por número de painel (na instância uso:PID, longe dos dados de pagamento de painel:PID): o mesmo código de liberação copiado em várias contas divide a mesma cota */
+  async usarPorPainel(tipo, limiteDia, limiteMes) {
+    const dia = hoje(), mes = dia.slice(0, 7), k = `uso:${tipo}`, u = (await this.ctx.storage.get(k)) || {};
+    const nd = (u.d === dia ? u.nd || 0 : 0) + 1, nm = (u.m === mes ? u.nm || 0 : 0) + 1;
+    if (limiteMes && nm > limiteMes) return { ok: false, motivo: 'mes' };
+    if (nd > limiteDia) return { ok: false, motivo: 'dia' };
+    await this.ctx.storage.put(k, { d: dia, nd, m: mes, nm });
+    return { ok: true };
   }
   async usarAssistente(auth, limiteDia, limiteMes, ap) { // as perguntas à Assistente têm cota própria: por dia e por mês, para o custo caber no plano
     const s = await this._situacao(auth, ap);
@@ -396,7 +406,7 @@ function cors(req, env) {
   return o ? {
     'access-control-allow-origin': o,
     'access-control-allow-methods': 'GET, PUT, POST, DELETE, OPTIONS',
-    'access-control-allow-headers': 'content-type, x-cofre-id, x-cofre-auth, x-cofre-aparelho',
+    'access-control-allow-headers': 'content-type, x-cofre-id, x-cofre-auth, x-cofre-aparelho, x-painel, x-licenca',
     'access-control-max-age': '86400',
     vary: 'origin',
   } : { vary: 'origin' };
@@ -775,6 +785,35 @@ async function licencaVale(env, pid, codigo) {
     if (await crypto.subtle.verify({ name: 'ECDSA', hash: 'SHA-256' }, k, sig, msg)) return { n, ate: v === 3 ? somaDias(DIA0, dias) : '' };
   }
   return null;
+}
+/* Quem assina. O painel manda o número dele (header x-painel) e o código de liberação (x-licenca); o servidor confere a
+   assinatura do código e a validade. Vale para quem paga e para quem está nos dias grátis (esse código vence no fim do teste).
+   TOLERANCIA: dias depois do vencimento em que ainda vale, porque a cobrança do mês pode levar um pouco para virar código novo.
+   A versão de teste do painel (/teste/) assina com uma chave que o servidor não conhece: lá a IA e os links não funcionam.
+   EXIGIR_ASSINATURA = "sim" (wrangler.toml) liga a conferência; sem ela, tudo segue como antes. */
+const TOLERANCIA = 3;
+const exigeAssinatura = env => String(env.EXIGIR_ASSINATURA || '').trim().toLowerCase() === 'sim';
+const licCache = new Map(); // conferir a assinatura custa pouco, mas o mesmo código volta a cada pergunta
+async function assinante(env, req) {
+  const pid = String(req.headers.get('x-painel') || '').toUpperCase(), codigo = String(req.headers.get('x-licenca') || '').toUpperCase();
+  if (!ehPid(pid) || !codigo || codigo.length > 160) return { motivo: 'sem' };
+  const k = `${pid}|${codigo}`;
+  let l = licCache.get(k);
+  if (l === undefined) {
+    l = await licencaVale(env, pid, codigo);
+    if (licCache.size > 1000) licCache.clear();
+    licCache.set(k, l);
+  }
+  if (!l) return { motivo: 'invalida' };
+  if (l.ate && hoje() > somaDias(l.ate, TOLERANCIA)) return { motivo: 'vencida', ate: l.ate };
+  return { pid, n: l.n, ate: l.ate };
+}
+/* para o que custa dinheiro ou fica público (IA, Assistente, links): sem assinatura válida, recusa com 402 e uma frase para a pessoa */
+function exigirAssinante(env, a, oQue) {
+  if (a.pid || !exigeAssinatura(env)) return;
+  if (a.motivo === 'sem') throw new Falha(402, `Recarregue a página para usar ${oQue}: o painel foi atualizado.`, { assinatura: 'sem' });
+  if (a.motivo === 'vencida') throw new Falha(402, `A mensalidade venceu em ${a.ate.split('-').reverse().join('/')}. Renove em Ajustes para voltar a usar ${oQue}.`, { assinatura: 'vencida' });
+  throw new Falha(402, `${oQue.charAt(0).toUpperCase() + oQue.slice(1)} é para quem assina o Chave.`, { assinatura: 'invalida' });
 }
 /* o código novo: quantidade de imóveis + validade (ou só a quantidade, para quem não tem mensalidade) */
 async function emitirLicenca(env, pid, n, ate) {
@@ -1299,6 +1338,8 @@ async function rota(req, env) {
     if (!env.ANTHROPIC_API_KEY) throw new Falha(503, 'A IA ainda não foi ligada neste servidor.');
     const id = req.headers.get('x-cofre-id'), auth = req.headers.get('x-cofre-auth') || '', ap = req.headers.get('x-cofre-aparelho') || '';
     if (!ehId(id) || !auth) throw new Falha(401, 'Ligue a conta na nuvem para usar a IA.');
+    const quem = await assinante(env, req);
+    exigirAssinante(env, quem, 'a IA');
     const { fatos } = await corpoJSON(req, 60 * 1024);
     if (!fatos || typeof fatos !== 'object') throw new Falha(400, 'Faltaram os fatos do dia.');
     const uso = await instancia(env, `cofre:${id}`).usarIA(auth, Number(env.IA_LIMITE_CONTA) || 12, ap);
@@ -1306,7 +1347,8 @@ async function rota(req, env) {
     if (uso.status === 403) throw new Falha(403, NAO_CONFERE);
     if (uso.trava) throw new Falha(429, MUITAS);
     if (uso.status === 429) throw new Falha(429, 'A IA já escreveu bastante hoje para esta conta. Amanhã tem mais.');
-    const livre = await instancia(env, 'geral').contar(`ia:${hoje()}`, Number(env.IA_LIMITE_DIA) || 60);
+    if (quem.pid && !(await instancia(env, `uso:${quem.pid}`).usarPorPainel('ia', Number(env.IA_LIMITE_CONTA) || 12, 0)).ok) throw new Falha(429, 'A IA já escreveu bastante hoje para este painel. Amanhã tem mais.');
+    const livre = await instancia(env, 'geral').contar(`ia:${hoje()}`, Number(env.IA_LIMITE_DIA) || 2000);
     if (!livre) throw new Falha(429, 'A IA chegou ao limite do dia no servidor. Amanhã volta.');
     return json(req, env, await pedirIA(env, fatos));
   }
@@ -1315,17 +1357,23 @@ async function rota(req, env) {
     if (!env.ANTHROPIC_API_KEY || !env.ASSISTENTE_PROMPT) throw new Falha(503, 'A Assistente ainda não foi ligada neste servidor.');
     const id = req.headers.get('x-cofre-id'), auth = req.headers.get('x-cofre-auth') || '', ap = req.headers.get('x-cofre-aparelho') || '';
     if (!ehId(id) || !auth) throw new Falha(401, 'Ligue a conta na nuvem para usar a Assistente.');
+    const quem = await assinante(env, req);
+    exigirAssinante(env, quem, 'a Assistente');
     const corpo = await corpoJSON(req, 160 * 1024);
     const pergunta = limpoA(corpo.pergunta, 1000), fatos = corpo.fatos;
     if (!pergunta) throw new Falha(400, 'Escreva a pergunta.');
     if (!fatos || typeof fatos !== 'object' || Array.isArray(fatos)) throw new Falha(400, 'Faltaram os dados do painel.');
     const historico = (Array.isArray(corpo.historico) ? corpo.historico : []).slice(-10).map(h => ({ papel: h && h.papel === 'ia' ? 'ia' : 'eu', texto: limpoA(h && h.texto, 1500) })).filter(h => h.texto);
-    const uso = await instancia(env, `cofre:${id}`).usarAssistente(auth, Number(env.ASSISTENTE_LIMITE_CONTA) || 15, Number(env.ASSISTENTE_LIMITE_MES) || 60, ap);
+    const uso = await instancia(env, `cofre:${id}`).usarAssistente(auth, Number(env.ASSISTENTE_LIMITE_CONTA) || 15, Number(env.ASSISTENTE_LIMITE_MES) || 30, ap);
     if (uso.status === 404) throw new Falha(401, 'Essa conta não existe mais na nuvem.');
     if (uso.status === 403) throw new Falha(403, NAO_CONFERE);
     if (uso.trava) throw new Falha(429, MUITAS);
     if (uso.status === 429) throw new Falha(429, uso.motivo === 'mes' ? 'Você usou todas as perguntas deste mês. No dia 1º tem mais.' : 'Você já fez muitas perguntas hoje. Amanhã tem mais.');
-    const livre = await instancia(env, 'geral').contar(`as:${hoje()}`, Number(env.ASSISTENTE_LIMITE_DIA) || 200);
+    if (quem.pid) {
+      const up = await instancia(env, `uso:${quem.pid}`).usarPorPainel('as', Number(env.ASSISTENTE_LIMITE_CONTA) || 15, Number(env.ASSISTENTE_LIMITE_MES) || 30);
+      if (!up.ok) throw new Falha(429, up.motivo === 'mes' ? 'Este painel já usou todas as perguntas do mês. No dia 1º tem mais.' : 'Este painel já fez muitas perguntas hoje. Amanhã tem mais.');
+    }
+    const livre = await instancia(env, 'geral').contar(`as:${hoje()}`, Number(env.ASSISTENTE_LIMITE_DIA) || 1500);
     if (!livre) throw new Falha(429, 'A Assistente chegou ao limite do dia no servidor. Amanhã volta.');
     return json(req, env, { ...(await pedirAssistente(env, { pergunta, historico, fatos })), restam: uso.restam });
   }
@@ -1378,6 +1426,7 @@ async function rota(req, env) {
     }
     if (cf[2] === '/publicos') { // as páginas do hóspede e da faxineira desta conta: o que cada link mostra
       if (m !== 'PUT') throw new Falha(405, 'Método não aceito.');
+      exigirAssinante(env, await assinante(env, req), 'os links do hóspede e da faxineira');
       const { publicos } = await corpoJSON(req, 1024 * 1024);
       const lista = Object.entries(publicos && typeof publicos === 'object' ? publicos : {}).filter(([t, v]) => ehToken(t) && v && ['h', 'f'].includes(v.tipo)).slice(0, 60);
       const r = await cofre.trocarPublicos(auth, lista.map(([t]) => t), ap);
@@ -1419,6 +1468,7 @@ async function rota(req, env) {
       if (m !== 'GET') throw new Falha(405, 'Método não aceito.');
       const i = await cx.lerIndicacao();
       if (i.dono && i.dono !== id) throw new Falha(409, 'Esse código já é de outra conta.');
+      if (i.dono !== id || i.pid !== pid) return json(req, env, { indicados: [] }); // o código ainda não é desta conta, ou é de outro painel: nada de liberação de ninguém
       const painel = await instancia(env, `painel:${pid}`).campos();
       return json(req, env, { indicados: (i.indicados || []).map(x => ({ em: x.em, status: x.status })), ...(painel.bonusEm && painel.codigo ? { bonus: { codigo: painel.codigo, ate: painel.ate, em: painel.bonusEm } } : {}) });
     }

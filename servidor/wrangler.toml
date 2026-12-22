@@ -6,17 +6,21 @@ compatibility_flags = ["nodejs_compat"]
 [vars]
 # Endereços que podem chamar o servidor pelo navegador (separados por vírgula).
 ORIGENS = "https://jgg190310-ops.github.io,https://painelchave.com.br,https://www.painelchave.com.br,https://chavetemporada.com.br,https://www.chavetemporada.com.br"
-# Quantos resumos da IA o servidor escreve por dia, somando todas as contas.
-IA_LIMITE_DIA = "60"
-# Quantos resumos da IA cada conta pode pedir por dia.
+# A IA, a Assistente e os links do hóspede e da faxineira só respondem a quem tem liberação válida (paga ou nos dias grátis).
+# Para desligar a conferência numa emergência, deixe vazio ("").
+EXIGIR_ASSINATURA = "sim"
+# Teto do servidor por dia, somando todos os painéis: é só um disjuntor contra abuso. O limite de verdade é por conta e por painel.
+IA_LIMITE_DIA = "2000"
+# Quantos resumos da IA cada conta (e cada número de painel) pode pedir por dia.
 IA_LIMITE_CONTA = "12"
 # O resumo do dia sai para todos os clientes: no modelo mais barato ele custa centavos por mês. Sem esta linha vale o modelo mais forte.
 RESUMO_MODELO = "claude-haiku-5-5"
 # A Assistente (conversa com a IA). Cada pergunta custa de verdade: com o modelo mais forte, perto de R$ 0,30 a R$ 0,50 (Haiku: 1 a 2 centavos), e
-# perto de R$ 1 (às vezes mais) quando ela pesquisa na internet. Por isso os limites: por conta por dia e por mês, e o teto do servidor por dia.
+# perto de R$ 1 (às vezes mais) quando ela pesquisa na internet. Por isso os limites: por conta e por painel, por dia e por mês,
+# e o teto do servidor por dia (só disjuntor: 1500 perguntas, perto de R$ 30 a R$ 75 num dia de abuso no Haiku).
 ASSISTENTE_LIMITE_CONTA = "15"
 ASSISTENTE_LIMITE_MES = "30"
-ASSISTENTE_LIMITE_DIA = "200"
+ASSISTENTE_LIMITE_DIA = "1500"
 ASSISTENTE_MODELO = "claude-haiku-5-5"   # o mais barato (1 a 2 centavos por pergunta); para o Sonnet, troque por "claude-sonnet-5-5"
 # ASSISTENTE_BUSCA = "nao"                  (desliga a busca na internet)
 # Pagamento automático (Mercado Pago). Precisa do secret MP_ACCESS_TOKEN. Com ele guardado:

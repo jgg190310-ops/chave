@@ -108,6 +108,7 @@ function datasFortes(de, n = 6) {
 
 /* ---------- ícones (traço, 24×24) ---------- */
 const IC = {
+  selo: '<circle cx="12" cy="9.5" r="6"/><path d="m9.6 9.7 1.7 1.7 3.2-3.3M8.5 14.7 7 21l5-2.5L17 21l-1.5-6.3"/>',
   cubo: '<path d="M12 3 4 7.5v9L12 21l8-4.5v-9z"/><path d="m4 7.5 8 4.5 8-4.5M12 12v9"/>',
   play: '<path d="M8 5.5v13l10.5-6.5z" fill="currentColor"/>',
   casa: '<path d="M4 10.5 12 4l8 6.5V20h-5.5v-5.5h-5V20H4z"/>',
@@ -766,7 +767,8 @@ function cartaoEscola() {
     <span class="ec-txt"><span class="ec-rot">Seu curso de brinde</span>
       <span class="ec-t" id="ec-t">Escola Chave</span>
       <span class="ec-d">6 cursos para entender o mundo da casa de temporada e aplicar no mesmo dia: preço, anúncio, fotos, reserva direta e golpe.</span>
-      <span class="ec-tem"><span><b>29</b> aulas</span><span><b>15</b> ferramentas</span><span>provas</span><span>certificado com o seu nome</span></span>
+      <span class="ec-tem"><span><b>29</b> aulas</span><span><b>15</b> ferramentas</span><span>provas</span></span>
+      <span class="ec-cert">${ic('selo')}Certificado com o seu nome</span>
       <span class="ec-vale">Vale R$&nbsp;${numP(ESCOLA_VALOR)} e vem de brinde ${amostra ? 'com a assinatura do Chave, inclusive nos 15 dias grátis' : 'com a sua assinatura'}.</span>
       ${!amostra && vale && comecou ? `<span class="ec-barra" role="img" aria-label="${feitas} de ${total} aulas feitas"><i style="width:${Math.max(2, feitas / total * 100).toFixed(1)}%"></i></span>` : ''}
       <span class="ec-pe"><span class="ec-estado">${estado}</span><span class="ec-bt">${ic('play')}${amostra ? 'Ver a amostra' : !vale ? 'Ver a escola' : comecou && feitas < total ? 'Continuar o curso' : feitas >= total ? 'Abrir a escola' : 'Começar o curso'}</span></span>
@@ -1849,11 +1851,44 @@ async function fotoEscolhida(alvo) {
     cx.querySelector('.foto-dica').textContent = 'Foto escolhida. Toque em Salvar para guardar.';
   } catch (e) { erro(e.message); }
 }
+/* a capa do Início: uma cena de casa de temporada (vídeo do Higgsfield, mudo, em loop e com pôster) atrás da data e da
+   saudação. No celular, a casa de praia (vertical, recortada); no computador, a casa da piscina (larga). O vídeo é um só:
+   a cada desenho do Início ele muda para a capa nova sem recomeçar. Quem pediu menos movimento ou economia de dados, e a
+   capa fora da tela, ficam com a foto parada. Se a pessoa pôs foto na casa, ela aparece num quadro, no canto. */
+const CAPA_CENAS = { cel: 'capa-praia', pc: 'capa-piscina' }, CAPA_PC = '(min-width: 620px)', CAPA_INICIO = 4; // o pôster é o quadro dos 4 s (hora azul)
+function capaCena() {
+  if (!VISUAL) return '';
+  return `<span class="capa-cena" aria-hidden="true"><picture><source media="${CAPA_PC}" srcset="${RAIZ_APP}img/${CAPA_CENAS.pc}.webp"><img class="capa-poster" src="${RAIZ_APP}img/${CAPA_CENAS.cel}.webp" alt="" decoding="async" fetchpriority="high"></picture></span>`;
+}
 function capaImagem() {
   if (!VISUAL) return '';
-  const fs = S.imoveis.filter(im => fotoOk(im.foto)).slice(0, 2);
-  return fs.length ? `<span class="capa-fotos n${fs.length}" aria-hidden="true">${fs.map(im => `<img src="${im.foto}" alt="" decoding="async">`).join('')}</span>` : i3d('ilha', 'capa-img');
+  const im = S.imoveis.find(x => fotoOk(x.foto));
+  return im ? `<span class="capa-foto" aria-hidden="true"><img src="${im.foto}" alt="" decoding="async"></span>` : '';
 }
+let capaVideo = null, capaOlho = null;
+const capaCalma = () => matchMedia('(prefers-reduced-motion: reduce)').matches || !!navigator.connection?.saveData;
+function ligarCapa() {
+  const lugar = $('#v .capa-cena');
+  if (!lugar || capaCalma() || typeof HTMLVideoElement === 'undefined' || capaVideo?.dataset.erro) return;
+  const n = matchMedia(CAPA_PC).matches ? CAPA_CENAS.pc : CAPA_CENAS.cel;
+  if (!capaVideo) {
+    const v = document.createElement('video');
+    v.className = 'capa-video'; v.muted = true; v.defaultMuted = true; v.loop = true; v.playsInline = true; v.preload = 'auto';
+    for (const a of ['muted', 'playsinline', 'loop']) v.setAttribute(a, '');
+    v.setAttribute('aria-hidden', 'true'); v.tabIndex = -1; v.disablePictureInPicture = true;
+    v.addEventListener('loadedmetadata', () => { if (v.dataset.pulou !== v.dataset.n) { v.dataset.pulou = v.dataset.n; try { v.currentTime = CAPA_INICIO; } catch (e) { /* começa do início */ } } });
+    v.addEventListener('playing', () => v.classList.add('on'));
+    v.addEventListener('error', () => { v.dataset.erro = '1'; v.remove(); }); // sem o vídeo, fica o pôster
+    capaVideo = v;
+    if ('IntersectionObserver' in window) capaOlho = new IntersectionObserver(es => { for (const e of es) { if (e.isIntersecting) tocarCapa(); else capaVideo.pause(); } });
+  }
+  if (capaVideo.dataset.n !== n) { capaVideo.dataset.n = n; capaVideo.classList.remove('on'); capaVideo.src = `${RAIZ_APP}img/${n}.mp4`; }
+  if (capaVideo.parentNode !== lugar) lugar.appendChild(capaVideo);
+  if (capaOlho) { capaOlho.disconnect(); capaOlho.observe(lugar); } else tocarCapa();
+}
+function tocarCapa() { if (!capaVideo || !capaVideo.isConnected || document.hidden) return; const t = capaVideo.play(); if (t && t.catch) t.catch(() => {}); }
+document.addEventListener('visibilitychange', () => { if (!capaVideo) return; if (document.hidden) capaVideo.pause(); else if (capaVideo.isConnected) tocarCapa(); });
+try { matchMedia(CAPA_PC).addEventListener('change', () => { if (ui.aba === 'inicio') ligarCapa(); }); } catch (e) { /* navegador antigo: fica a cena do começo */ }
 /* como a casa está hoje, em poucas palavras */
 function situacaoCasa(im) {
   const t = hoje(), rs = S.reservas.filter(r => ativa(r) && r.imovel === im.id);
@@ -2004,18 +2039,18 @@ function agenda(dias = 7) {
   }
   return out;
 }
-function blocoAlertas(al) {
-  if (!al.length) return bloco('Atenção', `<p class="tudo-ok">${ic('check')}Tudo em ordem. Nenhuma reserva sem pagamento, sem limpeza marcada ou conta vencendo.</p>`);
+function blocoAlertas(al, cls = '') {
+  if (!al.length) return bloco('Atenção', `<p class="tudo-ok">${ic('check')}Tudo em ordem. Nenhuma reserva sem pagamento, sem limpeza marcada ou conta vencendo.</p>`, '', cls);
   const icone = { critico: 'alerta', serio: 'alerta', aviso: 'info' };
   return bloco('Atenção', `<ul class="alertas">${al.map(a => `<li class="alerta n-${a.nivel}">
     <span class="alerta-ic">${ic(icone[a.nivel])}</span>
     <div class="alerta-txt"><p class="alerta-t">${esc(a.titulo)}</p><p class="alerta-s">${esc(a.sub)}</p></div>
     <button class="btn-mini" type="button" data-a="${a.acao}" ${a.id ? `data-id="${a.id}"` : ''} ${a.aba ? `data-aba="${a.aba}"` : ''}>${a.botao}</button>
-  </li>`).join('')}</ul>`, `<span class="conta-n" aria-label="${plural(al.length, 'alerta', 'alertas')}">${al.length}</span>`);
+  </li>`).join('')}</ul>`, `<span class="conta-n" aria-label="${plural(al.length, 'alerta', 'alertas')}">${al.length}</span>`, cls);
 }
 function viewInicio() {
   const t = hoje(), ym = mesDe(t), d = parse(t), mesNome = MESES[d.getMonth()];
-  const cab = `<header class="cabeca${VISUAL ? ' capa' : ''}"><div class="cabeca-txt"><p class="olho">${maiuscula(DIAS[d.getDay()])}, ${d.getDate()} de ${mesNome}</p><h1 tabindex="-1">${saudacao()}${S.perfil.nome ? `, ${esc(S.perfil.nome.trim().split(/\s+/)[0])}` : ''}</h1>${S.perfil.nome || S.exemplo ? '' : '<button type="button" class="link link-nome" data-a="perfil">Como podemos te chamar?</button>'}</div>${capaImagem()}</header>`;
+  const cab = `<header class="cabeca${VISUAL ? ' capa' : ''}">${capaCena()}<div class="cabeca-txt"><p class="olho">${maiuscula(DIAS[d.getDay()])}, ${d.getDate()} de ${mesNome}</p><h1 tabindex="-1">${saudacao()}${S.perfil.nome ? `, ${esc(S.perfil.nome.trim().split(/\s+/)[0])}` : ''}</h1>${S.perfil.nome || S.exemplo ? '' : '<button type="button" class="link link-nome" data-a="perfil">Como podemos te chamar?</button>'}</div>${capaImagem()}</header>`;
   if (!S.imoveis.length) return cab + primeiroPasso() + cartaoEscola();
   const m = resumoMes(ym), oc = ocupacao(ym), meta = S.perfil.meta || 0;
   const abertas = S.reservas.filter(r => fechada(r) && falta(r) > 0), aReceber = soma(abertas, falta);
@@ -2039,15 +2074,16 @@ function viewInicio() {
       ${g.tars.map(x => itemTarefa(x, false)).join('')}
     </ul></div>`).join('') : `<p class="calmo">Nada marcado para os próximos 7 dias.</p>`;
   const proximas = S.reservas.filter(r => ativa(r) && r.entrada > t).sort((a, b) => a.entrada.localeCompare(b.entrada)).slice(0, 5);
+  /* a ordem é a do dia: primeiro o que fazer hoje (o resumo, o que pede atenção e a agenda que começa hoje),
+     depois como vai o mês, as casas, o curso de brinde e as próximas reservas. No computador (painel.css,
+     .inicio-grade), as próximas reservas sobem para baixo do "Atenção", ao lado da agenda da semana. */
   return cab
     + blocoResumo()
-    + faixaCasas()
     + (conviteConta() || conviteCalendarios())
-    + painel + blocoAlertas(alertas())
-    + cartaoEscola()
-    + blocoAvaliacao()
-    + `<div class="duas">${bloco('Próximos 7 dias', agendaHtml, linkAcao('Calendário', 'ir', 'data-aba="calendario"'))}
-      ${bloco('Próximas reservas', proximas.length ? `<ul class="lista">${proximas.map(r => itemReserva(r)).join('')}</ul>` : vazioBox('Nenhuma reserva chegando', 'Anote a próxima reserva para ela entrar no calendário.', 'Nova reserva', 'nova-reserva'), linkAcao('Todas', 'ir', 'data-aba="reservas"'))}</div>`;
+    + `<div class="inicio-grade">${blocoAlertas(alertas(), 'ig-atencao')}
+      ${bloco('Próximos 7 dias', agendaHtml, linkAcao('Calendário', 'ir', 'data-aba="calendario"'), 'ig-agenda')}
+      ${painel}${faixaCasas()}${cartaoEscola()}${blocoAvaliacao()}
+      ${bloco('Próximas reservas', proximas.length ? `<ul class="lista">${proximas.map(r => itemReserva(r)).join('')}</ul>` : vazioBox('Nenhuma reserva chegando', 'Anote a próxima reserva para ela entrar no calendário.', 'Nova reserva', 'nova-reserva'), linkAcao('Todas', 'ir', 'data-aba="reservas"'), 'ig-proximas')}</div>`;
 }
 
 /* ---------- calendário ---------- */
@@ -3363,6 +3399,7 @@ function render() {
   if (f) { fab.setAttribute('aria-label', f[0]); $('#fab-txt').textContent = f[0]; fab.dataset.acao = f[1]; }
   if (ui.aba === 'calendario') ajustarCalendario();
   if (ui.aba === 'assistente') asLigar();
+  if (ui.aba === 'inicio') ligarCapa();
   mostrarTrava(travado());
 }
 function irPara(aba, extra = {}) {

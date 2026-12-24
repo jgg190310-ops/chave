@@ -39,7 +39,7 @@ button,input,select,textarea{font:inherit;color:inherit}button{cursor:pointer;ba
 .app{display:grid;grid-template-columns:var(--lado) minmax(0,1fr);grid-template-rows:auto 1fr;min-height:100vh}
 .lado{grid-row:1/3;position:sticky;top:0;height:100vh;height:100dvh;display:flex;flex-direction:column;gap:6px;padding:20px 16px 18px;border-right:1px solid var(--l1);background:#0F0E0C;overflow-y:auto}
 .marca{display:flex;align-items:center;gap:10px;min-height:44px;padding:0 6px;color:var(--ink);text-decoration:none;font:500 22px/1 var(--logo);letter-spacing:-.01em;white-space:nowrap}.marca svg{width:32px;height:32px}.marca b{font-weight:500;color:inherit}
-.marca-e{display:inline-flex;align-items:center;gap:10px;font:500 11px/1 var(--num);letter-spacing:.16em;text-transform:uppercase;color:var(--ink2)}.marca-e::before{content:"";width:1px;height:16px;background:var(--l2)}
+.marca-e{display:inline-flex;align-items:center;gap:10px;font:500 12px/1 var(--num);letter-spacing:.14em;text-transform:uppercase;color:var(--ink2)}.marca-e::before{content:"";width:1px;height:16px;background:var(--l2)}
 .menu{display:grid;gap:4px;margin-top:22px}.menu a{display:flex;align-items:center;gap:13px;min-height:48px;padding:0 14px;border-radius:14px;color:var(--ink2);text-decoration:none;font-weight:500;transition:background-color .2s,color .2s}
 .menu a[aria-current]{background:rgba(255,248,230,.1);color:var(--ink)}.menu .i{font-size:17px}
 .lado-prog{margin-top:auto;display:grid;grid-template-columns:52px 1fr;align-items:center;gap:13px;padding:14px;border-radius:18px;background:var(--s1);color:var(--ink2);text-decoration:none;font-size:14px;line-height:1.35}.lado-prog b{display:block;font-size:15px}
@@ -264,7 +264,7 @@ body.casa .faixa-amostra{position:absolute;left:0;right:0;top:calc(var(--topo) +
 @media(max-width:1080px){.brinde{grid-template-columns:minmax(0,1fr)}.brinde-ab,.brinde-tem{grid-column:auto;grid-row:auto}.brinde-tem{grid-template-columns:repeat(3,minmax(0,1fr))}}
 @media(max-width:679px){
   .topo-volta{display:inline-flex;align-items:center;gap:4px;min-height:44px;margin-left:-8px;padding:0 6px;color:var(--ink2);text-decoration:none;font-size:14px;font-weight:600}.topo-volta .i{font-size:16px}
-  .topo .marca{gap:8px;font-size:19px}.topo .marca .marca-e{font-size:10px;gap:8px;letter-spacing:.14em}.topo .marca .marca-e::before{height:14px}
+  .topo .marca{gap:8px;font-size:19px}.topo .marca .marca-e{font-size:12px;gap:5px;letter-spacing:.06em}.topo .marca .marca-e::before{height:14px}
   /* no celular a faixa vira uma linha curta no topo da página, que sobe junto com a rolagem (não tapa a aula nem o menu) */
   .faixa-amostra{position:relative;margin:6px 10px 0;gap:10px;padding:8px 8px 8px 12px;border-radius:16px;font-size:13.5px;line-height:1.35;background:linear-gradient(100deg,#2a2213,#17150f 80%);box-shadow:0 0 0 1px rgba(245,201,107,.3) inset}
   body.casa .faixa-amostra{position:absolute;left:10px;right:10px;top:calc(var(--topo) + 2px);margin:0}
@@ -277,7 +277,7 @@ body.casa .faixa-amostra{position:absolute;left:0;right:0;top:calc(var(--topo) +
 }
 .pilha li.pilha-soma{background:var(--s2)}.pilha li.pilha-soma em{font-weight:600}
 .pilha li.pilha-brinde em{color:var(--ouro)}
-.pilula{display:inline-flex;align-items:center;height:22px;margin-left:10px;padding:0 9px;border-radius:999px;vertical-align:2px;font:600 10px/1 var(--num);letter-spacing:.12em;text-transform:uppercase;color:var(--ouro);background:rgba(245,201,107,.1);box-shadow:inset 0 0 0 1px rgba(245,201,107,.45)}
+.pilula{display:inline-flex;align-items:center;height:22px;margin-left:10px;padding:0 9px;border-radius:999px;vertical-align:2px;font:600 12px/1 var(--num);letter-spacing:.08em;text-transform:uppercase;color:var(--ouro);background:rgba(245,201,107,.1);box-shadow:inset 0 0 0 1px rgba(245,201,107,.45)}
 .pilha-letra{margin-top:16px;max-width:74ch;color:var(--ink3);font-size:13px;line-height:1.5}
 
 /* a moldura enquanto a escola descobre quem é (o painel fica no IndexedDB): nada de tela preta */

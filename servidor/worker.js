@@ -151,15 +151,22 @@ export class Cofre extends DurableObject {
     if ((m.get('codTent') || 0) >= 5) return 'bloqueado';
     if (m.get('codHash') !== hash) { await this.ctx.storage.put('codTent', (m.get('codTent') || 0) + 1); return 'errado'; }
     await this.ctx.storage.delete(['codHash', 'codAte', 'codTent']); // cada código entra uma vez só
+    await this.ctx.storage.put('codOk', Date.now()); // provou agora que recebe o e-mail: vale para guardar a chave logo em seguida
     return 'ok';
   }
   /* a chave da conta (o "mestre"), fechada com o segredo do servidor: é o que deixa entrar só com o código do e-mail */
   async lerMestre() { const m = await this.ctx.storage.get(['auth', 'mestreServ']); return { temConta: !!m.get('auth'), mestreServ: m.get('mestreServ') || '' }; }
-  async guardarMestre(mestreServ) { await this.ctx.storage.put('mestreServ', mestreServ); }
+  async guardarMestre(mestreServ) { await this.ctx.storage.put({ mestreServ, mestreVerif: true }); }
+  /* A chave só é guardada (ou trocada) aqui se a conta já provou que recebe o e-mail: um código confirmado há menos de
+     15 minutos, ou uma chave guardada antes por esse caminho. Sem isso, quem criasse uma conta com o e-mail de outra
+     pessoa podia deixar a própria chave plantada, e a pessoa, ao entrar com o código, passaria a usar uma chave que não é dela. */
   async gravarMestre(auth, ap, mestreServ) {
     const s = await this._situacao(auth, ap);
     if (s !== 'ok') return recusa(s);
-    await this.ctx.storage.put('mestreServ', mestreServ);
+    const m = await this.ctx.storage.get(['mestreVerif', 'codOk']), recente = Date.now() - (m.get('codOk') || 0) < 15 * 60 * 1000;
+    if (!m.get('mestreVerif') && !recente) return { status: 428 };
+    await this.ctx.storage.put({ mestreServ, mestreVerif: true });
+    if (recente) await this.ctx.storage.delete('codOk');
     return { status: 200 };
   }
   async lerRec() {
@@ -181,8 +188,9 @@ export class Cofre extends DurableObject {
     const s = await this._situacao(auth, ap);
     if (s !== 'ok') return { ...recusa(s), agendas: [], publicos: [] };
     const agendas = (await this.ctx.storage.get('agendas')) || [], publicos = (await this.ctx.storage.get('publicos')) || [];
+    const retirados = Object.keys((await this.ctx.storage.get('retirados')) || {}); // links trocados: respostas e fotos de hóspedes vão junto
     await this.ctx.storage.deleteAll();
-    return { status: 200, agendas, publicos };
+    return { status: 200, agendas, publicos: [...new Set([...publicos, ...retirados])] };
   }
   async trocarAgendas(auth, tokens, ap) {
     const s = await this._situacao(auth, ap);
@@ -475,6 +483,10 @@ export class Cofre extends DurableObject {
     return lista.length;
   }
   async lerAvaliacoes() { return (await this.ctx.storage.get('lista')) || []; }
+  async apagarAvaliacao(conta) {
+    const lista = (await this.ctx.storage.get('lista')) || [];
+    if (lista.some(x => x.conta === conta)) await this.ctx.storage.put('lista', lista.filter(x => x.conta !== conta));
+  }
 
   /* ---- despertador: a assinatura pausada pelo mês grátis da indicação volta a cobrar sozinha ---- */
   async pausarPorBonus(ate) { await this.ctx.storage.put('pausaBonusAte', ate); await this.ctx.storage.setAlarm(ate); }
@@ -532,9 +544,27 @@ function cors(req, env) {
 }
 const json = (req, env, corpo, status = 200) => new Response(JSON.stringify(corpo), { status, headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store', ...cors(req, env) } });
 
+/* lê o corpo do pedido até `max` bytes: passou disso, recusa sem ler o resto (antes lia tudo e só depois conferia) */
+async function lerTexto(req, max) {
+  const grande = () => new Falha(413, 'Os dados passaram do tamanho que o servidor guarda.');
+  if (Number(req.headers.get('content-length') || 0) > max) throw grande();
+  if (!req.body) return '';
+  const leitor = req.body.getReader(), partes = [];
+  let n = 0;
+  for (;;) {
+    const { done, value } = await leitor.read();
+    if (done) break;
+    n += value.byteLength;
+    if (n > max) { try { await leitor.cancel(); } catch (e) { /* já saiu */ } throw grande(); }
+    partes.push(value);
+  }
+  const tudo = new Uint8Array(n);
+  let i = 0;
+  for (const x of partes) { tudo.set(x, i); i += x.byteLength; }
+  return new TextDecoder().decode(tudo);
+}
 async function corpoJSON(req, max) {
-  const txt = await req.text();
-  if (txt.length > max) throw new Falha(413, 'Os dados passaram do tamanho que o servidor guarda.');
+  const txt = await lerTexto(req, max);
   try { return JSON.parse(txt || '{}'); } catch (e) { throw new Falha(400, 'Pedido em formato errado.'); }
 }
 
@@ -587,9 +617,14 @@ async function buscarICS(url) {
   try { u = new URL(url); } catch (e) { throw new Falha(400, 'Esse link não parece um endereço de calendário.'); }
   if (u.protocol !== 'https:' || !hostPermitido(u.hostname)) throw new Falha(400, 'Esse link não é de um calendário do Airbnb, do Booking ou de outro site conhecido.');
   let r;
-  try { r = await fetch(u.toString(), { headers: { 'user-agent': 'PainelImovel/1 (calendario)', accept: 'text/calendar, */*' }, redirect: 'follow', signal: AbortSignal.timeout(20000) }); }
-  catch (e) { throw new Falha(504, 'O site do calendário não respondeu. Tente de novo daqui a pouco.'); }
-  if (!hostPermitido(new URL(r.url || u.toString()).hostname)) throw new Falha(400, 'O link levou para outro site.');
+  for (let saltos = 0; ; saltos++) { // segue os redirecionamentos um a um: cada endereço tem de ser https e de um site conhecido
+    try { r = await fetch(u.toString(), { headers: { 'user-agent': 'PainelImovel/1 (calendario)', accept: 'text/calendar, */*' }, redirect: 'manual', signal: AbortSignal.timeout(20000) }); }
+    catch (e) { throw new Falha(504, 'O site do calendário não respondeu. Tente de novo daqui a pouco.'); }
+    if (r.status < 300 || r.status > 399 || !r.headers.get('location')) break;
+    if (saltos >= 5) throw new Falha(502, 'O link do calendário redireciona demais.');
+    try { u = new URL(r.headers.get('location'), u); } catch (e) { throw new Falha(400, 'O link levou para outro site.'); }
+    if (u.protocol !== 'https:' || !hostPermitido(u.hostname)) throw new Falha(400, 'O link levou para outro site.');
+  }
   if (r.status === 404 || r.status === 410) throw new Falha(404, 'O site diz que esse calendário não existe mais. Gere o link de novo na plataforma.');
   if (!r.ok) throw new Falha(502, `O site do calendário respondeu com erro ${r.status}.`);
   const txt = await r.text();
@@ -1023,6 +1058,7 @@ async function checkoutLP(req, env) {
   const painel = await instancia(env, `painel:${pid}`).campos();
   const teste = ehTeste(env, pid);
   let dias = teste ? 1 : painel.codigo ? 0 : diasGratis(env); // quem já teve liberação não ganha os dias grátis de novo
+  // (quem volta pela landing para assinar de novo entra aqui; cancelar a assinatura que vale no painel exige provar que é o dono)
   if (!teste && dias > 0 && (await gratisJaUsado(env, email))) { // conta apagada e criada de novo com o mesmo e-mail
     if (c.semGratis !== true) throw new Falha(409, GRATIS_USADO, { gratisUsado: true, valor: plano.valor });
     dias = 0;
@@ -1194,10 +1230,15 @@ async function pedidoPorCasas(req, env, c, pid, modo) {
   const plano = PLANOS_CASAS[c.plano];
   if (!plano) throw new Falha(400, 'Plano inválido.');
   const teste = ehTeste(env, pid), painel = await instancia(env, `painel:${pid}`).campos();
+  const licAtual = c.licenca ? await licencaVale(env, pid, String(c.licenca)) : null;
+  // painel que já tem liberação: pedido novo só com a liberação dele (senão, quem soubesse o número do painel abria pedidos e
+  // assinaturas em nome dele e mexia na assinatura que está valendo)
+  if (modo === 'novo' && painel.codigo && !licAtual) throw new Falha(409, 'Este painel já tem uma assinatura. Abra o painel para renovar ou mudar de plano, ou chame no WhatsApp.');
   let ate, anterior = '', gratisPara = '';
   if (modo === 'novo') {
-    const jaTeve = !!painel.codigo || (c.licenca ? !!(await licencaVale(env, pid, c.licenca)) : false); // quem já teve liberação (mesmo vencida) não ganha os dias grátis de novo
+    const jaTeve = !!painel.codigo || !!licAtual; // quem já teve liberação (mesmo vencida) não ganha os dias grátis de novo
     let dias = teste ? 1 : jaTeve ? 0 : diasGratis(env);
+    if (!teste && dias > 0 && !emailNormal(c.email)) dias = 0; // os dias grátis são um por e-mail: sem e-mail, sem dias grátis
     if (!teste && dias > 0 && (await gratisJaUsado(env, c.email))) { // conta apagada e criada de novo com o mesmo e-mail
       if (c.semGratis !== true) throw new Falha(409, GRATIS_USADO, { gratisUsado: true, valor: plano.valor });
       dias = 0;
@@ -1213,9 +1254,8 @@ async function pedidoPorCasas(req, env, c, pid, modo) {
   if (!(await instancia(env, 'geral').contar(`pagar:${hoje()}`, 3000)) || !(await instancia(env, `painel:${pid}`).contar(`pagar:${hoje()}`, 40))) throw new Falha(429, 'Muitos pedidos hoje. Tente de novo mais tarde ou chame no WhatsApp.');
   const n = teste ? 1 : plano.n, id = novoId(), codigo = await emitirLicenca(env, pid, n, ate);
   const ind = modo === 'novo' ? await indicacaoValida(env, c.ind, pid) : '';
-  await instancia(env, `pedido:${id}`).guardar({ pid, modo, n, valor: 0, meses: 1, status: 'pago', criado: Date.now(), pagoEm: Date.now(), codigo, ate, gratis: true, casas: true, plano: c.plano, ...(anterior ? { anterior } : {}), ...(teste ? { teste: true } : {}), ...(ind ? { indicadoPor: ind } : {}) });
+  await instancia(env, `pedido:${id}`).guardar({ pid, modo, n, valor: 0, meses: 1, status: 'pago', criado: Date.now(), pagoEm: Date.now(), codigo, ate, gratis: true, casas: true, plano: c.plano, ...(gratisPara ? { gratisPara } : {}), ...(anterior ? { anterior } : {}), ...(teste ? { teste: true } : {}), ...(ind ? { indicadoPor: ind } : {}) });
   if (ind) await instancia(env, `indicacao:${ind}`).anotarIndicado(pid, 'teste');
-  if (gratisPara) await anotarGratis(env, gratisPara, pid);
   return { pedido: id, valor: 0, gratis: true, semPagamento: true, casas: true, plano: c.plano, ate, dias: diasEntre(ate, hoje()) };
 }
 async function fecharPedido(env, pag) {
@@ -1316,7 +1356,10 @@ async function conferirAssinatura(env, id, a) {
   }
   if (a.pedido && status === 'ativa') { // o cartão ficou na assinatura: agora o código pode sair
     const pedCaixa = instancia(env, `pedido:${a.pedido}`), ped = await pedCaixa.campos();
-    if (!ped.cartaoOk) await pedCaixa.guardar({ cartaoOk: true, assinatura: id });
+    if (!ped.cartaoOk) {
+      await pedCaixa.guardar({ cartaoOk: true, assinatura: id });
+      if (ped.gratisPara) await anotarGratis(env, ped.gratisPara, a.pid); // o cartão entrou: agora os dias grátis deste e-mail foram usados
+    }
     const painelCx = instancia(env, `painel:${a.pid}`), pc = await painelCx.campos();
     await painelCx.guardar({ assinatura: id, ...(!pc.codigo && ped.codigo ? { codigo: ped.codigo, n: ped.n, ate: ped.ate, em: Date.now() } : {}) }); // o cartão ficou: a liberação do período grátis passa a valer no servidor também
     if (ped.anterior && !ped.anteriorCancelada && ped.anterior !== id) { // troca de plano: a assinatura antiga sai de cena
@@ -1362,7 +1405,11 @@ async function cancelarAssinaturas(req, env) {
   const a = await instancia(env, `assinatura:${id}`).campos();
   if (a.pid !== pid) throw new Falha(404, 'Não achei essa assinatura.');
   if (!env.MP_ACCESS_TOKEN) throw new Falha(503, DESLIGADO);
-  const painel = await instancia(env, `painel:${pid}`).campos(), ids = [...new Set([id, painel.assinatura].filter(Boolean))];
+  const painel = await instancia(env, `painel:${pid}`).campos();
+  // A assinatura que está valendo no painel só é cancelada por quem prova que é o dono: ou o pedido é ela mesma (id sorteado,
+  // que só o painel dono conhece), ou vem junto a liberação deste painel. Sem isso, saber o número do painel bastava.
+  const dono = id === painel.assinatura || !!(c.licenca && (await licencaVale(env, pid, String(c.licenca))));
+  const ids = [...new Set([id, dono ? painel.assinatura : ''].filter(Boolean))];
   let canceladas = 0;
   for (const x of ids) if (await cancelarUma(env, x, pid)) canceladas++;
   return { ok: true, canceladas };
@@ -1382,6 +1429,7 @@ async function rota(req, env, ctx) {
 
   if ((p === '/entrar/pedir' || p === '/entrar/confirmar') && m === 'POST') {
     if (!codigoLigado(env)) throw new Falha(503, 'A entrada por código ainda não foi ligada neste servidor.');
+    if (!origemOk(req, env)) throw new Falha(403, 'Peça o código pelo painel do Chave.'); // e-mail só sai a pedido das páginas do Chave
     const c = await corpoJSON(req, 2048), email = String(c.email || '').trim().toLowerCase(), teste = c.teste === true;
     if (!emailOk(email)) throw new Falha(400, 'Confira o e-mail.');
     const id = await idDaConta(email, teste), cofre = instancia(env, `cofre:${id}`);
@@ -1440,7 +1488,8 @@ async function rota(req, env, ctx) {
   // O aviso do Mercado Pago só diz "olhe o pagamento tal": o que vale é a consulta feita aqui, com o token do vendedor.
   if (p === '/mp/aviso' && m === 'POST') {
     if (!env.MP_ACCESS_TOKEN) return new Response('ok');
-    let corpo = {}; try { corpo = JSON.parse((await req.text()).slice(0, 8192) || '{}'); } catch (e) { /* aviso antigo vem só no endereço */ }
+    if (!(await instancia(env, 'geral').contar(`avisos:${hoje()}`, 3000))) return new Response('ok'); // teto: cada aviso vira uma consulta ao Mercado Pago
+    let corpo = {}; try { corpo = JSON.parse((await lerTexto(req, 8192)) || '{}'); } catch (e) { /* aviso antigo vem só no endereço */ }
     const tipo = corpo.type || url.searchParams.get('type') || url.searchParams.get('topic') || '';
     const idPag = String(corpo.data?.id || url.searchParams.get('data.id') || (url.searchParams.get('topic') === 'payment' ? url.searchParams.get('id') : '') || '');
     if (tipo === 'payment' && /^\d{1,20}$/.test(idPag)) {
@@ -1636,6 +1685,7 @@ async function rota(req, env, ctx) {
       const { mestre } = await corpoJSON(req, 2048);
       if (typeof mestre !== 'string' || !/^[A-Za-z0-9+/=]{40,48}$/.test(mestre)) throw new Falha(400, 'Dados em formato errado.');
       const r = await cofre.gravarMestre(auth, ap, await cifrarServ(env, mestre));
+      if (r.status === 428) throw new Falha(428, 'Confirme o código do e-mail antes de ligar a entrada por código.');
       recusou(r);
       return json(req, env, { ok: true });
     }
@@ -1731,7 +1781,8 @@ async function rota(req, env, ctx) {
       if (!(nota >= 1 && nota <= 5)) throw new Falha(400, 'A nota vai de 1 a 5.');
       const r = await cofre.listaPublicos(auth, ap);
       recusou(r);
-      const n = await instancia(env, 'avaliacoes').guardarAvaliacao({ conta: id, nota, texto: String(c.texto || '').trim().slice(0, 600), publicar: c.publicar === true, nome: String(c.nome || '').trim().slice(0, 40), cidade: String(c.cidade || '').trim().slice(0, 60), em: Date.now() });
+      const publicar = c.publicar === true && !!(await assinante(env, req)).pid; // na página de vendas, só quem assina de verdade
+      const n = await instancia(env, 'avaliacoes').guardarAvaliacao({ conta: id, nota, texto: String(c.texto || '').trim().slice(0, 600), publicar, nome: String(c.nome || '').trim().slice(0, 40), cidade: String(c.cidade || '').trim().slice(0, 60), em: Date.now() });
       return json(req, env, { ok: true, n });
     }
 
@@ -1772,6 +1823,7 @@ async function rota(req, env, ctx) {
       if (r.status === 429) throw new Falha(429, MUITAS);
       for (const t of r.agendas) await instancia(env, `agenda:${t}`).removerAgenda(id);
       for (const t of r.publicos || []) await instancia(env, `publico:${t}`).removerPagina(id);
+      await instancia(env, 'avaliacoes').apagarAvaliacao(id); // a avaliação (nome, cidade e texto) sai junto com a conta
       return json(req, env, { ok: true });
     }
     throw new Falha(405, 'Método não aceito.');

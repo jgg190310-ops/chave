@@ -67,6 +67,16 @@
 <body>
 <main class="w" id="app"><p class="estado" id="estado">Abrindo…</p></main>
 <script>
+/* não abre dentro de página de outro site (golpe de clique disfarçado). A escola do próprio Chave pode, e as cópias locais de teste também. */
+if (window.top !== window.self) {
+  let mesmoSite = false;
+  try { mesmoSite = window.top.location.origin === location.origin; } catch (e) { /* outro site: o navegador nem deixa ler */ }
+  if (!mesmoSite && !/^(localhost|127\.0\.0\.1)$/.test(location.hostname)) {
+    document.documentElement.innerHTML = '<body style="font:16px system-ui;padding:24px"><a href="' + location.href.replace(/"/g, '%22') + '" target="_top" rel="noopener">Abrir o Chave</a></body>';
+    throw new Error('Chave aberto dentro de outro site');
+  }
+}
+
 (() => {
 'use strict';
 const SERVIDOR = 'https://painel-servidor.jgg190310.workers.dev';

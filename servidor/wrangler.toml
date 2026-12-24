@@ -47,7 +47,9 @@ DIAS_GRATIS = "15"
 # EMAIL_DE = o remetente, que precisa estar verificado no serviço de e-mail (no Brevo, um e-mail verificado basta).
 EMAIL_PROVEDOR = "brevo"
 EMAIL_DE = "Chave <jgg190310@gmail.com>"
-PID_TESTE = "0DA6EFWV"
+# PID_TESTE desligado em 24/12: o teste com cartão de verdade já passou (21/12), e o número estava no repositório público,
+# então qualquer um podia pôr esse número no próprio painel e assinar 1 casa por R$ 1,00. Para outro teste, use um número novo e tire depois.
+# PID_TESTE = ""
 
 [[durable_objects.bindings]]
 name = "COFRES"

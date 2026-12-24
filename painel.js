@@ -1,3 +1,12 @@
+/* não abre dentro de página de outro site (golpe de clique disfarçado). A escola do próprio Chave pode, e as cópias locais de teste também. */
+if (window.top !== window.self) {
+  let mesmoSite = false;
+  try { mesmoSite = window.top.location.origin === location.origin; } catch (e) { /* outro site: o navegador nem deixa ler */ }
+  if (!mesmoSite && !/^(localhost|127\.0\.0\.1)$/.test(location.hostname)) {
+    document.documentElement.innerHTML = '<body style="font:16px system-ui;padding:24px"><a href="' + location.href.replace(/"/g, '%22') + '" target="_top" rel="noopener">Abrir o Chave</a></body>';
+    throw new Error('Chave aberto dentro de outro site');
+  }
+}
 /* Chave — painel do imóvel de temporada.
    Calendário único, reservas, tarefas e financeiro num lugar só.
    Fica salvo neste aparelho (IndexedDB e localStorage). Com a nuvem ligada, vai
@@ -614,7 +623,8 @@ async function garantirMestreServ({ forcar = false } = {}) {
   if (!infoServidor) await conferirServidor();
   if (!codigoLigado()) return;
   const k = await chaves();
-  await api(`/cofre/${k.id}/mestre`, { metodo: 'PUT', auth: k.auth, corpo: { mestre: nuvem.mestre } });
+  const r = await api(`/cofre/${k.id}/mestre`, { metodo: 'PUT', auth: k.auth, corpo: { mestre: nuvem.mestre }, aceitar: [428] });
+  if (r.status === 428) return; // a conta ainda não confirmou o e-mail: liga na primeira vez que entrar com o código
   nuvem.codigoOk = true; guardarNuvem();
 }
 
@@ -1287,7 +1297,7 @@ async function enviarAvaliacao(f) {
   const b = $('button[type=submit]', f); if (b) { b.disabled = true; b.textContent = 'Enviando…'; }
   try {
     const k = await chaves();
-    await api(`/cofre/${k.id}/avaliacao`, { metodo: 'POST', auth: k.auth, corpo: { nota, texto, publicar, nome: primeiroNomeDono(), cidade: S.imoveis[0]?.cidade || '' } });
+    await api(`/cofre/${k.id}/avaliacao`, { metodo: 'POST', auth: k.auth, lic: true, corpo: { nota, texto, publicar, nome: primeiroNomeDono(), cidade: S.imoveis[0]?.cidade || '' } });
     mudar(() => { S.avaliacao = { nota, em: hoje(), publicar }; }, nota >= 4 ? 'Obrigado! Isso ajuda muito.' : 'Obrigado pela sinceridade. A gente vai melhorar.', false);
   } catch (e) { if (b) { b.disabled = false; b.textContent = 'Enviar'; } toast(e.message); }
 }
@@ -3921,7 +3931,7 @@ async function verFotos(id) {
     { rodape: '<footer class="folha-pe"><button class="btn btn-sec largo" type="button" data-a="fechar">Fechar</button></footer>' });
   try {
     const k = await chaves(), fotos = [];
-    for (let i = 0; i < Math.min(4, x.fFotos); i++) { try { const r = await api(`/cofre/${k.id}/foto?t=${encodeURIComponent(x.fToken)}&s=${encodeURIComponent(x.reserva)}&i=${i}`, { auth: k.auth }); if (r.foto) fotos.push(r.foto); } catch (e) { /* uma foto a menos */ } }
+    for (let i = 0; i < Math.min(4, x.fFotos); i++) { try { const r = await api(`/cofre/${k.id}/foto?t=${encodeURIComponent(x.fToken)}&s=${encodeURIComponent(x.reserva)}&i=${i}`, { auth: k.auth }); if (fotoOk(r.foto)) fotos.push(r.foto); } catch (e) { /* uma foto a menos */ } }
     const g = $('#fotos-grade', dlg); if (!g) return;
     g.innerHTML = fotos.length ? fotos.map(f => `<a href="${f}" target="_blank" rel="noopener"><img src="${f}" alt="Foto da limpeza"></a>`).join('') : '<p class="calmo">Não consegui abrir as fotos agora.</p>';
   } catch (e) { const g = $('#fotos-grade', dlg); if (g) g.innerHTML = `<p class="calmo">${esc(e.message)}</p>`; }
@@ -5059,7 +5069,7 @@ const ACOES = {
   'apagar-nuvem': () => { const asn = assinaturaAuto(); confirmar(nuvem?.email ? 'Apagar a conta?' : 'Apagar a conta da nuvem?', `${asn ? '<b>A renovação no cartão é cancelada junto: nenhuma cobrança nova.</b> ' : ''}A cópia ${nuvem?.email ? 'guardada na conta' : 'na nuvem'} e os links de agenda somem${nuvem?.email ? ', e esse e-mail deixa de entrar' : ''}. Este e os outros aparelhos ficam com o que já têm, mas param de sincronizar. Não dá para desfazer.`, nuvem?.email ? 'Apagar a conta' : 'Apagar da nuvem', async () => {
     try { const k = await chaves(), comEmail = !!nuvem.email;
       // primeiro para a cobrança no cartão; se o Mercado Pago não confirmar, nada é apagado
-      if (asn) { try { await api('/assinatura/cancelar', { metodo: 'POST', corpo: { id: asn.id, pid: asn.pid } }); } catch (e) { if (e.status !== 404) throw new Error(`Não consegui cancelar a renovação no cartão agora. Nada foi apagado. ${e.status === 502 ? 'Tente de novo em instantes.' : 'Tente de novo ou chame no WhatsApp.'}`); } guardarAssinatura(null); } if (S.indicacao?.codigo && S.pid) await api(`/cofre/${k.id}/indicacao`, { metodo: 'DELETE', auth: k.auth, corpo: { codigo: S.indicacao.codigo, pid: S.pid } }).catch(() => {}); await api(`/cofre/${k.id}`, { metodo: 'DELETE', auth: k.auth }); desligarNuvem(); render(); toast(comEmail ? (asn ? 'Conta apagada e renovação no cartão cancelada. O painel continua neste aparelho.' : 'Conta apagada. O painel continua neste aparelho.') : 'Conta apagada da nuvem'); }
+      if (asn) { try { await api('/assinatura/cancelar', { metodo: 'POST', corpo: { id: asn.id, pid: asn.pid, licenca: S.licenca || '' } }); } catch (e) { if (e.status !== 404) throw new Error(`Não consegui cancelar a renovação no cartão agora. Nada foi apagado. ${e.status === 502 ? 'Tente de novo em instantes.' : 'Tente de novo ou chame no WhatsApp.'}`); } guardarAssinatura(null); } if (S.indicacao?.codigo && S.pid) await api(`/cofre/${k.id}/indicacao`, { metodo: 'DELETE', auth: k.auth, corpo: { codigo: S.indicacao.codigo, pid: S.pid } }).catch(() => {}); await api(`/cofre/${k.id}`, { metodo: 'DELETE', auth: k.auth }); desligarNuvem(); render(); toast(comEmail ? (asn ? 'Conta apagada e renovação no cartão cancelada. O painel continua neste aparelho.' : 'Conta apagada. O painel continua neste aparelho.') : 'Conta apagada da nuvem'); }
     catch (e) { toast(e.message); }
   }); },
   'ia-config': formIA,

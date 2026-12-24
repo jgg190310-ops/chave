@@ -1809,10 +1809,17 @@ function tagPagamento(r) {
 const VISUAL = true;
 const i3d = (qual, cls = '') => (VISUAL ? `<span class="i3d i3d-${qual}${cls ? ' ' + cls : ''}" aria-hidden="true"></span>` : '');
 const fotoOk = f => typeof f === 'string' && f.length < 200000 && /^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(f);
-/* a "cara" de um imóvel: a foto que o dono mandou ou, sem foto, uma das três vistas da casa 3D de exemplo */
+/* a "cara" de um imóvel: a foto que o dono mandou ou, sem foto, as iniciais do nome (Casa da Praia: CP) */
+const PALAVRA_MIUDA = /^(d[aeo]s?|e|a|o|em|no|na|n[ao]s)$/i;
+const iniciais = nome => {
+  const ps = String(nome || '').trim().split(/\s+/).filter(Boolean), boas = ps.filter(x => !PALAVRA_MIUDA.test(x));
+  const us = boas.length ? boas : ps; if (!us.length) return '';
+  return (us.length > 1 ? us[0][0] + us[us.length - 1][0] : us[0].slice(0, 2)).toUpperCase();
+};
+const semFoto = (nome, c = '') => { const t = iniciais(nome); return `<span class="im-foto im-inicial${c}" aria-hidden="true">${t ? `<span>${esc(t)}</span>` : ic('casa')}</span>`; };
 const fotoIm = (im, cls = '') => {
-  const k = Math.max(0, S.imoveis.findIndex(x => x.id === im.id)) % 3 + 1, c = cls ? ' ' + cls : '';
-  return fotoOk(im.foto) ? `<span class="im-foto${c}" aria-hidden="true"><img src="${im.foto}" alt="" decoding="async"></span>` : `<span class="im-foto i3d i3d-m${k}${c}" aria-hidden="true"></span>`;
+  const c = cls ? ' ' + cls : '';
+  return fotoOk(im.foto) ? `<span class="im-foto${c}" aria-hidden="true"><img src="${im.foto}" alt="" decoding="async"></span>` : semFoto(im.nome, c);
 };
 const icImovel = im => (VISUAL ? fotoIm(im) : `<span class="item-ic">${ic('casa')}</span>`);
 /* A foto é reduzida no próprio aparelho antes de guardar: recorte 4:3 pelo centro, 480×360, JPEG leve (uns 30 KB).
@@ -1839,8 +1846,8 @@ function reduzirFoto(arq) {
   });
 }
 const campoFoto = (im, k) => `<div class="foto-campo">
-    <span class="foto-previa">${im && fotoOk(im.foto) ? `<span class="im-foto" aria-hidden="true"><img src="${im.foto}" alt=""></span>` : `<span class="im-foto i3d i3d-m${k}" aria-hidden="true"></span>`}</span>
-    <div class="foto-txt"><b>Foto da casa</b><span class="foto-dica">${im && fotoOk(im.foto) ? 'Aparece no Início, nas listas e na Assistente.' : 'Sem foto, a casa aparece com a imagem 3D de exemplo.'}</span>
+    <span class="foto-previa">${im && fotoOk(im.foto) ? `<span class="im-foto" aria-hidden="true"><img src="${im.foto}" alt=""></span>` : semFoto(im?.nome)}</span>
+    <div class="foto-txt"><b>Foto da casa</b><span class="foto-dica">${im && fotoOk(im.foto) ? 'Aparece no Início, nas listas e na Assistente.' : 'Sem foto, a casa aparece com as iniciais do nome.'}</span>
       <div class="foto-botoes"><label class="btn-mini">${ic('mais')}<span class="foto-rot">${im && fotoOk(im.foto) ? 'Trocar a foto' : 'Escolher foto'}</span><input type="file" id="arq-foto" accept="image/*" hidden></label><button type="button" class="btn-mini" data-a="foto-tirar" data-k="${k}" ${im && fotoOk(im.foto) ? '' : 'hidden'}>Tirar a foto</button></div></div>
     <input type="hidden" name="foto" value="${im && fotoOk(im.foto) ? im.foto : ''}"></div>`;
 async function fotoEscolhida(alvo) {
@@ -1856,7 +1863,9 @@ async function fotoEscolhida(alvo) {
 function capaImagem() {
   if (!VISUAL) return '';
   const fs = S.imoveis.filter(im => fotoOk(im.foto)).slice(0, 2);
-  return fs.length ? `<span class="capa-fotos n${fs.length}" aria-hidden="true">${fs.map(im => `<img src="${im.foto}" alt="" decoding="async">`).join('')}</span>` : i3d('ilha', 'capa-img');
+  // sem foto das casas: a chave do Chave girando devagar (parada para quem pediu menos movimento no aparelho)
+  return fs.length ? `<span class="capa-fotos n${fs.length}" aria-hidden="true">${fs.map(im => `<img src="${im.foto}" alt="" decoding="async">`).join('')}</span>`
+    : `<span class="capa-chave" aria-hidden="true"><picture><source srcset="${RAIZ_APP}img/chave-parada.webp" media="(prefers-reduced-motion: reduce)"><img src="${RAIZ_APP}img/chave-giro.webp" alt="" width="360" height="360" decoding="async" fetchpriority="low"></picture></span>`;
 }
 /* como a casa está hoje, em poucas palavras */
 function situacaoCasa(im) {
@@ -1872,7 +1881,7 @@ function faixaCasas() {
   const ym = mesDe(hoje());
   return `<section class="casas-faixa" aria-label="Suas casas"><ul>${S.imoveis.map(im => { const [sit, on] = situacaoCasa(im); return `<li><button class="casa-cartao${on ? ' on' : ''}" type="button" data-a="editar-imovel" data-id="${im.id}">${fotoIm(im, 'casa-f')}<span class="casa-t"><b>${esc(im.nome)}</b><span>${esc(sit)}</span></span><span class="casa-o" title="Ocupação do mês">${pct(ocupacao(ym, im.id).p)}</span></button></li>`; }).join('')}</ul></section>`;
 }
-const vazioBox = (titulo, texto, botao, acao) => { const corpo = `<p class="vazio-t">${titulo}</p><p>${texto}</p>${botao ? `<button class="btn btn-sec" type="button" data-a="${acao}">${ic('mais')}${botao}</button>` : ''}`; return VISUAL ? `<div class="vazio vazio-vis">${i3d('topo', 'vazio-img')}<div class="vazio-c">${corpo}</div></div>` : `<div class="vazio">${corpo}</div>`; };
+const vazioBox = (titulo, texto, botao, acao) => { const corpo = `<p class="vazio-t">${titulo}</p><p>${texto}</p>${botao ? `<button class="btn btn-sec" type="button" data-a="${acao}">${ic('mais')}${botao}</button>` : ''}`; return `<div class="vazio">${corpo}</div>`; };
 const cabeca = (titulo, sub = '', extra = '') => `<header class="cabeca"><div class="cabeca-txt"><h1 tabindex="-1">${titulo}</h1>${sub ? `<p class="sub">${sub}</p>` : ''}</div>${extra}</header>`;
 const bloco = (titulo, corpo, acao = '', cls = '') => `<section class="bloco ${cls}"><div class="bloco-topo"><h2>${titulo}</h2>${acao}</div>${corpo}</section>`;
 const linkAcao = (txt, acao, attrs = '') => `<button class="topo-link" type="button" data-a="${acao}" ${attrs}>${txt}${ic('dir')}</button>`;
@@ -1889,7 +1898,7 @@ function primeiroPasso() {
     ['Ligue o Airbnb e o Booking', 'Você cola o link do calendário de cada anúncio, uma vez. As reservas entram sozinhas e o painel monta o calendário, os alertas e o financeiro.', false],
   ];
   const agora = passos.findIndex(x => !x[2]);
-  return `<section class="passo passos-ini${VISUAL ? ' passos-vis' : ''}">${i3d('topo', 'passos-img')}<h2>Vamos deixar o painel pronto</h2>
+  return `<section class="passo passos-ini"><h2>Vamos deixar o painel pronto</h2>
     <p class="passos-sub">São dois passos. O primeiro leva um minuto.</p>
     <ol class="passos-lista">${passos.map(([t, d, feito], k) => `<li class="${feito ? 'feito' : k === agora ? 'agora' : 'depois'}"><span class="passos-n" aria-hidden="true">${feito ? ic('check') : k + 1}</span><div><b>${t}</b><span>${d}</span>${k === agora && k === 0 ? `<button class="btn" type="button" data-a="novo-imovel">${ic('mais')}Cadastrar imóvel</button>` : ''}</div></li>`).join('')}</ol></section>`;
 }
@@ -2019,7 +2028,7 @@ function blocoAlertas(al, cls = '') {
 }
 function viewInicio() {
   const t = hoje(), ym = mesDe(t), d = parse(t), mesNome = MESES[d.getMonth()];
-  const cab = `<header class="cabeca${VISUAL ? ' capa' : ''}"><div class="cabeca-txt"><p class="olho">${maiuscula(DIAS[d.getDay()])}, ${d.getDate()} de ${mesNome}</p><h1 tabindex="-1">${saudacao()}${S.perfil.nome ? `, ${esc(S.perfil.nome.trim().split(/\s+/)[0])}` : ''}</h1>${S.perfil.nome || S.exemplo ? '' : '<button type="button" class="link link-nome" data-a="perfil">Como podemos te chamar?</button>'}</div>${capaImagem()}</header>`;
+  const capaImg = capaImagem(), cab = `<header class="cabeca${VISUAL ? ' capa' + (capaImg.includes('capa-fotos') ? '' : ' capa-texto') : ''}"><div class="cabeca-txt"><p class="olho">${maiuscula(DIAS[d.getDay()])}, ${d.getDate()} de ${mesNome}</p><h1 tabindex="-1">${saudacao()}${S.perfil.nome ? `, ${esc(S.perfil.nome.trim().split(/\s+/)[0])}` : ''}</h1>${S.perfil.nome || S.exemplo ? '' : '<button type="button" class="link link-nome" data-a="perfil">Como podemos te chamar?</button>'}</div>${capaImg}</header>`;
   if (!S.imoveis.length) return cab + primeiroPasso() + cartaoEscola();
   const m = resumoMes(ym), oc = ocupacao(ym), meta = S.perfil.meta || 0;
   const abertas = S.reservas.filter(r => fechada(r) && falta(r) > 0), aReceber = soma(abertas, falta);
@@ -4958,7 +4967,7 @@ const ACOES = {
   meta: formMeta,
 
   'novo-imovel': () => formImovel(),
-  'foto-tirar': b => { const cx = b.closest('.foto-campo'); if (!cx) return; cx.querySelector('[name=foto]').value = ''; cx.querySelector('.foto-previa').innerHTML = `<span class="im-foto i3d i3d-m${Number(b.dataset.k) || 1}" aria-hidden="true"></span>`; cx.querySelector('.foto-rot').textContent = 'Escolher foto'; cx.querySelector('.foto-dica').textContent = 'Sem foto, a casa aparece com a imagem 3D de exemplo. Toque em Salvar para guardar.'; b.hidden = true; },
+  'foto-tirar': b => { const cx = b.closest('.foto-campo'); if (!cx) return; cx.querySelector('[name=foto]').value = ''; cx.querySelector('.foto-previa').innerHTML = semFoto(cx.closest('form')?.elements.nome?.value); cx.querySelector('.foto-rot').textContent = 'Escolher foto'; cx.querySelector('.foto-dica').textContent = 'Sem foto, a casa aparece com as iniciais do nome. Toque em Salvar para guardar.'; b.hidden = true; },
   'editar-imovel': b => formImovel(idDe(b)),
   'm3d-form': b => formModelo3d(idDe(b)),
   'm3d-pedir': b => { if (pago3d()) pedirModelo3d(idDe(b)); },

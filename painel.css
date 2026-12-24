@@ -1365,6 +1365,11 @@ html.tour-aberto #toast { display: none !important; } /* nada por cima da caixa 
 .im-foto img { display: block; width: 100%; height: 100%; object-fit: cover; }
 .im-foto::after { content: ""; position: absolute; inset: 0; border-radius: inherit; box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ink) 12%, transparent); pointer-events: none; }
 .im-foto.mini { width: 30px; height: 30px; border-radius: 9px; }
+/* sem foto: as iniciais do nome da casa, na cor do latão (nada de imagem de exemplo) */
+.im-inicial { display: grid; place-items: center; background: color-mix(in srgb, var(--brass) 16%, var(--surface)); color: var(--latao-texto); font: 600 17px/1 var(--f-display); letter-spacing: -.02em; }
+.im-inicial .ic { width: 46%; height: 46%; }
+.im-foto.mini.im-inicial { font-size: 12px; }
+.foto-previa .im-inicial { font-size: 28px; }
 .im-linha { display: inline-flex; align-items: center; gap: 10px; }
 .m3d-casa:has(.im-foto) .botoes { padding-left: 60px; }
 /* cadastro da casa: a foto */
@@ -1381,15 +1386,27 @@ html.tour-aberto #toast { display: none !important; } /* nada por cima da caixa 
   background: radial-gradient(ellipse 72% 130% at 90% 80%, var(--c3d-brilho), transparent 68%), var(--surface);
 }
 .capa .cabeca-txt { position: relative; z-index: 1; flex: 1 1 auto; width: 100%; }
+/* capa sem foto das casas: só a data e o bom dia, com o brilho do latão ao fundo */
+.capa.capa-texto { min-height: 0; border: 0; border-radius: 0; background: none; padding: 6px 2px 0; }
+.capa.capa-texto h1, .capa.capa-texto .olho, .capa.capa-texto .link-nome { max-width: none; }
+/* a chave girando, à direita do bom dia */
+.capa-chave { position: absolute; right: -6px; top: 50%; width: 92px; height: 92px; transform: translateY(-50%); pointer-events: none; }
+.capa-chave img { display: block; width: 100%; height: 100%; }
+.capa.capa-texto:has(.capa-chave) { min-height: 92px; align-items: center; padding-right: 0; }
+.capa.capa-texto:has(.capa-chave) h1, .capa.capa-texto:has(.capa-chave) .olho, .capa.capa-texto:has(.capa-chave) .link-nome { max-width: calc(100% - 86px); }
+@media (min-width: 620px) {
+  .capa-chave { width: 136px; height: 136px; right: 4px; }
+  .capa.capa-texto:has(.capa-chave) { min-height: 136px; }
+  .capa.capa-texto:has(.capa-chave) h1, .capa.capa-texto:has(.capa-chave) .olho, .capa.capa-texto:has(.capa-chave) .link-nome { max-width: calc(100% - 150px); }
+}
 .capa h1, .capa .link-nome { max-width: calc(100% - 152px); }
-.capa-img { position: absolute; right: -10px; bottom: -12px; width: 186px; pointer-events: none; filter: drop-shadow(0 12px 16px rgba(0,0,0,.26)); }
 .capa-fotos { position: absolute; right: 16px; top: 50%; width: 150px; height: 104px; transform: translateY(-50%); pointer-events: none; }
 .capa-fotos img { position: absolute; right: 0; top: 0; width: 138px; height: 104px; object-fit: cover; border-radius: 14px; transform: rotate(3deg); box-shadow: 0 12px 26px rgba(0,0,0,.34), 0 0 0 1px color-mix(in srgb, var(--ink) 14%, transparent); }
 .capa-fotos.n2 img:first-child { z-index: 1; }
 .capa-fotos.n2 img:last-child { right: 34px; top: 8px; transform: rotate(-6deg) scale(.9); filter: brightness(.82); }
 @media (min-width: 620px) { .capa-fotos { right: 34px; width: 300px; height: 180px; } .capa-fotos img { width: 240px; height: 180px; border-radius: 18px; } .capa-fotos.n2 img:last-child { right: 86px; top: 12px; } }
-@media (min-width: 620px) { .capa { min-height: 184px; padding: 26px 28px 28px; } .capa-img { width: 340px; right: 4px; bottom: -28px; } .capa h1, .capa .olho, .capa .link-nome { max-width: calc(100% - 340px); } }
-@media (min-width: 920px) { .capa { min-height: 212px; padding: 36px 36px; align-items: center; } .capa-img { width: 420px; right: 18px; bottom: -38px; } .capa h1, .capa .olho, .capa .link-nome { max-width: calc(100% - 430px); } }
+@media (min-width: 620px) { .capa { min-height: 184px; padding: 26px 28px 28px; } .capa h1, .capa .olho, .capa .link-nome { max-width: calc(100% - 340px); } }
+@media (min-width: 920px) { .capa { min-height: 212px; padding: 36px 36px; align-items: center; } .capa h1, .capa .olho, .capa .link-nome { max-width: calc(100% - 430px); } }
 /* Início: as casas, cada uma com a sua imagem */
 .casas-faixa ul { display: flex; gap: 10px; overflow-x: auto; scroll-snap-type: x proximity; scrollbar-width: none; padding: 1px; }
 .casas-faixa ul::-webkit-scrollbar { display: none; }
@@ -1405,15 +1422,6 @@ html.tour-aberto #toast { display: none !important; } /* nada por cima da caixa 
 .casa-o { font: 500 .82rem/1 var(--f-num); color: var(--ink-2); font-variant-numeric: tabular-nums; }
 @media (min-width: 920px) { .casas-faixa ul { flex-wrap: wrap; overflow: visible; } }
 /* primeiro passo e telas vazias */
-.passos-vis { position: relative; overflow: hidden; }
-.passos-img { position: absolute; top: 16px; right: 14px; width: 88px; pointer-events: none; }
-.passos-vis h2, .passos-vis .passos-sub { max-width: calc(100% - 96px); }
-@media (min-width: 760px) {
-  .passos-img { width: 236px; top: 50%; right: 36px; transform: translateY(-50%); filter: drop-shadow(0 18px 26px rgba(0,0,0,.28)); }
-  .passos-vis h2, .passos-vis .passos-sub, .passos-vis .passos-lista { max-width: calc(100% - 300px); }
-}
-.vazio-vis { flex-direction: row; align-items: center; gap: 16px; }
-.vazio-img { flex: none; width: 84px; }
 .vazio-c { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; min-width: 0; }
 /* Modelo 3D: a casa e a vista de cima */
 .m3d-vis { display: grid; padding: 0; overflow: hidden; }

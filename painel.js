@@ -758,7 +758,7 @@ function cartaoEscola() {
   const amostra = S.exemplo || MODO_TESTE, comecou = feitas > 0 || !!e.ultimo;
   const vale = amostra || liberado();
   const estado = amostra ? `${MODO_TESTE ? 'Na versão de teste' : 'No exemplo'}, a abertura e a aula <b>1.1</b> ficam abertas.`
-    : !vale ? 'O curso volta junto com a assinatura, com o seu progresso guardado.'
+    : !vale ? (comecou || S.licenca ? 'O curso volta junto com a assinatura, com o seu progresso guardado.' : 'O curso abre junto com a assinatura, já nos 15 dias grátis.')
     : feitas >= total ? `As <b>${total}</b> aulas estão feitas${certs ? `, com <b>${certs}</b> ${certs === 1 ? 'certificado' : 'certificados'}` : ''}.`
     : comecou ? `<b>${feitas}</b> de <b>${total}</b> aulas feitas${certs ? `, <b>${certs}</b> ${certs === 1 ? 'certificado' : 'certificados'}` : ''}` : `<b>${total}</b> aulas curtas, no seu ritmo`;
   return `<section class="escola-cartao" aria-labelledby="ec-t"><a class="ec" href="${linkEscola()}">
@@ -1688,15 +1688,17 @@ function alertas() {
 
 /* ---------- resumo do dia (regras fixas em cima dos dados, não é um modelo de IA) ---------- */
 const lista = xs => xs.length <= 1 ? xs.join('') : `${xs.slice(0, -1).join(', ')} e ${xs[xs.length - 1]}`;
+const variosNomes = nome => /\s(e|&)\s/i.test(nome || ''); // "Ana e Rui Campos" numa reserva só: o verbo vai para o plural (entram, saem)
 function resumoDia() {
   const t = hoje(), ym = mesDe(t), frases = [];
   const rs = S.reservas.filter(fechada);
   const entram = rs.filter(r => r.entrada === t), saem = rs.filter(r => r.saida === t), ficam = rs.filter(r => r.entrada < t && t < r.saida);
   const comHora = (r, campo) => { const h = imovelPor(r.imovel)?.[campo]; return `${r.hospede} (${nomeImovel(r.imovel)}${h ? `, ${h}` : ''})`; };
-  if (entram.length) frases.push(`Hoje ${entram.length === 1 ? 'entra' : 'entram'} ${lista(entram.map(r => comHora(r, 'entradaHora')))}.`);
-  if (saem.length) frases.push(`${entram.length ? 'E' : 'Hoje'} ${saem.length === 1 ? 'sai' : 'saem'} ${lista(saem.map(r => comHora(r, 'saidaHora')))}.`);
+  const um = xs => xs.length === 1 && !variosNomes(xs[0].hospede);
+  if (entram.length) frases.push(`Hoje ${um(entram) ? 'entra' : 'entram'} ${lista(entram.map(r => comHora(r, 'entradaHora')))}.`);
+  if (saem.length) frases.push(`${entram.length ? 'E' : 'Hoje'} ${um(saem) ? 'sai' : 'saem'} ${lista(saem.map(r => comHora(r, 'saidaHora')))}.`);
   if (!entram.length && !saem.length) frases.push('Hoje não tem entrada nem saída.');
-  if (ficam.length) frases.push(`${lista(ficam.map(r => r.hospede))} ${ficam.length === 1 ? 'segue' : 'seguem'} na casa.`);
+  if (ficam.length) frases.push(`${lista(ficam.map(r => r.hospede))} ${um(ficam) ? 'segue' : 'seguem'} na casa.`);
   const prox = rs.filter(r => r.entrada > t).sort((a, b) => a.entrada.localeCompare(b.entrada))[0];
   if (prox && !entram.length) frases.push(`A próxima entrada é ${rotDia(prox.entrada).toLowerCase()}: ${prox.hospede}, ${nomeImovel(prox.imovel)}.`);
   const oc = ocupacao(ym), m = resumoMes(ym), meta = S.perfil.meta || 0;
@@ -2037,7 +2039,7 @@ function viewInicio() {
   </section>`;
   const ag = agenda(7);
   const agendaHtml = ag.length ? ag.map(g => `<div class="ag-dia"><h3>${rotDia(g.d)}${feriado(g.d) ? ` <span class="fer">${ic('estrela')}${feriado(g.d)}</span>` : ''}</h3><ul class="lista">
-      ${g.ev.map(e => `<li><button class="item" type="button" data-a="ver-reserva" data-id="${e.r.id}"><span class="item-ic k-${e.k}">${ic(e.k)}</span><span class="item-txt"><span class="item-t">${e.k === 'entra' ? 'Entra' : 'Sai'} ${esc(e.r.hospede)}${ehPre(e.r) ? ' <small class="pre-mini">pré-reserva</small>' : ''}</span><span class="item-s">${esc(nomeImovel(e.r.imovel))}${e.hora ? ` · ${e.k === 'entra' ? 'a partir das' : 'até as'} ${e.hora}` : ''}${e.k === 'entra' && e.r.pessoas ? ` · ${plural(e.r.pessoas, 'pessoa', 'pessoas')}` : ''}${ehPre(e.r) ? ` · ${rotPrazo(e.r)}` : ''}</span></span>${ic('dir', 'seta')}</button></li>`).join('')}
+      ${g.ev.map(e => `<li><button class="item" type="button" data-a="ver-reserva" data-id="${e.r.id}"><span class="item-ic k-${e.k}">${ic(e.k)}</span><span class="item-txt"><span class="item-t">${e.k === 'entra' ? (variosNomes(e.r.hospede) ? 'Entram' : 'Entra') : (variosNomes(e.r.hospede) ? 'Saem' : 'Sai')} ${esc(e.r.hospede)}${ehPre(e.r) ? ' <small class="pre-mini">pré-reserva</small>' : ''}</span><span class="item-s">${esc(nomeImovel(e.r.imovel))}${e.hora ? ` · ${e.k === 'entra' ? 'a partir das' : 'até as'} ${e.hora}` : ''}${e.k === 'entra' && e.r.pessoas ? ` · ${plural(e.r.pessoas, 'pessoa', 'pessoas')}` : ''}${ehPre(e.r) ? ` · ${rotPrazo(e.r)}` : ''}</span></span>${ic('dir', 'seta')}</button></li>`).join('')}
       ${g.tars.map(x => itemTarefa(x, false)).join('')}
     </ul></div>`).join('') : `<p class="calmo">Nada marcado para os próximos 7 dias.</p>`;
   const proximas = S.reservas.filter(r => ativa(r) && r.entrada > t).sort((a, b) => a.entrada.localeCompare(b.entrada)).slice(0, 5);
@@ -3249,7 +3251,7 @@ const topoTrava = modo => {
     const c = contaPagar(modo), pl = c.plano, dias = diasGratis();
     return {
       novo: ['Comece a usar o Chave', dias > 0 ? precoPagar('0', 'hoje', `${dias} dias grátis, depois a mensalidade do plano`) : precoPagar(numP(pl.valor), 'por mês', 'cobrado no cartão'),
-        `${dias > 0 ? `Escolha o plano pelo número de casas e cadastre o cartão: você usa o painel inteiro por ${dias} dias sem pagar nada, e a primeira cobrança é só em ${dataBR(addDias(hoje(), dias))}. Cancele antes e nada é cobrado.` : 'Escolha o plano pelo número de casas e cadastre o cartão. A cobrança é feita agora e o painel abre em seguida.'} Calendário, financeiro, tarefas e mensagens estão incluídos.`],
+        `${dias > 0 ? `Escolha o plano pelo número de casas e cadastre o cartão: você usa o painel inteiro por ${dias} dias sem pagar nada, e a primeira cobrança é só em ${dataBR(addDias(hoje(), dias))}. Cancele antes e nada é cobrado.` : 'Escolha o plano pelo número de casas e cadastre o cartão. A cobrança é feita agora e o painel abre em seguida.'} Todo plano tem a gestão do Airbnb e do Booking, a Assistente com IA e a Escola Chave de brinde${dias > 0 ? ', já nos dias grátis' : ''}. O modelo 3D de cada casa do plano libera com a 1ª mensalidade.`],
       renovar: ['Renove o seu painel', precoPagar(numP(pl.valor), 'por mês'), `A mensalidade venceu${LIC.ate ? ` em ${dataLonga(LIC.ate)}` : ''}. Escolha o plano e cadastre o cartão: a cobrança é agora e o painel abre em seguida. Os seus dados continuam guardados neste aparelho.`],
       mais: ['Mude de plano', precoPagar(numP(pl.valor), 'por mês', 'no plano novo'), `O seu plano cobre ${plurCasas(LIC.n)} e o painel tem ${S.imoveis.length}. Escolha um plano maior: a mensalidade nova vale a partir de ${dataBR(c.inicio)}.`],
     }[modo];

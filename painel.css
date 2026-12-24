@@ -18,11 +18,11 @@
   --brass: #9A7420;
 
   /* dados: canais (categórico, ordem fixa) e séries do gráfico */
-  --s-booking: #257DE0;
+  --s-booking: #1F75D7; /* um tom abaixo do #257DE0: o nome em branco na barra do calendário passa de 4,1 para 4,6 */
   --s-airbnb: #F47230;
   --s-direto: #00B894;
   --s-outro: #77746B;
-  --s1: #257DE0;
+  --s1: #1F75D7;
   --s2: #F47230;
   --med: #9A7420; /* medidor (meta, ocupação) em latão: azul é a cor do Booking, e cor só aparece onde é dado */
   --med-trilha: #E7E1D3;
@@ -95,6 +95,8 @@ button, input, select, textarea { font: inherit; color: inherit; letter-spacing:
 button { cursor: pointer; }
 button:disabled { cursor: default; }
 :focus-visible { outline: 2px solid var(--s1); outline-offset: 2px; border-radius: 8px; }
+/* o placeholder segue o tema da tela: o cinza padrão do navegador (#757575) não vira no escuro e ficava com 3,9 na folha aberta da Assistente e na trava */
+::placeholder { color: var(--ink-3); opacity: 1; }
 [hidden] { display: none !important; }
 .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 .pular { position: absolute; left: 12px; top: -60px; z-index: 50; background: var(--ink); color: var(--on-ink); padding: 10px 14px; border-radius: 10px; font-weight: 600; text-decoration: none; }
@@ -140,7 +142,7 @@ kbd { font: 500 .72rem var(--f-body); border: 1px solid var(--line-2); border-ra
   display: grid; grid-auto-flow: column; grid-auto-columns: 1fr;
   padding-left: max(4px, env(safe-area-inset-left, 0px)); padding-right: max(4px, env(safe-area-inset-right, 0px));
   padding-bottom: env(safe-area-inset-bottom, 0px);
-  background: color-mix(in srgb, var(--bg) 90%, transparent);
+  background: color-mix(in srgb, var(--bg) 96%, transparent); /* a 90%, conteúdo escuro passando por trás baixava o rótulo para 4,0 */
   -webkit-backdrop-filter: saturate(1.4) blur(18px); backdrop-filter: saturate(1.4) blur(18px);
   border-top: 1px solid var(--line);
 }
@@ -325,7 +327,7 @@ kbd { font: 500 .72rem var(--f-body); border: 1px solid var(--line-2); border-ra
 .btn-sec { background: var(--surface); color: var(--ink); border-color: var(--line-2); }
 .btn-sec:hover { opacity: 1; border-color: var(--ink-3); }
 .btn-perigo { background: var(--neg); border-color: var(--neg); color: #FFFFFF; }
-:root[data-theme="dark"] .btn-perigo { color: #1A0B09; }
+:root[data-theme="dark"] .btn-perigo, body.as-tela .btn-perigo, .pg .btn-perigo { color: #1A0B09; } /* .pg também: lá o --neg vira o coral claro, e branco nele ficaria com 2,1 */
 @media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .btn-perigo { color: #1A0B09; } }
 .btn.perigo, .btn-mini.perigo { color: var(--neg); }
 .largo { width: 100%; }
@@ -452,9 +454,13 @@ button.caixa::after { content: ''; position: absolute; inset: min(-9px, calc(50%
 .cal-res.c-booking { background: var(--s-booking); }
 .cal-res.c-airbnb { background: var(--s-airbnb); }
 .cal-res.c-direto { background: var(--s-direto); }
+/* branco no laranja do Airbnb (2,9) e no verde da reserva direta (2,5) não se lê: nessas duas cores a letra é escura (6,2 e 7,0) */
+.cal-res.c-airbnb, .cal-res.c-direto { color: #191813; }
 .cal-res.c-bloqueio { background: repeating-linear-gradient(135deg, var(--surface-2) 0 5px, var(--line-2) 5px 6.5px); color: var(--ink-2); }
-/* pré-reserva: a cor do canal, listrada: ocupa a data, mas ainda espera o sinal */
-.cal-res.pre, .quad.pre { background-image: repeating-linear-gradient(135deg, transparent 0 5px, rgba(255, 255, 255, .42) 5px 9px); }
+/* pré-reserva: a cor do canal, listrada e mais clara: ocupa a data, mas ainda espera o sinal. As duas listras clareiam a cor
+   e a letra é escura, para o nome se ler em qualquer canal (antes, branco na listra branca ficava entre 1,8 e 2,3) */
+.cal-res.pre, .quad.pre { background-image: repeating-linear-gradient(135deg, rgba(255, 255, 255, .3) 0 5px, rgba(255, 255, 255, .55) 5px 9px); }
+.cal-res.pre { color: #191813; }
 .cal-res.pre { box-shadow: inset 0 0 0 1.5px rgba(255, 255, 255, .55); }
 .cal-res.corta-ini { border-top-left-radius: 0; border-bottom-left-radius: 0; }
 .cal-res.corta-fim { border-top-right-radius: 0; border-bottom-right-radius: 0; }
@@ -1112,6 +1118,9 @@ body:not(.area-v) .nav-v, body.area-v .nav-t { display: none; }
   --ink: #F4F4F1; --ink-2: #B9B8B0; --ink-3: #8F8E86;
   --line: #2F2F2C; --line-2: #4A4944; --on-ink: #161614;
   --neg: #FF8A80; --ouro: #E2BD6C;
+  /* o resto do que vira no escuro, como na Assistente: sem isto um texto em latão, verde de ok, aviso ou fundo de erro
+     dentro do cartão escuro sairia com a cor do tema claro (latão escuro no preto, por exemplo) */
+  --bg: #0F0F0D; --brass: #E2BD6C; --latao-texto: #E2BD6C; --pos: #53C556; --aviso-txt: #FBB315; --neg-soft: #3A1D1A;
   color: var(--ink);
 }
 .trava { background: rgba(8, 8, 7, .78); }
@@ -1289,8 +1298,8 @@ body:not(.area-v) .nav-v, body.area-v .nav-t { display: none; }
 .m3d-linha { display: flex; gap: 12px; align-items: center; }
 .m3d-casa .botoes { margin-top: 10px; padding-left: 48px; }
 .m3d-fora .item-t { opacity: .6; }
-.btn-mini.btn-forte { background: var(--ink); color: var(--bg); border-color: var(--ink); }
-.btn-mini[disabled] { opacity: .45; cursor: not-allowed; }
+.btn-mini.btn-forte { background: var(--ink); color: var(--on-ink); border-color: var(--ink); } /* --on-ink e não --bg: num escopo escuro que troca a tinta, o texto vira junto */
+.btn-mini[disabled] { opacity: .55; cursor: not-allowed; } /* a .45 o texto ficava com 2,9: dá para ler sem parecer ligado */
 .duas-campos { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
 @media (max-width: 380px) { .abas a span { font-size: 10.5px; } }
 /* com a Assistente são 7 abas: em tela estreita os nomes apertam para não encostar um no outro */
@@ -1412,7 +1421,7 @@ html.tour-aberto #toast { display: none !important; } /* nada por cima da caixa 
 .m3d-img { width: min(100%, 460px); filter: drop-shadow(0 18px 22px rgba(0,0,0,.3)); }
 .m3d-cima { position: absolute; left: 14px; bottom: 8px; width: 82px; display: flex; flex-direction: column; align-items: center; gap: 5px; }
 .m3d-cima .i3d { width: 100%; border-radius: 50%; box-shadow: 0 0 0 2px var(--surface), 0 8px 18px rgba(0,0,0,.3); }
-.m3d-cima small { font-size: .68rem; color: var(--ink-2); white-space: nowrap; }
+.m3d-cima small { font-size: .68rem; color: var(--ink-2); white-space: nowrap; padding: 1px 7px; margin: -1px 0; border-radius: 999px; background: color-mix(in srgb, var(--surface) 86%, transparent); } /* em cima da grama da cena o texto caía para 3,7: a pílula clara segura a leitura */
 .m3d-tag { position: absolute; right: 14px; top: 14px; padding: 5px 11px; border-radius: 999px; font-size: .66rem; letter-spacing: .07em; text-transform: uppercase; background: var(--surface-2); color: var(--ink-2); }
 .m3d-txt { padding: 6px 16px 12px; }
 .m3d-vis .m3d-txt h2 { margin-top: 6px; }
@@ -1428,6 +1437,9 @@ html.tour-aberto #toast { display: none !important; } /* nada por cima da caixa 
 .abas a[hidden], .trilho a[hidden] { display: none !important; }
 body.as-tela {
   --bg: #0F0F0D; --surface: #161614; --surface-2: #1F1F1B; --ink: #EFEDE7; --ink-2: #A9A69C; --ink-3: #86837A; --line: #26261F; --line-2: #34342d; background: #0F0F0D; color: #EFEDE7; color-scheme: dark;
+  /* o texto dos botões cheios e as cores de estado precisam virar junto com o fundo: sem isso o botão principal de um aviso
+     aberto daqui ficava claro com letra clara (24/12) */
+  --on-ink: #14140F; --brass: #E2BD6C; --pos: #53C556; --neg: #FF8A80; --aviso-txt: #FBB315; --neg-soft: #3A1D1A; --latao-texto: #E2BD6C;
   --c3d-ilha: url("img/c3d-ilha-noite.webp"); --c3d-topo: url("img/c3d-topo-noite.webp");
   --c3d-m1: url("img/c3d-m1-noite.webp"); --c3d-m2: url("img/c3d-m2-noite.webp"); --c3d-m3: url("img/c3d-m3-noite.webp");
   --c3d-ceu: radial-gradient(120% 90% at 50% 0%, #2b2616 0%, #11110f 64%); --c3d-brilho: rgba(226,189,108,.2);
@@ -1622,7 +1634,8 @@ html.as-escutando { overflow: hidden; }
    Guia da marca (24/12/2026): dentro do painel a Escola é clara (creme e latão), no jeito do cartão de curso,
    com a etiqueta dourada "vale R$" (o chaveiro de hotel) e a pílula "De brinde" no menu. Ouro só como superfície
    no claro (nunca texto); texto de destaque pequeno em latão escuro #80601A. */
-.nav-escola .nav-brinde { margin-left: auto; display: inline-flex; align-items: center; height: 22px; padding: 0 8px; border-radius: 999px; font: 600 .6rem/1 "JetBrains Mono", ui-monospace, monospace; letter-spacing: .1em; text-transform: uppercase; color: #80601A; background: rgba(154, 116, 32, .08); box-shadow: inset 0 0 0 1px rgba(154, 116, 32, .45); white-space: nowrap; }
+.nav-escola .nav-brinde { margin-left: auto; display: inline-flex; align-items: center; height: 22px; padding: 0 8px; border-radius: 999px; font: 600 .6rem/1 "JetBrains Mono", ui-monospace, monospace; letter-spacing: .1em; text-transform: uppercase; color: var(--latao-texto); background: color-mix(in srgb, var(--brass) 8%, var(--bg)); box-shadow: inset 0 0 0 1px rgba(154, 116, 32, .45); white-space: nowrap; }
+/* a cor vem do tema (latão escuro no claro, ouro na Assistente) e o fundo é opaco: com o mouse em cima do item, o cinza do hover não escurece a pílula */
 .topo-escola { margin: 0 10px 0 auto; display: inline-flex; align-items: center; gap: 6px; height: 40px; position: relative; padding: 0 14px 0 11px; border-radius: 999px; background: var(--surface); color: var(--ink); text-decoration: none; font-weight: 600; font-size: .86rem; box-shadow: inset 0 0 0 1px rgba(154, 116, 32, .5); }
 .topo-escola .ic { width: 18px; height: 18px; color: var(--brass); }
 .modo-bv .topo-escola { display: none; }

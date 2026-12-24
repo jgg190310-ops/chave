@@ -12,8 +12,10 @@
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,400..600&family=Geist:wght@400..700&display=swap">
   <style>
     /* a página da faxineira: as próximas saídas da casa, com o botão "feito" e as fotos. A mesma cara do painel no escuro. */
-    :root { --bg: #0F0F0D; --surface: #191917; --surface-2: #23231F; --ink: #EFEDE7; --ink-2: #A9A69C; --ink-3: #78766D; --line: #2F2F2C; --line-2: #4A4944; --ouro: #E2BD6C; --azul: #338CED; --neg: #FF8A80; --neg-soft: #3A1D1A; --pos: #53C556; --f-display: "Fraunces", "Iowan Old Style", Georgia, serif; --f-body: "Geist", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; color-scheme: dark; }
+    :root { --bg: #0F0F0D; --surface: #191917; --surface-2: #23231F; --ink: #EFEDE7; --ink-2: #A9A69C; --ink-3: #86837A; --line: #2F2F2C; --line-2: #4A4944; --ouro: #E2BD6C; --azul: #338CED; --neg: #FF8A80; --neg-soft: #3A1D1A; --pos: #53C556; --f-display: "Fraunces", "Iowan Old Style", Georgia, serif; --f-body: "Geist", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; color-scheme: dark; }
     *, *::before, *::after { box-sizing: border-box; }
+    /* o cinza mais claro passa no fundo escuro (o #78766D ficava com 4,2), e o placeholder segue ele: o padrão do navegador (#757575) dava 4,2 */
+    ::placeholder { color: var(--ink-3); opacity: 1; }
     html { -webkit-text-size-adjust: 100%; }
     body { margin: 0; background: var(--bg); color: var(--ink); font: 15px/1.5 var(--f-body); -webkit-font-smoothing: antialiased; }
     h1, h2, h3, p { margin: 0; }

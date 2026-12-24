@@ -1693,10 +1693,12 @@ function resumoDia() {
   const rs = S.reservas.filter(fechada);
   const entram = rs.filter(r => r.entrada === t), saem = rs.filter(r => r.saida === t), ficam = rs.filter(r => r.entrada < t && t < r.saida);
   const comHora = (r, campo) => { const h = imovelPor(r.imovel)?.[campo]; return `${r.hospede} (${nomeImovel(r.imovel)}${h ? `, ${h}` : ''})`; };
-  if (entram.length) frases.push(`Hoje ${entram.length === 1 ? 'entra' : 'entram'} ${lista(entram.map(r => comHora(r, 'entradaHora')))}.`);
-  if (saem.length) frases.push(`${entram.length ? 'E' : 'Hoje'} ${saem.length === 1 ? 'sai' : 'saem'} ${lista(saem.map(r => comHora(r, 'saidaHora')))}.`);
+  // um hóspede só, mas com mais de um nome ("Ana e Rui Campos"), também pede o verbo no plural
+  const varios = xs => xs.length > 1 || /\s(e|&)\s|,/i.test(String(xs[0]?.hospede || ''));
+  if (entram.length) frases.push(`Hoje ${varios(entram) ? 'entram' : 'entra'} ${lista(entram.map(r => comHora(r, 'entradaHora')))}.`);
+  if (saem.length) frases.push(`${entram.length ? 'E' : 'Hoje'} ${varios(saem) ? 'saem' : 'sai'} ${lista(saem.map(r => comHora(r, 'saidaHora')))}.`);
   if (!entram.length && !saem.length) frases.push('Hoje não tem entrada nem saída.');
-  if (ficam.length) frases.push(`${lista(ficam.map(r => r.hospede))} ${ficam.length === 1 ? 'segue' : 'seguem'} na casa.`);
+  if (ficam.length) frases.push(`${lista(ficam.map(r => r.hospede))} ${varios(ficam) ? 'seguem' : 'segue'} na casa.`);
   const prox = rs.filter(r => r.entrada > t).sort((a, b) => a.entrada.localeCompare(b.entrada))[0];
   if (prox && !entram.length) frases.push(`A próxima entrada é ${rotDia(prox.entrada).toLowerCase()}: ${prox.hospede}, ${nomeImovel(prox.imovel)}.`);
   const oc = ocupacao(ym), m = resumoMes(ym), meta = S.perfil.meta || 0;

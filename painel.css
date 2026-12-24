@@ -325,7 +325,7 @@ kbd { font: 500 .72rem var(--f-body); border: 1px solid var(--line-2); border-ra
 .btn-sec { background: var(--surface); color: var(--ink); border-color: var(--line-2); }
 .btn-sec:hover { opacity: 1; border-color: var(--ink-3); }
 .btn-perigo { background: var(--neg); border-color: var(--neg); color: #FFFFFF; }
-:root[data-theme="dark"] .btn-perigo { color: #1A0B09; }
+:root[data-theme="dark"] .btn-perigo, body.as-tela .btn-perigo { color: #1A0B09; }
 @media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .btn-perigo { color: #1A0B09; } }
 .btn.perigo, .btn-mini.perigo { color: var(--neg); }
 .largo { width: 100%; }
@@ -1428,6 +1428,9 @@ html.tour-aberto #toast { display: none !important; } /* nada por cima da caixa 
 .abas a[hidden], .trilho a[hidden] { display: none !important; }
 body.as-tela {
   --bg: #0F0F0D; --surface: #161614; --surface-2: #1F1F1B; --ink: #EFEDE7; --ink-2: #A9A69C; --ink-3: #86837A; --line: #26261F; --line-2: #34342d; background: #0F0F0D; color: #EFEDE7; color-scheme: dark;
+  /* o texto dos botões cheios e as cores de estado precisam virar junto com o fundo: sem isso o botão principal de um aviso
+     aberto daqui ficava claro com letra clara (24/12) */
+  --on-ink: #14140F; --brass: #E2BD6C; --pos: #53C556; --neg: #FF8A80; --aviso-txt: #FBB315; --neg-soft: #3A1D1A; --latao-texto: #E2BD6C;
   --c3d-ilha: url("img/c3d-ilha-noite.webp"); --c3d-topo: url("img/c3d-topo-noite.webp");
   --c3d-m1: url("img/c3d-m1-noite.webp"); --c3d-m2: url("img/c3d-m2-noite.webp"); --c3d-m3: url("img/c3d-m3-noite.webp");
   --c3d-ceu: radial-gradient(120% 90% at 50% 0%, #2b2616 0%, #11110f 64%); --c3d-brilho: rgba(226,189,108,.2);

@@ -13,9 +13,6 @@ window.ACESSO = (() => {
   const PAINEL = TESTE ? '../teste/' : '../';
   const K = PREFIXO + 'escola', K_AP = PREFIXO + 'escola:aparelho';
   const COMECAR = 'https://chavetemporada.com.br/comecar/';
-  /* onde ficam os vídeos (.mp4). Eles NÃO vão para o git do painel (o repositório é público): veja o LEIA-ME, "Vídeos".
-     Para servir de outro lugar (por exemplo o servidor do painel, só para quem assina), troque este endereço. */
-  const VIDEOS = 'midia/';
   const lsLer = k => { try { return localStorage.getItem(k); } catch (e) { return null; } };
   const lsGravar = (k, v) => { try { if (v == null) localStorage.removeItem(k); else localStorage.setItem(k, v); return true; } catch (e) { return false; } };
   const json = t => { try { const d = t ? JSON.parse(t) : null; return d && typeof d === 'object' ? d : null; } catch (e) { return null; } };
@@ -94,6 +91,30 @@ window.ACESSO = (() => {
     if (l.ate && hoje() > l.ate) return { modo: 'fechado', motivo: 'venceu', ate: l.ate, nome };
     return { modo: 'livre', ate: l.ate, nome, pid: String(S.pid || ''), painelE: ehObj(S.escola) ? S.escola : null };
   }
+
+  /* ---------- os vídeos: saem do servidor do painel (veja o LEIA-ME, "Vídeos") ----------
+     Eles NÃO vão para o git do painel (o repositório é público). A abertura e a aula 1.1 (a amostra) abrem para qualquer
+     um, num endereço fixo. As outras aulas pedem ao servidor um endereço que vale de 15 a 20 minutos: o servidor confere a
+     liberação (o número do painel e o código) antes de entregar. O servidor é o mesmo do painel (SERVIDOR_PADRAO no
+     painel.js, ou o endereço que o painel gravou neste aparelho). */
+  const SERVIDOR_PADRAO = 'https://painel-servidor.jgg190310.workers.dev';
+  const servidor = () => (lsLer(PREFIXO + 'servidor') || SERVIDOR_PADRAO).replace(/\/+$/, '');
+  const AMOSTRA_VIDEO = ['abertura', '1-1'];
+  const naoAbriu = (fala, status = 0) => Object.assign(new Error(fala), { fala, status });
+  async function pedeLink(id) {
+    const S = await estadoPainel(); // a liberação mais nova do aparelho: o painel pode ter renovado com esta página aberta
+    if (TESTE || !S || S.exemplo || !S.pid || !S.licenca) throw naoAbriu('Este vídeo é para quem assina o Chave. A transcrição está logo abaixo.', 403);
+    let r, d = {};
+    try {
+      r = await prazo(fetch(servidor() + '/escola/link', { method: 'POST', headers: { 'content-type': 'application/json', 'x-painel': String(S.pid), 'x-licenca': String(S.licenca) }, body: JSON.stringify({ id }) }), 15000);
+      d = await r.json().catch(() => ({}));
+    } catch (e) { throw naoAbriu('Sem conexão com o servidor do Chave agora, e o vídeo não abriu. Toque para tentar de novo, ou leia a transcrição logo abaixo.'); }
+    if (r.ok && d.caminho) return { url: servidor() + d.caminho, validade: Number(d.validade) || 0 };
+    if (r.status === 403) throw naoAbriu('Abra o painel para atualizar a sua assinatura e ver o vídeo. A transcrição está logo abaixo.', 403);
+    throw naoAbriu('O vídeo não abriu agora. Toque para tentar de novo, ou leia a transcrição logo abaixo.', r.status);
+  }
+  // o que o tocador recebe: o endereço (amostra) ou a função que pede um endereço novo ao servidor
+  const video = id => (AMOSTRA_VIDEO.includes(id) ? `${servidor()}/escola/v/${id}.mp4` : () => pedeLink(id));
 
   /* ---------- o progresso ----------
      A escola guarda em K o que tem e a versão do painel em que se baseou (base). O painel junta as duas coisas com o que
@@ -223,5 +244,5 @@ window.ACESSO = (() => {
     gravar: F => idbGravar('escola', 'fotos', chaveFotos(), JSON.stringify(F)).then(() => true, () => false),
   };
 
-  return { TESTE, PREFIXO, PAINEL, COMECAR, VIDEOS, entrar, ler, gravar, liga, confere, fotos, SO_AQUI, codigoVale, LIC_PUBS, mesclar, sinc: () => ultimoSinc };
+  return { TESTE, PREFIXO, PAINEL, COMECAR, video, entrar, ler, gravar, liga, confere, fotos, SO_AQUI, codigoVale, LIC_PUBS, mesclar, sinc: () => ultimoSinc };
 })();

@@ -49,6 +49,14 @@ EMAIL_PROVEDOR = "brevo"
 EMAIL_DE = "Chave <jgg190310@gmail.com>"
 PID_TESTE = "0DA6EFWV"
 
+# Os vídeos da Escola Chave (Workers KV, plano grátis, sem cartão): uma chave por vídeo, "<id>.mp4", com a metadata
+# { type, tam, sha }. Veja "Vídeos da escola" no LEIA-ME desta pasta. O namespace se chama chave-escola-videos.
+# O id abaixo é de mentira: troque pelo id do namespace (npx wrangler kv namespace create chave-escola-videos) ANTES de
+# publicar. Com ele assim, o deploy falha (de propósito) em vez de subir um servidor sem os vídeos.
+[[kv_namespaces]]
+binding = "VIDEOS"
+id = "PREENCHER_ID_DO_KV"
+
 [[durable_objects.bindings]]
 name = "COFRES"
 class_name = "Cofre"

@@ -41,6 +41,8 @@
  *   POST   /assinar                  { pid, plano, licenca, volta }  →  { assinatura, url }: renovação sozinha no cartão
  *   GET    /assinatura?id=ID         →  { situacao: 'aberta' | 'ativa' | 'pausada' | 'cancelada', proxima, ate, codigo }
  *   POST   /assinatura/cancelar      { id, pid }  →  { ok, canceladas }: a conta vai ser apagada, a renovação no cartão para
+ *   POST   /escola/link              { id }   headers x-painel e x-licenca  →  { caminho, validade }: endereço assinado de um vídeo da escola
+ *   GET    /escola/v/<id>.mp4?exp=&s=  o vídeo (Range e HEAD); a abertura e a aula 1.1 abrem sem exp e s (veja "os vídeos da Escola Chave")
  *
  * Variáveis (wrangler.toml): ORIGENS, EXIGIR_ASSINATURA, IA_LIMITE_DIA, IA_LIMITE_CONTA, ASSISTENTE_LIMITE_DIA, ASSISTENTE_LIMITE_CONTA, ASSISTENTE_LIMITE_MES,
  *   ASSISTENTE_MODELO (troca o modelo só da Assistente), RESUMO_MODELO (o do resumo do dia) e ASSISTENTE_BUSCA ("nao" desliga a busca na internet).
@@ -1368,16 +1370,114 @@ async function cancelarAssinaturas(req, env) {
   return { ok: true, canceladas };
 }
 
+/* ---------- os vídeos da Escola Chave (Workers KV, binding VIDEOS) ----------
+   O repositório do painel é público e o curso é pago: os vídeos ficam no KV, uma chave por vídeo (`<id>.mp4`, com a
+   metadata { type, tam, sha }), e só saem por aqui.
+     POST /escola/link { id }   headers x-painel e x-licenca  →  { caminho, validade }: o endereço do vídeo, assinado, que
+                                vale de 15 a 20 minutos. Só para quem tem liberação válida (assinatura do código e validade).
+     GET|HEAD /escola/v/<id>.mp4?exp=&s=   o vídeo, com Range (206), do jeito que o iPhone exige.
+   A abertura e a aula 1.1 (a amostra da escola) abrem sem liberação e sem assinatura no endereço, com cache longo.
+   O endereço é assinado com HMAC-SHA256 de `escola|<id>|<exp>`, com uma chave que sai do secret CHAVE_CONTAS com outro
+   prefixo (a chave das contas continua sendo outra). O KV não lê pedaços: sem Range (ou com bytes=0-) o vídeo passa
+   direto, sem cópia; com Range, o vídeo é lido inteiro e cortado. Cada pedido faz no máximo uma leitura do KV, guardada
+   na borda da Cloudflare por VIDEO_KV_CACHE segundos. */
+const VIDEOS = ['abertura', '1-1', '2-1', '3-2', '4-2', '5-2', '6-2'];
+const VIDEOS_AMOSTRA = ['abertura', '1-1'];
+const VIDEO_KV_CACHE = 3600;
+// quanto vale o endereço assinado: 15 minutos. ESCOLA_LINK_S (só para teste local, com --var) encurta; nunca passa de 15 minutos.
+const vidaLink = env => Math.min(900, Math.max(10, Math.floor(Number(env.ESCOLA_LINK_S) || 900)));
+const videosLigados = env => !!(env.VIDEOS && env.CHAVE_CONTAS);
+async function chaveVideos(env) {
+  const bytes = await crypto.subtle.digest('SHA-256', new TextEncoder().encode('painel:escola-videos:' + env.CHAVE_CONTAS));
+  return crypto.subtle.importKey('raw', bytes, { name: 'HMAC', hash: 'SHA-256' }, false, ['sign', 'verify']);
+}
+const b64u = u => b64(u).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+const deB64u = t => deB64(t.replace(/-/g, '+').replace(/_/g, '/') + '='.repeat((4 - (t.length % 4)) % 4));
+const msgVideo = (id, exp) => new TextEncoder().encode(`escola|${id}|${exp}`);
+/* o fim do endereço cai num múltiplo de 5 minutos: quem pede de novo logo depois recebe o mesmo endereço (o navegador reaproveita) */
+async function linkVideo(env, id) {
+  const vida = vidaLink(env), passo = Math.min(300, Math.max(1, Math.floor(vida / 3)));
+  const agora = Math.floor(Date.now() / 1000), exp = Math.ceil((agora + vida) / passo) * passo;
+  const s = b64u(new Uint8Array(await crypto.subtle.sign('HMAC', await chaveVideos(env), msgVideo(id, exp))));
+  return { caminho: `/escola/v/${id}.mp4?exp=${exp}&s=${s}`, validade: exp - agora };
+}
+async function linkVale(env, id, exp, s) {
+  if (!env.CHAVE_CONTAS || !/^\d{9,11}$/.test(exp) || !/^[A-Za-z0-9_-]{43}$/.test(s)) return false;
+  if (Number(exp) < Math.floor(Date.now() / 1000)) return false;
+  try { return await crypto.subtle.verify('HMAC', await chaveVideos(env), deB64u(s), msgVideo(id, exp)); } catch (e) { return false; }
+}
+/* Range: bytes=a-b, bytes=a- e bytes=-n. null = o vídeo inteiro (sem Range, outra unidade ou várias faixas, que o navegador
+   não pede para vídeo); false = faixa que não cabe (416); [a, b] = a faixa, já cortada no fim do vídeo */
+function faixaPedida(h, tam) {
+  const t = String(h || '').trim();
+  if (!/^bytes=/i.test(t) || t.includes(',')) return null;
+  const m = /^bytes=(\d{0,15})-(\d{0,15})$/i.exec(t);
+  if (!m || (m[1] === '' && m[2] === '')) return false;
+  let a, b;
+  if (m[1] === '') { const n = Number(m[2]); if (!(n > 0)) return false; a = Math.max(0, tam - n); b = tam - 1; }
+  else { a = Number(m[1]); b = m[2] === '' ? tam - 1 : Number(m[2]); if (b < a) return false; b = Math.min(b, tam - 1); }
+  return a < tam ? [a, b] : false;
+}
+async function servirVideo(req, env, url, m) {
+  const x = /^\/escola\/v\/([a-z0-9-]{1,12})\.mp4$/.exec(url.pathname), id = x && VIDEOS.includes(x[1]) ? x[1] : ''; // só os 7 nomes chegam ao KV
+  if (!id) throw new Falha(404, 'Vídeo não encontrado.');
+  if (m !== 'GET' && m !== 'HEAD') throw new Falha(405, 'Método não aceito.');
+  const amostra = VIDEOS_AMOSTRA.includes(id), exp = url.searchParams.get('exp') || '';
+  if (!amostra && !(await linkVale(env, id, exp, url.searchParams.get('s') || ''))) throw new Falha(403, 'Este endereço do vídeo venceu ou não confere. Abra a aula de novo.');
+  if (!env.VIDEOS) throw new Falha(503, 'Os vídeos ainda não foram ligados neste servidor.');
+  const kv = await env.VIDEOS.getWithMetadata(`${id}.mp4`, { type: 'stream', cacheTtl: VIDEO_KV_CACHE });
+  if (!kv || !kv.value) throw new Falha(404, 'Este vídeo ainda não foi enviado ao servidor.');
+  const meta = kv.metadata || {};
+  let corpo = kv.value, tam = Number(meta.tam);
+  if (!(Number.isInteger(tam) && tam > 0)) { // subiu sem a metadata do tamanho: lê inteiro para saber (a mesma leitura)
+    console.error('vídeo sem metadata tam', id);
+    corpo = await new Response(corpo).arrayBuffer(); tam = corpo.byteLength;
+  }
+  const etag = /^[0-9a-f]{64}$/.test(String(meta.sha || '')) ? `"${meta.sha}"` : '';
+  const seFaixa = req.headers.get('if-range');
+  const f = seFaixa && seFaixa !== etag ? null : faixaPedida(req.headers.get('range'), tam);
+  const h = {
+    'content-type': 'video/mp4', 'accept-ranges': 'bytes', 'x-content-type-options': 'nosniff',
+    // o endereço assinado não pode ficar guardado mais do que vale; a amostra fica um dia
+    'cache-control': amostra ? 'public, max-age=86400' : `private, max-age=${Math.max(0, Number(exp) - Math.floor(Date.now() / 1000))}`,
+    ...(etag ? { etag } : {}), ...cors(req, env),
+  };
+  const larga = () => { if (corpo instanceof ReadableStream) corpo.cancel().catch(() => {}); };
+  if (f === false) { larga(); return new Response(null, { status: 416, headers: { ...h, 'content-range': `bytes */${tam}`, 'cache-control': 'no-store' } }); }
+  const [a, b] = f || [0, tam - 1], n = b - a + 1;
+  if (f) h['content-range'] = `bytes ${a}-${b}/${tam}`;
+  h['content-length'] = String(n);
+  if (m === 'HEAD') { larga(); return new Response(null, { status: f ? 206 : 200, headers: h }); }
+  if (n !== tam) { // um pedaço: o KV entrega o vídeo inteiro e a resposta leva só a faixa (sem copiar)
+    if (corpo instanceof ReadableStream) corpo = await new Response(corpo).arrayBuffer();
+    if (corpo.byteLength !== tam) { console.error('vídeo com tamanho diferente da metadata', id, corpo.byteLength, tam); throw new Falha(500, 'Erro no servidor.'); }
+    corpo = new Uint8Array(corpo, a, n);
+  }
+  return new Response(corpo, { status: f ? 206 : 200, headers: h });
+}
+
 /* ---------- rotas ---------- */
 async function rota(req, env, ctx) {
   const url = new URL(req.url), p = url.pathname.replace(/\/+$/, '') || '/', m = req.method;
   if (m === 'OPTIONS') return new Response(null, { status: 204, headers: cors(req, env) });
 
+  if (url.pathname.startsWith('/escola/v/')) return servirVideo(req, env, url, m);
+  if (p === '/escola/link' && m === 'POST') {
+    const c = await corpoJSON(req, 512), id = String(c.id || '');
+    if (!VIDEOS.includes(id)) throw new Falha(404, 'Vídeo não encontrado.');
+    if (VIDEOS_AMOSTRA.includes(id)) return json(req, env, { caminho: `/escola/v/${id}.mp4`, amostra: true });
+    if (!videosLigados(env)) throw new Falha(503, 'Os vídeos ainda não foram ligados neste servidor.');
+    // os vídeos pagos pedem sempre a liberação (o interruptor EXIGIR_ASSINATURA não abre o curso)
+    const a = await assinante(env, req);
+    if (!a.pid) throw new Falha(403, a.motivo === 'vencida' ? `A mensalidade venceu em ${a.ate.split('-').reverse().join('/')}. Renove no painel para ver o vídeo.` : 'O curso inteiro é para quem assina o Chave.', { assinatura: a.motivo });
+    return json(req, env, await linkVideo(env, id));
+  }
+
   if (p === '/ping' || p === '/') {
     // licpub: a parte pública da chave que assina as liberações. O painel só liga o pagamento automático se conhecer essa chave.
     // pagamento: vale para o painel que pergunta (?p=número). mp diz só se o token do Mercado Pago já está guardado.
     const pid = String(url.searchParams.get('p') || '').toUpperCase(), meu = ehPid(pid) ? pid : '';
-    return json(req, env, { ok: true, servidor: 'painel', versao: VERSAO, ia: !!env.ANTHROPIC_API_KEY, assistente: !!env.ANTHROPIC_API_KEY && !!env.ASSISTENTE_PROMPT, codigo: codigoLigado(env), mp: !!env.MP_ACCESS_TOKEN, pagamento: pagamentoPara(env, meu), assinatura: assinaturaPara(env, meu), gratis: !!env.MP_ACCESS_TOKEN && mesGratis(env) && pagamentoPara(env, meu) && assinaturaPara(env, meu) && !ehTeste(env, meu), casas: !!env.MP_ACCESS_TOKEN && porCasas(env) && assinaturaPara(env, meu), diasGratis: diasGratis(env), ...(env.MP_ACCESS_TOKEN && ehTeste(env, meu) ? { teste: true } : {}), licpub: await pubServidor(env) , mpPublica: String(env.MP_PUBLIC_KEY || ''), checkout: porCasas(env) && assinaturaPara(env, meu) });
+    return json(req, env, { ok: true, servidor: 'painel', versao: VERSAO, ia: !!env.ANTHROPIC_API_KEY, assistente: !!env.ANTHROPIC_API_KEY && !!env.ASSISTENTE_PROMPT, codigo: codigoLigado(env), escola: videosLigados(env), mp: !!env.MP_ACCESS_TOKEN, pagamento: pagamentoPara(env, meu), assinatura: assinaturaPara(env, meu), gratis: !!env.MP_ACCESS_TOKEN && mesGratis(env) && pagamentoPara(env, meu) && assinaturaPara(env, meu) && !ehTeste(env, meu), casas: !!env.MP_ACCESS_TOKEN && porCasas(env) && assinaturaPara(env, meu), diasGratis: diasGratis(env), ...(env.MP_ACCESS_TOKEN && ehTeste(env, meu) ? { teste: true } : {}), licpub: await pubServidor(env) , mpPublica: String(env.MP_PUBLIC_KEY || ''), checkout: porCasas(env) && assinaturaPara(env, meu) });
   }
 
   if ((p === '/entrar/pedir' || p === '/entrar/confirmar') && m === 'POST') {

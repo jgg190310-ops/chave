@@ -97,6 +97,11 @@ valores em `PIX` dentro de `painel.js` (`PIX.casas`, `PIX.preco`, `PIX.planos`).
 7. Mudar de plano é `POST /pagar` com `modo: 'plano'` (e `anterior` = assinatura atual): nasce uma assinatura nova com carência até o fim
    do período pago, o limite de casas muda assim que o cartão é cadastrado, e a assinatura antiga é cancelada no Mercado Pago pelo servidor.
 8. O painel não aceita mais casas do que o plano cobre (`LIC.n`): a casa a mais abre "Mude de plano".
+9. O servidor confere de novo nos links do hóspede e da faxineira (`foraDoPlano` em `worker.js`): conta as casas pelo nome que
+   as páginas mostram (sem acento, maiúscula nem espaço; reserva cancelada não conta). Acima do plano, `PUT /cofre/:id/publicos`
+   responde 402 (`assinatura: 'casas'`) e nada novo vai ao ar; o que já está no ar continua abrindo e tirar do ar segue valendo.
+   A página que vai mudar e ainda não chegou (o painel manda em partes de 40) fica fora da conta, para trocar o nome de uma
+   casa não travar no meio. É uma segunda barreira, não a única: o resto do painel roda no aparelho da pessoa.
 
 ## Bindings, rotas e crons
 
@@ -210,6 +215,7 @@ As páginas vivem na pasta `h/` e `f/` do repositório (GitHub Pages) e falam co
 
 Instâncias: `publico:<token>` (campos `dono`, `tipo`, `dados`, `resposta`, `feitas`, `foto:<saida>:<i>:<pedaço>`); na conta,
 `publicos` (lista), `cunhados` (sorteados à espera), `publicadoH` (a marca do que está no ar), `pubAte` (a data de cada página),
+`casaDe` (a casa de cada página, para o limite de casas do plano),
 `retirados` (`{ em, desligada }` dos links tirados do ar) e `respV`. Uma página só aceita ser publicada pela conta dona dela
 (`dono`) e nunca depois de desligada. Apagar a conta apaga as páginas.
 Fotos: cada página da faxineira guarda as fotos das últimas 20 limpezas e apaga as mais antigas.

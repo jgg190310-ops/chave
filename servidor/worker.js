@@ -31,7 +31,8 @@
  *   POST   /ia                       { fatos }   headers x-cofre-id, x-cofre-auth, x-painel e x-licenca (só para quem assina: veja assinante())
  *   POST   /assistente               { pergunta, historico, fatos }   mesmos headers: conversa com a Assistente (IA especialista em temporada)
  *   POST   /cofre/:id/publicos       { novos }   header x-cofre-auth, x-painel e x-licenca: endereços novos de link, sorteados aqui
- *   PUT    /cofre/:id/publicos       { tokens, hashes, publicos, remover }   mesmos headers: o que os links do hóspede e da faxineira mostram;
+ *   PUT    /cofre/:id/publicos       { tokens, hashes, publicos, remover }   mesmos headers: o que os links do hóspede e da faxineira mostram
+ *                                     (402 se os links forem de mais casas do que o plano cobre: nada novo vai ao ar);
  *                                     um link só sai do ar por remover (ou pela data), nunca por faltar na lista
  *   GET    /cofre/:id/respostas?v=N  o que os hóspedes e a faxineira mandaram ({ igual: true } se nada mudou)
  *   POST   /pagar                    { pid, modo, q, plano, licenca, volta }  →  { pedido, url, valor }
@@ -347,6 +348,7 @@ export class Cofre extends DurableObject {
     const antes = (await this.ctx.storage.get('publicos')) || [], ph = (await this.ctx.storage.get('publicadoH')) || {};
     const cunhados = ((await this.ctx.storage.get('cunhados')) || []).filter(x => agora - x.em < 60 * 864e5);
     const ret = (await this.ctx.storage.get('retirados')) || {}, pubAte = (await this.ctx.storage.get('pubAte')) || {};
+    const casaDe = (await this.ctx.storage.get('casaDe')) || {}; // de qual casa é cada página publicada (para o limite de casas do plano)
     const meus = new Set([...antes, ...cunhados.map(x => x.t)]);
     const aceitos = tokens.filter(t => meus.has(t)), recusados = tokens.filter(t => !meus.has(t));
     for (const t of aceitos) if (ehData(ates[t])) pubAte[t] = ates[t];
@@ -361,13 +363,14 @@ export class Cofre extends DurableObject {
     const desligar = Object.entries(ret).filter(([t, x]) => !x.desligada && !apagar.includes(t)).map(([t]) => t).slice(0, PUBLICOS_MAX); // tirou do ar: para de abrir já
     const fica = Object.fromEntries(lista.filter(t => t in ph).map(t => [t, ph[t]]));
     const ates2 = Object.fromEntries(lista.filter(t => t in pubAte).map(t => [t, pubAte[t]]));
-    await this.ctx.storage.put({ publicos: lista, cunhados: cunhados.filter(x => !lista.includes(x.t) && !tirar.has(x.t)), publicadoH: fica, retirados: ret, pubAte: ates2 });
-    return { status: 200, aceitos, recusados, lista, ph: fica, desligar, apagar };
+    const casas = Object.fromEntries(lista.filter(t => t in casaDe).map(t => [t, casaDe[t]]));
+    await this.ctx.storage.put({ publicos: lista, cunhados: cunhados.filter(x => !lista.includes(x.t) && !tirar.has(x.t)), publicadoH: fica, retirados: ret, pubAte: ates2, casaDe: casas });
+    return { status: 200, aceitos, recusados, lista, ph: fica, casas, desligar, apagar };
   }
-  async marcarPublicados(mapa) { // depois de publicar: guarda a marca de cada página, para o painel só mandar o que mudou
-    const lista = (await this.ctx.storage.get('publicos')) || [], ph = (await this.ctx.storage.get('publicadoH')) || {};
-    for (const [t, h] of Object.entries(mapa)) if (lista.includes(t)) ph[t] = h;
-    await this.ctx.storage.put('publicadoH', ph);
+  async marcarPublicados(mapa, casas = {}) { // depois de publicar: guarda a marca de cada página, para o painel só mandar o que mudou, e a casa dela
+    const lista = (await this.ctx.storage.get('publicos')) || [], ph = (await this.ctx.storage.get('publicadoH')) || {}, casaDe = (await this.ctx.storage.get('casaDe')) || {};
+    for (const [t, h] of Object.entries(mapa)) if (lista.includes(t)) { ph[t] = h; if (casas[t]) casaDe[t] = casas[t]; else delete casaDe[t]; }
+    await this.ctx.storage.put({ publicadoH: ph, casaDe });
   }
   async soltarPublicos(tokens) { // links de outra conta que entraram na lista por engano: saem sem mexer na página de ninguém
     const lista = (await this.ctx.storage.get('publicos')) || [];
@@ -652,6 +655,27 @@ function limparPublico(tipo, d) {
   if (tipo === 'h') return { casa: { ...base, regras: s(casa.regras, 1500), wifi: s(casa.wifi, 60), wifiSenha: s(casa.wifiSenha, 60), entradaHora: s(casa.entradaHora, 5), saidaHora: s(casa.saidaHora, 5) }, entrada: ehData(d.entrada) ? d.entrada : '', saida: ehData(d.saida) ? d.saida : '', hospede: s(d.hospede, 80), pessoas: Math.max(0, Math.min(99, Number(d.pessoas) || 0)), ate: ehData(d.ate) ? d.ate : '' };
   const saidas = (Array.isArray(d.saidas) ? d.saidas : []).slice(0, 60).map(x => ({ id: s(x?.id, 40), data: ehData(x?.data) ? x.data : '', hora: s(x?.hora, 5), hospede: s(x?.hospede, 40), pessoas: Math.max(0, Math.min(99, Number(x?.pessoas) || 0)), proxima: ehData(x?.proxima) ? x.proxima : '' })).filter(x => x.id && x.data);
   return { casa: base, saidas, ate: ehData(d.ate) ? d.ate : '' };
+}
+
+/* A casa que a página mostra, para o limite de casas do plano: o nome, sem acento, maiúscula nem espaço. Página de reserva
+   cancelada não conta (só diz que a reserva caiu). Duas casas só contam como uma se os links mostrarem o mesmo nome. */
+const casaDoLink = (tipo, d) => (tipo === 'h' && d?.cancelada ? '' : String(d?.casa?.nome ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]/g, '').slice(0, 60));
+/* O limite de casas do plano, conferido de novo aqui (o painel já trava acima dele). Conta as casas dos links que o painel
+   mandou nesta vez: a página que veio agora, pela casa dela; a que não mudou (a marca bate com a publicada), pela casa
+   guardada; a que vai mudar e ainda não veio (o painel manda em partes) fica de fora, para a troca do nome de uma casa não
+   travar no meio. Sem limite: liberação sem número de casas (a antiga, "sempre", e a de mais de 10) ou pedido sem código válido. */
+function foraDoPlano(quem, r, pedidos, casaNova, hashes) {
+  const plano = quem.pid && Number.isFinite(quem.n) && quem.n < 255 ? quem.n : 0;
+  if (!plano) return null;
+  const casas = new Set();
+  for (const t of r.lista) {
+    if (!pedidos.has(t)) continue;
+    if (t in casaNova) { if (casaNova[t]) casas.add(casaNova[t]); continue; }
+    const h = typeof hashes[t] === 'string' ? hashes[t].slice(0, 40) : '';
+    if (r.casas?.[t] && h && r.ph?.[t] === h) casas.add(r.casas[t]);
+  }
+  if (casas.size <= plano) return null;
+  return { plano, casas: casas.size, frase: `O seu plano cobre ${plano === 1 ? '1 casa' : `${plano} casas`}, e os links são de ${casas.size} casas. Para publicar, mude de plano em Ajustes.` };
 }
 
 /* ---------- agenda do painel em .ics ---------- */
@@ -1828,7 +1852,8 @@ async function rota(req, env, ctx) {
     }
     if (cf[2] === '/publicos') { // as páginas do hóspede e da faxineira desta conta: o que cada link mostra
       if (m !== 'PUT' && m !== 'POST') throw new Falha(405, 'Método não aceito.');
-      exigirAssinante(env, await assinante(env, req), 'os links do hóspede e da faxineira');
+      const quem = await assinante(env, req);
+      exigirAssinante(env, quem, 'os links do hóspede e da faxineira');
       if (m === 'POST') { // links novos: o painel guarda alguns para criar o link na hora, mesmo sem internet
         const { novos } = await corpoJSON(req, 4096);
         const r = await cofre.cunharPublicos(auth, Math.max(1, Math.min(10, Number(novos) || 1)), ap);
@@ -1849,20 +1874,24 @@ async function rota(req, env, ctx) {
       const r = await cofre.trocarPublicos(auth, { tokens, remover, ates }, ap);
       if (r.status === 413) throw new Falha(413, `São ${r.n} links abertos, e o limite é ${PUBLICOS_MAX}. Os links saem do ar sozinhos 7 dias depois da saída do hóspede; até lá, desligue os links de faxineira que não usa.`);
       recusou(r);
+      const paginas = r.aceitos.filter(t => publicos[t] && ['h', 'f'].includes(publicos[t].tipo));
+      const casaNova = Object.fromEntries(paginas.map(t => [t, casaDoLink(publicos[t].tipo, publicos[t].dados)]));
+      // acima das casas do plano: nada novo vai ao ar (o que já está no ar continua abrindo); tirar do ar segue valendo
+      const fora = foraDoPlano(quem, r, new Set(tokens), casaNova, hashes);
       const feitos = {}, deOutro = [];
-      for (const t of r.aceitos) {
+      if (!fora) for (const t of paginas) {
         const v = publicos[t];
-        if (!v || !['h', 'f'].includes(v.tipo)) continue;
         const ok = await instancia(env, `publico:${t}`).publicarPagina(id, v.tipo, limparPublico(v.tipo, v.dados));
         if (ok) feitos[t] = typeof hashes[t] === 'string' ? hashes[t].slice(0, 40) : ''; else deOutro.push(t);
       }
-      if (Object.keys(feitos).length) await cofre.marcarPublicados(feitos);
+      if (Object.keys(feitos).length) await cofre.marcarPublicados(feitos, Object.fromEntries(Object.keys(feitos).map(t => [t, casaNova[t]])));
       if (deOutro.length) { await cofre.soltarPublicos(deOutro); r.recusados.push(...deOutro); }
       // tirar do ar: a página para de abrir já (o que falhar fica marcado e tenta de novo na próxima)
       const desligados = [], apagados = [];
       for (const t of r.desligar) { try { if (await instancia(env, `publico:${t}`).desligarPagina(id)) desligados.push(t); } catch (e) { /* na próxima */ } }
       for (const t of r.apagar) { try { await instancia(env, `publico:${t}`).removerPagina(id); apagados.push(t); } catch (e) { /* na próxima */ } }
       if (desligados.length || apagados.length) await cofre.marcarRetirados(desligados, apagados);
+      if (fora) throw new Falha(402, fora.frase, { assinatura: 'casas', casas: fora.casas, plano: fora.plano });
       const vivos = r.lista.filter(t => !deOutro.includes(t));
       const faltam = r.aceitos.filter(t => !(t in feitos) && !r.recusados.includes(t) && typeof hashes[t] === 'string' && r.ph[t] !== hashes[t].slice(0, 40));
       return json(req, env, { ok: true, publicos: vivos.length, vivos, recusados: r.recusados, faltam });

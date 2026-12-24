@@ -55,7 +55,7 @@ PID_TESTE = "0DA6EFWV"
 # publicar. Com ele assim, o deploy falha (de propósito) em vez de subir um servidor sem os vídeos.
 [[kv_namespaces]]
 binding = "VIDEOS"
-id = "PREENCHER_ID_DO_KV"
+id = "e2cb6b3da4d949c99a56e30a34a67a84"
 
 [[durable_objects.bindings]]
 name = "COFRES"

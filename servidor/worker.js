@@ -296,6 +296,13 @@ export class Cofre extends DurableObject {
     return this._lic;
   }
   async pubLic() { return (await this._chaveLic()).pub; }
+  /* o segredo que assina os endereços dos vídeos da escola: nasce aqui na primeira vez (32 bytes sorteados) e fica guardado.
+     Get e put sem nada no meio: o Durable Object não deixa outro pedido entrar entre os dois, então nascem um só. */
+  async segredoVideos() {
+    let seg = await this.ctx.storage.get('videos:segredo');
+    if (!seg) { seg = b64(crypto.getRandomValues(new Uint8Array(32))); await this.ctx.storage.put('videos:segredo', seg); }
+    return seg;
+  }
   async assinarLic(texto) {
     const { priv } = await this._chaveLic();
     return new Uint8Array(await crypto.subtle.sign({ name: 'ECDSA', hash: 'SHA-256' }, priv, new TextEncoder().encode(texto)));
@@ -1377,8 +1384,8 @@ async function cancelarAssinaturas(req, env) {
                                 vale de 15 a 20 minutos. Só para quem tem liberação válida (assinatura do código e validade).
      GET|HEAD /escola/v/<id>.mp4?exp=&s=   o vídeo, com Range (206), do jeito que o iPhone exige.
    A abertura e a aula 1.1 (a amostra da escola) abrem sem liberação e sem assinatura no endereço, com cache longo.
-   O endereço é assinado com HMAC-SHA256 de `escola|<id>|<exp>`, com uma chave que sai do secret CHAVE_CONTAS com outro
-   prefixo (a chave das contas continua sendo outra). O KV não lê pedaços: sem Range (ou com bytes=0-) o vídeo passa
+   O endereço é assinado com HMAC-SHA256 de `escola|<id>|<exp>`, com um segredo sorteado pelo próprio servidor na primeira
+   vez e guardado no Durable Object "licencas" (segredoVideos): não precisa de secret nenhum configurado. O KV não lê pedaços: sem Range (ou com bytes=0-) o vídeo passa
    direto, sem cópia; com Range, o vídeo é lido inteiro e cortado. Cada pedido faz no máximo uma leitura do KV, guardada
    na borda da Cloudflare por VIDEO_KV_CACHE segundos. */
 const VIDEOS = ['abertura', '1-1', '2-1', '3-2', '4-2', '5-2', '6-2'];
@@ -1386,10 +1393,16 @@ const VIDEOS_AMOSTRA = ['abertura', '1-1'];
 const VIDEO_KV_CACHE = 3600;
 // quanto vale o endereço assinado: 15 minutos. ESCOLA_LINK_S (só para teste local, com --var) encurta; nunca passa de 15 minutos.
 const vidaLink = env => Math.min(900, Math.max(10, Math.floor(Number(env.ESCOLA_LINK_S) || 900)));
-const videosLigados = env => !!(env.VIDEOS && env.CHAVE_CONTAS);
-async function chaveVideos(env) {
-  const bytes = await crypto.subtle.digest('SHA-256', new TextEncoder().encode('painel:escola-videos:' + env.CHAVE_CONTAS));
-  return crypto.subtle.importKey('raw', bytes, { name: 'HMAC', hash: 'SHA-256' }, false, ['sign', 'verify']);
+const videosLigados = env => !!env.VIDEOS;
+let chaveVideosCache = null;
+function chaveVideos(env) {
+  chaveVideosCache ||= (async () => {
+    const seg = await instancia(env, 'licencas').segredoVideos();
+    const bytes = await crypto.subtle.digest('SHA-256', new TextEncoder().encode('painel:escola-videos:' + seg));
+    return crypto.subtle.importKey('raw', bytes, { name: 'HMAC', hash: 'SHA-256' }, false, ['sign', 'verify']);
+  })();
+  chaveVideosCache.catch(() => { chaveVideosCache = null; });
+  return chaveVideosCache;
 }
 const b64u = u => b64(u).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 const deB64u = t => deB64(t.replace(/-/g, '+').replace(/_/g, '/') + '='.repeat((4 - (t.length % 4)) % 4));
@@ -1402,7 +1415,7 @@ async function linkVideo(env, id) {
   return { caminho: `/escola/v/${id}.mp4?exp=${exp}&s=${s}`, validade: exp - agora };
 }
 async function linkVale(env, id, exp, s) {
-  if (!env.CHAVE_CONTAS || !/^\d{9,11}$/.test(exp) || !/^[A-Za-z0-9_-]{43}$/.test(s)) return false;
+  if (!/^\d{9,11}$/.test(exp) || !/^[A-Za-z0-9_-]{43}$/.test(s)) return false;
   if (Number(exp) < Math.floor(Date.now() / 1000)) return false;
   try { return await crypto.subtle.verify('HMAC', await chaveVideos(env), deB64u(s), msgVideo(id, exp)); } catch (e) { return false; }
 }
@@ -1417,6 +1430,31 @@ function faixaPedida(h, tam) {
   if (m[1] === '') { const n = Number(m[2]); if (!(n > 0)) return false; a = Math.max(0, tam - n); b = tam - 1; }
   else { a = Number(m[1]); b = m[2] === '' ? tam - 1 : Number(m[2]); if (b < a) return false; b = Math.min(b, tam - 1); }
   return a < tam ? [a, b] : false;
+}
+/* um pedaço do vídeo sem guardar o vídeo inteiro na memória: lê do KV em sequência, pula até a faixa, entrega os n bytes e
+   larga o resto (antes, qualquer faixa, até de 1 byte, carregava o vídeo inteiro) */
+function fatiar(fonte, a, n) {
+  const leitor = fonte.getReader();
+  let pos = 0, falta = n;
+  const saida = new ReadableStream({
+    async pull(ctl) {
+      for (;;) {
+        if (falta <= 0) { ctl.close(); leitor.cancel().catch(() => {}); return; }
+        const { done, value } = await leitor.read();
+        if (done) { ctl.error(new Error('o vídeo acabou antes da faixa')); return; }
+        const ini = pos; pos += value.byteLength;
+        if (pos <= a) continue;
+        const de = Math.max(0, a - ini), ate = Math.min(value.byteLength, de + falta);
+        ctl.enqueue(value.subarray(de, ate)); falta -= ate - de;
+        return;
+      }
+    },
+    cancel(motivo) { return leitor.cancel(motivo); },
+  });
+  if (typeof FixedLengthStream === 'undefined') return saida;
+  const fixo = new FixedLengthStream(n); // a resposta sai com o tamanho certo (o Safari precisa dele no 206)
+  saida.pipeTo(fixo.writable).catch(() => {});
+  return fixo.readable;
 }
 async function servirVideo(req, env, url, m) {
   const x = /^\/escola\/v\/([a-z0-9-]{1,12})\.mp4$/.exec(url.pathname), id = x && VIDEOS.includes(x[1]) ? x[1] : ''; // só os 7 nomes chegam ao KV
@@ -1448,10 +1486,9 @@ async function servirVideo(req, env, url, m) {
   if (f) h['content-range'] = `bytes ${a}-${b}/${tam}`;
   h['content-length'] = String(n);
   if (m === 'HEAD') { larga(); return new Response(null, { status: f ? 206 : 200, headers: h }); }
-  if (n !== tam) { // um pedaço: o KV entrega o vídeo inteiro e a resposta leva só a faixa (sem copiar)
-    if (corpo instanceof ReadableStream) corpo = await new Response(corpo).arrayBuffer();
-    if (corpo.byteLength !== tam) { console.error('vídeo com tamanho diferente da metadata', id, corpo.byteLength, tam); throw new Falha(500, 'Erro no servidor.'); }
-    corpo = new Uint8Array(corpo, a, n);
+  if (n !== tam) { // um pedaço: só a faixa sai, lida em sequência (sem guardar o vídeo inteiro)
+    if (corpo instanceof ReadableStream) corpo = fatiar(corpo, a, n);
+    else corpo = new Uint8Array(corpo, a, n);
   }
   return new Response(corpo, { status: f ? 206 : 200, headers: h });
 }

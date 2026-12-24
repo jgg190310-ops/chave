@@ -130,14 +130,16 @@ Cloudflare, sem cartão; o R2 pediria cartão), uma chave por vídeo, e só saem
   código e validade, com os mesmos 3 dias de folga). O interruptor `EXIGIR_ASSINATURA` não abre os vídeos: eles sempre pedem a
   liberação. A resposta é `{ caminho: "/escola/v/<id>.mp4?exp=<unix>&s=<assinatura>", validade }`. O `exp` cai num múltiplo de
   5 minutos, entre 15 e 20 minutos à frente (quem pede de novo logo depois recebe o mesmo endereço e o navegador reaproveita).
-- **A assinatura do endereço** é HMAC-SHA256 de `escola|<id>|<exp>` com a chave SHA-256(`painel:escola-videos:` + `CHAVE_CONTAS`):
-  sai do secret que já existe (o mesmo da entrada por código), com outro prefixo, então não serve para mais nada. Nenhum
-  secret novo. Sem `CHAVE_CONTAS` ou sem o KV, `/escola/link` responde 503 e a amostra continua abrindo. O `/ping` diz
-  `escola: true` quando os dois estão ligados.
+- **A assinatura do endereço** é HMAC-SHA256 de `escola|<id>|<exp>` com a chave SHA-256(`painel:escola-videos:` + segredo), e o
+  segredo são 32 bytes que o próprio servidor sorteia na primeira vez e guarda no Durable Object `licencas` (`segredoVideos`).
+  Nenhum secret para configurar. Sem o KV, `/escola/link` responde 503 e a amostra continua abrindo. O `/ping` diz `escola: true`
+  quando o KV está ligado.
 - **O vídeo**: `GET /escola/v/<id>.mp4` confere `exp` e `s` (403 se venceu ou não confere), lê o KV uma vez e responde com
   `Accept-Ranges: bytes`, `Content-Length`, `ETag` (o sha) e `Cache-Control: private, max-age=<o que falta para o exp>`.
   `Range: bytes=a-b`, `bytes=a-` e `bytes=-n` dão 206 com `Content-Range` (o iPhone começa com `bytes=0-1`); faixa que não cabe dá
   416 com `Content-Range: bytes */<tam>`; várias faixas são ignoradas (200 com o vídeo inteiro); `HEAD` responde só os cabeçalhos.
+  Uma faixa é lida do KV em sequência e cortada no caminho (`fatiar`): o vídeo inteiro nunca fica na memória, nem quando alguém
+  pede 1 byte de cada vez.
 - **Plano grátis**: 100 mil leituras do KV por dia e 10 ms de CPU por pedido. Cada pedido faz no máximo uma leitura (com
   `cacheTtl` de 1 hora na borda). Sem Range (ou `bytes=0-`), o vídeo passa direto do KV para a resposta, sem cópia; com Range,
   o vídeo é lido inteiro e a resposta leva só a faixa. Uma aula vista gasta de 2 a 10 leituras (o link, o começo, os pulos),

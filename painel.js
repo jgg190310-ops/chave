@@ -109,8 +109,6 @@ function datasFortes(de, n = 6) {
 /* ---------- ícones (traço, 24×24) ---------- */
 const IC = {
   cubo: '<path d="M12 3 4 7.5v9L12 21l8-4.5v-9z"/><path d="m4 7.5 8 4.5 8-4.5M12 12v9"/>',
-  escola: '<path d="m2.5 9.5 9.5-5 9.5 5-9.5 5z"/><path d="M6.5 11.6v4.4c1.6 1.7 3.4 2.5 5.5 2.5s3.9-.8 5.5-2.5v-4.4M21.5 9.5v5.5"/>',
-  presente: '<rect x="3.5" y="8.5" width="17" height="4" rx="1"/><path d="M5 12.5v8h14v-8M12 8.5v12M12 8.5S10.8 4 8.3 4C6.8 4 6 5 6 6.2 6 7.6 7.4 8.5 9 8.5M12 8.5S13.2 4 15.7 4C17.2 4 18 5 18 6.2c0 1.4-1.4 2.3-3 2.3"/>',
   play: '<path d="M8 5.5v13l10.5-6.5z" fill="currentColor"/>',
   casa: '<path d="M4 10.5 12 4l8 6.5V20h-5.5v-5.5h-5V20H4z"/>',
   calendario: '<rect x="3.5" y="5" width="17" height="15.5" rx="3"/><path d="M3.5 10h17M8 3v4M16 3v4"/>',

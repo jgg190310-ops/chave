@@ -260,12 +260,11 @@ body.casa .faixa-amostra{position:absolute;left:0;right:0;top:calc(var(--topo) +
 @media(max-width:679px){
   .topo-volta{display:inline-flex;align-items:center;gap:4px;min-height:44px;margin-left:-8px;padding:0 6px;color:var(--ink2);text-decoration:none;font-size:14px;font-weight:600}.topo-volta .i{font-size:16px}
   .topo .marca span{font-size:16px}
-  /* no celular a faixa vira uma linha curta presa em cima do menu de baixo */
-  .faixa-amostra,body.casa .faixa-amostra{position:fixed;left:10px;right:10px;top:auto;bottom:calc(74px + env(safe-area-inset-bottom));z-index:29;margin:0;gap:10px;padding:8px 8px 8px 12px;border-radius:16px;font-size:13.5px;line-height:1.35;background:linear-gradient(100deg,#2a2213,#17150f 80%);box-shadow:0 0 0 1px rgba(245,201,107,.3) inset,0 14px 30px -12px #000}
+  /* no celular a faixa vira uma linha curta no topo da página, que sobe junto com a rolagem (não tapa a aula nem o menu) */
+  .faixa-amostra{position:relative;margin:6px 10px 0;gap:10px;padding:8px 8px 8px 12px;border-radius:16px;font-size:13.5px;line-height:1.35;background:linear-gradient(100deg,#2a2213,#17150f 80%);box-shadow:0 0 0 1px rgba(245,201,107,.3) inset}
+  body.casa .faixa-amostra{position:absolute;left:10px;right:10px;top:calc(var(--topo) + 2px);margin:0}
   .faixa-amostra>.i{font-size:18px}.faixa-amostra .bt{min-height:38px;padding-inline:14px;font-size:14px}
   .fa-mais{display:none}.fa-curta{display:inline}
-  body.com-faixa main{padding-bottom:180px}
-  body.com-faixa #aviso{bottom:160px}
   .hero-brinde{padding-top:250px}.hero-brinde .bts .bt{width:100%}
   .brinde{padding:22px 18px;gap:18px;border-radius:24px}.brinde-tem{grid-template-columns:repeat(2,minmax(0,1fr))}.brinde-tem li:last-child{grid-column:1/-1}
   .pilha li{grid-template-columns:40px minmax(0,1fr);gap:4px 14px;padding:14px 16px}.pilha li .ico{width:40px;height:40px;grid-row:span 2}.pilha em{grid-column:2;text-align:left}
@@ -275,3 +274,16 @@ body.casa .faixa-amostra{position:absolute;left:0;right:0;top:calc(var(--topo) +
 .pilha li.pilha-brinde em{color:var(--ouro)}
 .pilula{display:inline-flex;align-items:center;height:22px;margin-left:10px;padding:0 9px;border-radius:999px;vertical-align:2px;font:600 10px/1 var(--num);letter-spacing:.12em;text-transform:uppercase;color:var(--ouro);background:rgba(245,201,107,.1);box-shadow:inset 0 0 0 1px rgba(245,201,107,.45)}
 .pilha-letra{margin-top:16px;max-width:74ch;color:var(--ink3);font-size:13px;line-height:1.5}
+
+/* a moldura enquanto a escola descobre quem é (o painel fica no IndexedDB): nada de tela preta */
+body:not([data-modo]) .menu,body:not([data-modo]) .baixo,body:not([data-modo]) .lado-prog,body:not([data-modo]) .topo-busca{visibility:hidden}
+.espera-pg{min-height:100svh;display:grid;align-content:end;gap:16px;padding:0 var(--g) 150px;background:radial-gradient(120% 70% at 70% 20%,#2a2418,#0B0B0A 70%)}
+.espera-pg i{display:block;height:20px;max-width:520px;border-radius:12px;background:rgba(244,241,234,.08)}
+.espera-pg i:first-child{height:56px;max-width:440px}.espera-pg i:last-child{height:52px;max-width:280px;border-radius:999px}
+@media(prefers-reduced-motion:no-preference){.espera-pg i{animation:espera 1.2s ease-in-out infinite alternate}}
+@keyframes espera{to{opacity:.4}}
+/* a linha miúda embaixo do botão de ouro (guia da marca, 6.3) */
+.bt-letra{width:100%;margin-top:10px;font-size:14px;color:var(--ink2)}
+.bts+.bt-letra{margin-top:10px}
+.bt-ouro,.bt-mini.bt-ouro{background:var(--ouro);color:#1A1508;box-shadow:0 6px 14px -8px rgba(245,201,107,.55)}
+.bt-ouro:hover{background:#F8D483}

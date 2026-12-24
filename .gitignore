@@ -1,3 +1,6 @@
 servidor/node_modules/
 servidor/.wrangler/
 servidor/.dev.vars
+
+# Escola Chave: os vídeos do curso não vão para o repositório público (veja escola/LEIA-ME.md, "Vídeos")
+escola/midia/*.mp4

@@ -13,7 +13,14 @@ window.Tocador = (() => {
     const pl = el.firstElementChild, q = pl.querySelector('.pl-q'), v = pl.querySelector('video'), barra = pl.querySelector('.pl-barra input'), foi = pl.querySelector('.pl-foi'), buf = pl.querySelector('.pl-buf'), txt = pl.querySelector('.pl-leg'), cxP = pl.querySelector('.pl-perg'), cxF = pl.querySelector('.pl-fim'), grande = pl.querySelector('.pl-grande'), sai = pl.querySelector('output'), bt = n => pl.querySelector(`[data-p=${n}]`), cap = pl.querySelector('.pl-cap'); pl.style.setProperty('--capa', `url("${poster}")`);
     const estado = s => { pl.dataset.v = s; const t = s === 'tocando'; bt('toca').innerHTML = ic(t ? 'pausa' : 'play'); bt('toca').setAttribute('aria-label', t ? 'Pausar' : 'Tocar'); }, mostra = () => { pl.classList.remove('quieto'); clearTimeout(some); if (pl.dataset.v === 'tocando') some = setTimeout(() => pl.classList.add('quieto'), 2600); };
     const parou = E.tempo[id] > 4 && E.tempo[id] < M.dur - 6 ? E.tempo[id] : 0; grande.querySelector('span').textContent = parou ? `Continuar em ${tempo(parou)}` : `Assistir (${tempo(M.dur)})`; M.pergs.forEach((p, i) => { if (parou > p.t) feitas.add(i); });
-    const legenda = () => { pl.classList.toggle('sem-leg', !E.leg); bt('leg').setAttribute('aria-pressed', String(!!E.leg)); }; legenda();
+    /* No iPhone, a tela cheia é a do próprio aparelho (webkitEnterFullscreen): a legenda desenhada na página não aparece
+       lá. Por isso o vídeo leva também a legenda como faixa de texto (captions), que fica escondida na página e aparece
+       na tela cheia do iPhone. */
+    let faixa = null;
+    try { if (window.VTTCue && v.addTextTrack) { faixa = v.addTextTrack('captions', 'Português', 'pt-BR'); leg.forEach(([a, b, , x]) => faixa.addCue(new VTTCue(a, b + .4, x))); faixa.mode = 'hidden'; } } catch (e) { faixa = null; }
+    const nativa = on => { if (faixa) faixa.mode = on && E.leg ? 'showing' : 'hidden'; };
+    v.addEventListener('webkitbeginfullscreen', () => nativa(true)); v.addEventListener('webkitendfullscreen', () => { nativa(false); if (perg) cxP.querySelector('button')?.focus({ preventScroll: true }); });
+    const legenda = () => { pl.classList.toggle('sem-leg', !E.leg); bt('leg').setAttribute('aria-pressed', String(!!E.leg)); if (faixa && v.webkitDisplayingFullscreen) nativa(true); }; legenda();
     const toca = () => { cxF.hidden = true; const p = v.play(); if (p) p.catch(() => { estado('pausado'); }); };
     const vai = t => { v.currentTime = Math.max(0, Math.min(M.dur - .1, t)); M.pergs.forEach((p, i) => { if (t < p.t - .2) feitas.delete(i); else if (t > p.t + .3) feitas.add(i); }); anda(); };
     const anda = () => {
@@ -22,7 +29,8 @@ window.Tocador = (() => {
       el.dispatchEvent(new CustomEvent('tempo', { detail: t })); if (Math.abs(t - salvo) > 3) { salvo = t; E.tempo[id] = Math.round(t); guarda(); }
       if (!v.paused) M.pergs.forEach((p, i) => { if (!feitas.has(i) && t >= p.t && t < p.volta - .25) pergunta(p, i); });
     };
-    const pergunta = (p, i) => { feitas.add(i); perg = p; v.pause(); estado('perguntando'); pl.classList.remove('quieto');
+    /* na tela cheia do iPhone a pergunta não aparece: sai da tela cheia antes de perguntar (a aula continua ali mesmo) */
+    const pergunta = (p, i) => { feitas.add(i); perg = p; v.pause(); if (v.webkitDisplayingFullscreen && v.webkitExitFullscreen) { try { v.webkitExitFullscreen(); } catch (e) { /* fica na tela cheia */ } } estado('perguntando'); pl.classList.remove('quieto');
       cxP.innerHTML = `<div><span class="pl-tag">${ic('olho')}Pense um instante</span><h3>${esc(p.q)}</h3><div class="pl-ops">${p.ops.map((o, k) => `<button type="button" data-r="${k}"><b>${'ABC'[k]}</b>${esc(o)}</button>`).join('')}</div><button class="bt-texto" type="button" data-r="pula">Continuar sem responder</button></div>`; cxP.hidden = false; cxP.querySelector('button').focus({ preventScroll: true }); };
     const responde = r => { const p = perg; if (!p) return; if (r === 'pula' || r === 'segue') { perg = null; cxP.hidden = true; if (r === 'segue' || v.currentTime < p.volta) v.currentTime = p.volta; toca(); bt('toca').focus({ preventScroll: true }); return; }
       const ok = +r === p.certa; cxP.querySelectorAll('[data-r]').forEach(b => { b.disabled = true; if (+b.dataset.r === p.certa) b.className = 'certa'; else if (b.dataset.r === r) b.className = 'errada'; }); cxP.querySelector('.bt-texto').remove(); const d = document.createElement('div'); d.className = 'pl-res'; d.innerHTML = `<p><b>${ok ? 'Isso.' : 'Quase.'}</b> ${esc(ok ? p.sim : p.nao).replace(/^(Isso|Quase|Boa)\.\s*/, '')}</p><button class="bt bt-forte" type="button" data-r="segue"><span>Continuar</span>${ic('seta')}</button>`; cxP.firstElementChild.append(d); d.querySelector('button').focus({ preventScroll: true }); };

@@ -4,14 +4,18 @@
 // progresso, põe em S.escola e manda para a conta junto com o resto: é assim que ele aparece nos outros aparelhos.
 //   { v: 1, E: {...}, em: ms, de: 'escola' }  mudança feita aqui, que o painel ainda vai pegar
 //   { v: 1, E: {...}, em: ms, de: 'painel' }  o que o painel tem (veio da conta ou de outro aparelho)
+//   { v: 2, ..., base: {...} }  a escola diz em que versão do painel se baseou: o painel junta, não substitui
 // Quem vê: liberação válida (assinante ou nos 15 dias grátis) vê tudo. O exemplo do painel e a versão de teste
 // (/escola/?teste) veem a amostra: a abertura e a aula 1.1. Sem liberação, a tela do brinde.
 window.ACESSO = (() => {
   const TESTE = new URLSearchParams(location.search).has('teste');
   const PREFIXO = TESTE ? 'painel-teste:' : 'painel:';
   const PAINEL = TESTE ? '../teste/' : '../';
-  const K = PREFIXO + 'escola', K_AP = PREFIXO + 'escola:aparelho', K_PASSE = PREFIXO + 'escola:acesso';
+  const K = PREFIXO + 'escola', K_AP = PREFIXO + 'escola:aparelho';
   const COMECAR = 'https://chavetemporada.com.br/comecar/';
+  /* onde ficam os vídeos (.mp4). Eles NÃO vão para o git do painel (o repositório é público): veja o LEIA-ME, "Vídeos".
+     Para servir de outro lugar (por exemplo o servidor do painel, só para quem assina), troque este endereço. */
+  const VIDEOS = 'midia/';
   const lsLer = k => { try { return localStorage.getItem(k); } catch (e) { return null; } };
   const lsGravar = (k, v) => { try { if (v == null) localStorage.removeItem(k); else localStorage.setItem(k, v); return true; } catch (e) { return false; } };
   const json = t => { try { const d = t ? JSON.parse(t) : null; return d && typeof d === 'object' ? d : null; } catch (e) { return null; } };
@@ -42,8 +46,8 @@ window.ACESSO = (() => {
   }
 
   /* ---------- a liberação: a mesma conta do painel (painel.js, codigoVale) ----------
-     O painel deixa no aparelho o resultado da conta que ele fez (K_PASSE). Se ainda não deixou (painel antigo aberto
-     antes desta versão), a escola confere sozinha, com as mesmas chaves públicas. Mudou LIC_PUBS no painel.js? Mude aqui. */
+     A escola confere sozinha a assinatura do código do painel, com as mesmas chaves públicas. LIC_PUBS está copiado
+     aqui e no painel.js: mudou lá, mude aqui (o teste escola.mjs compara as duas listas e falha se forem diferentes). */
   const LIC_PUBS = [
     'BAvY30Y/CUcJBBtELxBjefV2OiM0TfrXl0y67reB2k58mVqFayS23KsLziZT7fap8syNMx7nRfRXF+qUxSe3XYY=', // gerador do João, no celular dele (09/12/2026)
     'BC0YYTtUgLLI4W2oo3Ry2Xu/4lKFDleNCLjKUbPMCcpdBu21qkBcPQrdtbl21PYg6o1H4ZXKu628+rSlUKIMx1w=', // segundo gerador do João, no iPhone (09/12/2026)
@@ -76,62 +80,148 @@ window.ACESSO = (() => {
     return null;
   }
 
-  /* modo: 'livre' (tudo), 'amostra' (abertura e aula 1.1) ou 'fechado' (a tela do brinde). motivo, no fechado: 'sem' ou 'venceu' */
+  /* modo: 'livre' (tudo), 'amostra' (abertura e aula 1.1) ou 'fechado' (a tela do brinde).
+     motivo, no fechado: 'sem' (ninguém neste aparelho), 'conta' (tem painel, mas sem liberação) ou 'venceu'.
+     A liberação é SEMPRE conferida aqui, pela assinatura do código (codigoVale): um valor qualquer gravado no aparelho
+     não abre o curso. */
   async function entrar() {
     const S = await estadoPainel(), nome = String(S?.perfil?.nome || '').trim().slice(0, 60);
     if (TESTE) return { modo: 'amostra', motivo: 'teste', nome };
     if (!S || S.boasVindas) return { modo: 'fechado', motivo: 'sem', nome };
     if (S.exemplo) return { modo: 'amostra', motivo: 'exemplo', nome };
-    let lic = null; const passe = json(lsLer(K_PASSE));
-    if (passe && passe.pid === S.pid && passe.licenca === S.licenca) lic = passe.ok ? { ate: String(passe.ate || '') } : null;
-    else { const l = await codigoVale(S.pid, S.licenca); lic = l ? { ate: l.ate } : null; }
-    if (!lic) return { modo: 'fechado', motivo: 'sem', nome };
-    if (lic.ate && hoje() > lic.ate) return { modo: 'fechado', motivo: 'venceu', ate: lic.ate, nome };
-    return { modo: 'livre', ate: lic.ate, nome, pid: String(S.pid || ''), painelE: ehObj(S.escola) ? S.escola : null };
+    const l = await codigoVale(S.pid, S.licenca);
+    if (!l) return { modo: 'fechado', motivo: S.pid ? 'conta' : 'sem', nome };
+    if (l.ate && hoje() > l.ate) return { modo: 'fechado', motivo: 'venceu', ate: l.ate, nome };
+    return { modo: 'livre', ate: l.ate, nome, pid: String(S.pid || ''), painelE: ehObj(S.escola) ? S.escola : null };
   }
 
-  /* ---------- o progresso ---------- */
+  /* ---------- o progresso ----------
+     A escola guarda em K o que tem e a versão do painel em que se baseou (base). O painel junta as duas coisas com o que
+     ele tem agora (mescla de três vias, igual à da conta): o que veio de outro aparelho depois da base não some, mesmo
+     que esta página esteja parada há horas (aba esquecida, ou a página guardada pelo botão de voltar). */
   // fica só neste aparelho: onde o vídeo parou, a velocidade, a legenda e a análise da foto de capa
   const SO_AQUI = ['tempo', 'vel', 'leg', 'laudo'];
   const daConta = E => { const o = {}; for (const k of Object.keys(E)) if (!SO_AQUI.includes(k)) o[k] = E[k]; return o; };
   const doAparelho = E => { const o = {}; for (const k of SO_AQUI) if (k in E) o[k] = E[k]; return o; };
+  const copia = x => (x == null ? x : JSON.parse(JSON.stringify(x)));
+  function mesmo(a, b) {
+    if (a === b) return true;
+    if (typeof a !== 'object' || typeof b !== 'object' || !a || !b || Array.isArray(a) !== Array.isArray(b)) return false;
+    const ka = Object.keys(a), kb = Object.keys(b);
+    return ka.length === kb.length && ka.every(k => Object.prototype.hasOwnProperty.call(b, k) && mesmo(a[k], b[k]));
+  }
+  /* a mesma mescla do painel (painel.js, mesclar): b = base, l = este lado (vence quando os dois mexeram no mesmo valor),
+     r = o outro lado. Apagado de um lado e intocado do outro fica apagado. Sem base (undefined), só junta. */
+  function mesclar(b, l, r) {
+    if (mesmo(l, r)) return l;
+    if (b !== undefined && b !== null && mesmo(b, l)) return r;
+    if (b !== undefined && b !== null && mesmo(b, r)) return l;
+    if (ehObj(l) && ehObj(r)) {
+      const bo = ehObj(b) ? b : null, out = {};
+      for (const k of new Set([...Object.keys(l), ...Object.keys(r)])) {
+        const bv = bo ? bo[k] : undefined;
+        if (k in l && k in r) out[k] = mesclar(bv, l[k], r[k]);
+        else { const v = k in l ? l[k] : r[k]; if (!(bo && k in bo && mesmo(bv, v))) out[k] = v; }
+      }
+      return out;
+    }
+    return l;
+  }
   // o que a escola sabe do progresso: o desta página, ou o que o painel trouxe da conta (S.escola), se ainda não houver
   // Na amostra (exemplo do painel e versão de teste) e na tela do brinde, o progresso fica só neste aparelho, à parte.
   const K_AMOSTRA = PREFIXO + 'escola:amostra';
-  let pidAqui = ''; // o número do painel aberto neste aparelho: o progresso de outro painel não se mistura
+  const ABA = Math.random().toString(36).slice(2, 10); // esta aba: duas abas da escola abertas não apagam o que a outra fez
+  let pidAqui = '', modoAqui = 'fechado'; // o número do painel aberto neste aparelho: o progresso de outro painel não se mistura
+  let base, baseEm = 0, minhaEm = 0; // base: a versão do painel que esta página já juntou (undefined = não sabe)
+  const doPid = k => !!k && ehObj(k.E) && !(k.pid && pidAqui && k.pid !== pidAqui);
   function ler(modo, painelE, pid) {
+    modoAqui = modo;
     if (modo !== 'livre') return { E: json(lsLer(K_AMOSTRA)), ap: {} };
     pidAqui = pid || '';
-    let k = json(lsLer(K)); if (k && k.pid && pidAqui && k.pid !== pidAqui) k = null;
-    const ap = json(lsLer(K_AP)) || {}, E = k && ehObj(k.E) ? k.E : ehObj(painelE) ? painelE : null;
-    return { E, ap };
+    let k = json(lsLer(K)); if (!doPid(k)) k = null;
+    const ap = json(lsLer(K_AP)) || {};
+    if (k && k.de === 'painel') { base = copia(k.E); baseEm = Number(k.em) || 0; return { E: k.E, ap }; }
+    if (k) { base = 'base' in k ? copia(k.base) : undefined; minhaEm = Number(k.em) || 0; return { E: k.E, ap }; } // mudança desta escola que o painel ainda não pegou
+    base = ehObj(painelE) ? copia(painelE) : null;
+    return { E: ehObj(painelE) ? painelE : null, ap };
   }
-  let ultimo = '';
+  /* chegou coisa nova em K (o painel trouxe da conta, ou outra aba da escola gravou)? Devolve o progresso junto, ou null */
+  function juntar(atual) {
+    const k = json(lsLer(K)); if (!doPid(k)) return null;
+    if (k.de === 'painel' && Number(k.em) !== baseEm) {
+      const j = mesclar(base, atual, k.E); base = copia(k.E); baseEm = Number(k.em) || 0;
+      return j;
+    }
+    if (k.de === 'escola' && k.aba !== ABA && Number(k.em) > minhaEm) { minhaEm = Number(k.em) || 0; return mesclar('base' in k && mesmo(k.base, base) ? base : undefined, atual, k.E); }
+    return null;
+  }
+  let pega = null, poe = null; // a escola liga: pega() devolve o progresso da página, poe(novo) troca o que é da conta
   function gravar(E, modo) {
     if (modo !== 'livre') return lsGravar(K_AMOSTRA, JSON.stringify(E));
     lsGravar(K_AP, JSON.stringify(doAparelho(E)));
-    const d = daConta(E), txt = JSON.stringify(d);
-    if (txt === ultimo) return true;
+    let d = daConta(E);
+    const j = juntar(d);
+    if (j && !mesmo(j, d)) { if (poe) poe(copia(j)); d = poe ? daConta(E) : j; }
     const k = json(lsLer(K));
-    if (k && JSON.stringify(k.E) === txt) { ultimo = txt; return true; } // igual ao que já está: não acorda o painel à toa
-    ultimo = txt;
-    return lsGravar(K, JSON.stringify({ v: 1, E: d, em: Date.now(), de: 'escola', pid: pidAqui }));
+    if (k && doPid(k) && mesmo(k.E, d)) return true; // igual ao que já está: não acorda o painel à toa
+    if (k && k.de === 'painel' && mesmo(base, d)) return true; // nada desta página que o painel não tenha
+    minhaEm = Math.max(Date.now(), minhaEm + 1);
+    const ok = lsGravar(K, JSON.stringify({ v: 2, E: d, base: base === undefined ? undefined : base, em: minhaEm, de: 'escola', pid: pidAqui, aba: ABA }));
+    levar();
+    return ok;
   }
-  // o painel trouxe progresso da conta (outro aparelho) com a escola aberta
-  function aoMudar(fn) {
-    addEventListener('storage', e => {
-      if (e.key !== K || !e.newValue) return;
-      const k = json(e.newValue);
-      if (!k || k.de !== 'painel' || !ehObj(k.E) || (k.pid && pidAqui && k.pid !== pidAqui)) return;
-      ultimo = JSON.stringify(k.E); fn(k.E);
-    });
+  function confere() { // a página voltou a aparecer (aba de novo na frente, ou a página guardada pelo botão de voltar)
+    if (modoAqui !== 'livre' || !pega) return;
+    const E = pega(), d = daConta(E), j = juntar(d);
+    if (j && !mesmo(j, d)) poe(copia(j));
+    if (j && !mesmo(j, base)) gravar(pega(), 'livre'); // esta página tinha coisa que o painel ainda não tem
+  }
+  function liga(fnPega, fnPoe) {
+    pega = fnPega; poe = fnPoe;
+    addEventListener('storage', e => { if (e.key === K && e.newValue) confere(); });
+    addEventListener('pageshow', e => { if (e.persisted) confere(); });
+    addEventListener('focus', confere);
+    document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') confere(); else if (pendente()) levar(0); });
   }
 
-  /* ---------- as fotos das ferramentas: no IndexedDB, para não encher o espaço que o painel usa ---------- */
+  /* ---------- levar para a conta sem o painel aberto ----------
+     Quem entra direto na escola (favorito, atalho) e nunca abre o painel neste aparelho também leva o progresso para a
+     conta: se nenhum painel responde neste aparelho, a escola abre o painel escondido (?sinc-escola), que pega o
+     progresso, sincroniza e avisa que terminou. */
+  const canal = 'BroadcastChannel' in window ? new BroadcastChannel(PREFIXO + 'painel') : null;
+  const pendente = () => { const k = json(lsLer(K)); return !!k && k.de === 'escola' && doPid(k); };
+  const painelAberto = () => new Promise(ok => {
+    if (!canal) return ok(false);
+    const id = ABA + Date.now(), f = e => { if (e.data && e.data.eu === id) { canal.removeEventListener('message', f); ok(true); } };
+    canal.addEventListener('message', f); canal.postMessage({ quem: id });
+    setTimeout(() => { canal.removeEventListener('message', f); ok(false); }, 500);
+  });
+  let ponte = null, ponteT = 0;
+  function levar(ms = 2500) {
+    if (TESTE || modoAqui !== 'livre') return;
+    clearTimeout(ponteT);
+    ponteT = setTimeout(async () => {
+      if (ponte || !pendente() || await painelAberto() || ponte) return; // com o painel aberto, ele mesmo leva
+      const f = document.createElement('iframe');
+      f.hidden = true; f.tabIndex = -1; f.title = 'Guardando o progresso na sua conta'; f.setAttribute('aria-hidden', 'true');
+      f.src = PAINEL + '?sinc-escola';
+      const fim = () => { removeEventListener('message', msg); clearTimeout(t); f.remove(); if (ponte === f) ponte = null; if (pendente()) levar(8000); };
+      const msg = e => { if (e.source === f.contentWindow && e.data && e.data.chave === 'sinc-escola') { ultimoSinc = e.data.r || ''; fim(); } };
+      const t = setTimeout(fim, 30000);
+      addEventListener('message', msg);
+      ponte = f; document.body.append(f);
+    }, ms);
+  }
+  let ultimoSinc = '';
+
+  /* ---------- as fotos das ferramentas: no IndexedDB, para não encher o espaço que o painel usa ----------
+     Cada painel (pid) tem as suas: quem entra depois no mesmo aparelho não vê as fotos da casa de outra pessoa.
+     Sair da conta e "Apagar tudo e começar do zero", no painel, apagam o banco 'escola' inteiro. */
+  const chaveFotos = () => PREFIXO + 'fotos:' + (modoAqui === 'livre' && pidAqui ? pidAqui : 'amostra');
   const fotos = {
-    ler: async () => { try { return json(await prazo(idbLer('escola', 'fotos', PREFIXO + 'fotos'), 1500)) || {}; } catch (e) { return {}; } },
-    gravar: F => idbGravar('escola', 'fotos', PREFIXO + 'fotos', JSON.stringify(F)).then(() => true, () => false),
+    ler: async () => { try { return json(await prazo(idbLer('escola', 'fotos', chaveFotos()), 1500)) || {}; } catch (e) { return {}; } },
+    gravar: F => idbGravar('escola', 'fotos', chaveFotos(), JSON.stringify(F)).then(() => true, () => false),
   };
 
-  return { TESTE, PREFIXO, PAINEL, COMECAR, entrar, ler, gravar, aoMudar, fotos, SO_AQUI, codigoVale, LIC_PUBS };
+  return { TESTE, PREFIXO, PAINEL, COMECAR, VIDEOS, entrar, ler, gravar, liga, confere, fotos, SO_AQUI, codigoVale, LIC_PUBS, mesclar, sinc: () => ultimoSinc };
 })();

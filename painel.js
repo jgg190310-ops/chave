@@ -690,16 +690,20 @@ function aplicarNoAparelho(alvo) {
    A escola é outra página, no mesmo endereço. Ela guarda o progresso em K_ESCOLA ({ E, em, de }) e o painel leva para
    S.escola, que vai para a conta com o resto: a mescla de sempre junta as aulas feitas em cada aparelho.
    de: 'escola' = mudança feita na escola que o painel ainda não pegou; de: 'painel' = o que o painel tem (da conta).
-   A escola só lê o painel: o nome do perfil, o exemplo e a liberação (K_ESCOLA_PASSE, a conta que o painel já fez). */
-const K_ESCOLA = PREFIXO + 'escola', K_ESCOLA_PASSE = PREFIXO + 'escola:acesso';
+   A escola manda junto a versão do painel em que se baseou (base): o painel JUNTA (mescla de três vias), não substitui.
+   Assim uma escola parada há horas (aba esquecida, página guardada pelo botão de voltar) não apaga o que veio de outro
+   aparelho depois. A escola só lê o painel: o nome do perfil, o exemplo e o código de liberação, que ela confere sozinha. */
+const K_ESCOLA = PREFIXO + 'escola', K_ESCOLA_PASSE = PREFIXO + 'escola:acesso', K_ESCOLA_SINC = PREFIXO + 'escola:sinc';
 const ESCOLA_AULAS = 29, ESCOLA_VALOR = 96.5;
 let escolaVista = 0;
 function pegarEscola() { // a escola mudou o progresso neste aparelho: entra em S (e a nuvem leva para os outros)
   const k = lerJSON(lsLer(K_ESCOLA));
   if (!k || k.de !== 'escola' || !ehObj(k.E) || !(Number(k.em) > escolaVista)) return false;
   escolaVista = Number(k.em);
-  if (S.boasVindas || (k.pid && S.pid && k.pid !== S.pid) || mesmo(k.E, S.escola)) return false; // o progresso de outro painel neste aparelho não entra
-  S.escola = JSON.parse(JSON.stringify(k.E));
+  if (S.boasVindas || (k.pid && S.pid && k.pid !== S.pid)) return false; // o progresso de outro painel neste aparelho não entra
+  const junto = ehObj(S.escola) ? mesclar(ehObj(k.base) ? k.base : undefined, k.E, S.escola) : k.E; // sem base (escola antiga), só junta
+  if (mesmo(junto, S.escola)) return false;
+  S.escola = JSON.parse(JSON.stringify(junto));
   return true;
 }
 function darEscola() { // o progresso que está em S (veio da conta, de um backup ou de outro aparelho) vai para a escola ver
@@ -713,14 +717,38 @@ function darEscola() { // o progresso que está em S (veio da conta, de um backu
   escolaVista = em;
 }
 function escolaMudou() { // a escola gravou (outra aba, ou a pessoa voltou da escola para o painel)
-  if (!pronto || !pegarEscola()) return;
+  if (!pronto) return;
+  if (!pegarEscola()) { darEscola(); return; } // a escola não trouxe nada novo, mas pode não ter visto o que veio da conta
   salvar();
   if (!dlg.open && ui.aba === 'inicio') render();
 }
-function passeEscola() { // a escola não refaz a conta da assinatura: lê esta
-  if (S.boasVindas || S.exemplo || !S.pid) return;
-  const p = { pid: S.pid, licenca: S.licenca || '', ok: liberado(), ate: LIC.ate || '' }, velho = lerJSON(lsLer(K_ESCOLA_PASSE));
-  if (!velho || !mesmo(velho, p)) lsGravar(K_ESCOLA_PASSE, JSON.stringify(p));
+/* tirar do aparelho tudo o que a escola guardou (sair da conta, apagar tudo): o progresso, o do aparelho e as fotos */
+function limparEscolaAqui() {
+  for (const k of [K_ESCOLA, K_ESCOLA_PASSE, K_ESCOLA_SINC, K_ESCOLA + ':aparelho']) lsGravar(k, null);
+  try { indexedDB.deleteDatabase('escola'); } catch (e) { /* sem IndexedDB */ }
+}
+/* A escola sem painel aberto neste aparelho abre o painel escondido (?sinc-escola) para levar o progresso para a conta.
+   Ele pega o progresso, sincroniza e avisa a escola. Nada aparece na tela. Se depois uma aba velha do painel volta
+   (botão de voltar, aba congelada no celular), ela recarrega: senão gravaria por cima o que ficou para trás. */
+const SINC_ESCOLA = new URLSearchParams(location.search).has('sinc-escola') && window.parent !== window;
+async function sincParaEscola() {
+  const fim = r => { try { parent.postMessage({ chave: 'sinc-escola', r }, location.origin); } catch (e) { /* a escola fecha sozinha */ } };
+  try {
+    S = await carregar();
+    if (S.boasVindas || S.exemplo || MODO_TESTE) return fim('sem-painel');
+    await carregarNuvem();
+    pronto = true;
+    const veio = pegarEscola();
+    aplicando = true; await salvar(); aplicando = false;
+    if (!nuvem || nuvem.pausa) return fim('sem-conta');
+    await sincronizar();
+    lsGravar(K_ESCOLA_SINC, JSON.stringify({ em: S.salvoEm || Date.now() }));
+    fim(nuvem && !nuvem.erro ? (veio ? 'ok' : 'igual') : 'erro');
+  } catch (e) { fim('erro'); }
+}
+const painelFicouVelho = () => { const m = lerJSON(lsLer(K_ESCOLA_SINC)); return !SINC_ESCOLA && pronto && !dlg.open && !!m && Number(m.em) > (S.salvoEm || 0); };
+if ('BroadcastChannel' in window && !SINC_ESCOLA) { // "tem painel aberto aqui?": com ele aberto, a escola não precisa do escondido
+  try { const bc = new BroadcastChannel(PREFIXO + 'painel'); bc.onmessage = e => { if (e.data && e.data.quem && pronto && !S.boasVindas) bc.postMessage({ eu: e.data.quem }); /* aba congelada não responde a tempo: aí vale o escondido */ }; } catch (e) { /* sem canal: a escola abre o escondido */ }
 }
 const linkEscola = () => `${RAIZ_APP}escola/${MODO_TESTE ? '?teste' : ''}`;
 function cartaoEscola() {
@@ -892,7 +920,8 @@ async function reentrar(senha) {
 function sairDaConta() {
   const tema = S.perfil.tema;
   desligarNuvem(); largarPedido();
-  for (const k of [K_LIC, K_CAL, K_ESCOLA, K_ESCOLA_PASSE, K_ESCOLA + ':aparelho']) lsGravar(k, null); // o progresso da escola mora na conta e volta quando a pessoa entra de novo
+  for (const k of [K_LIC, K_CAL]) lsGravar(k, null);
+  limparEscolaAqui(); // o progresso da escola mora na conta e volta quando a pessoa entra de novo; as fotos das ferramentas saem do aparelho
   S = vazio(); S.boasVindas = true; S.perfil.tema = tema;
   LIC.k = null;
   salvar();
@@ -1725,8 +1754,12 @@ function preencher(texto, r) {
     link_hospede: r.linkH ? urlPublica('h', r.linkH) : '(abra "Link do hóspede" na reserva para criar o link)',
     endereco: im.endereco || '(preencha o endereço do imóvel em Ajustes)', pix: S.perfil.pix || '(preencha a sua chave Pix em Ajustes)',
   };
-  return String(texto || '').replace(/\{(\w+)\}/g, (m, k) => (k in mapa ? mapa[k] : m));
+  const txt = String(texto || '').replace(/\{(\w+)\}/g, (m, k) => (k in mapa ? mapa[k] : m));
+  return plataforma(r) ? semConviteDireto(txt) : txt;
 }
+/* Airbnb e Booking proíbem chamar o hóspede para fechar por fora, até "da próxima vez". Na reserva de plataforma, a frase
+   que convida a voltar direto sai sozinha da mensagem (a do agradecimento tem uma). Na reserva direta, fica. */
+const semConviteDireto = t => t.replace(/[ \t]*[^.!?\n]*\b(?:chamar|falar|reservar|fechar|combinar)\s+(?:direto|diretamente)\b[^.!?\n]*[.!?]+/gi, '').replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim();
 
 /* ---------- peças da interface ---------- */
 const ui = { aba: 'inicio', mes: mesDe(hoje()), finMes: mesDe(hoje()), resSeg: 'proximas', tarTipo: '', busca: '', calScroll: null, vCasa: null, vSub: 'resumo', vFiltro: '', vLote: null, vLeilao: 'lista', vCalc: null };
@@ -1746,8 +1779,11 @@ let partePedida = '';
 const abaDoEndereco = () => { const [h, parte = ''] = location.hash.slice(1).split('/'); partePedida = /^[a-z0-9-]{2,20}$/.test(parte) ? parte : ''; if (h !== 'vendas') return h; ligarVendas(); return 'v-inicio'; };
 function irParaParte() {
   const p = partePedida; partePedida = '';
-  const el = p && $(`#v .parte-${p}`); if (!el) return;
-  setTimeout(() => { el.scrollIntoView({ block: 'start', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' }); el.classList.add('parte-luz'); setTimeout(() => el.classList.remove('parte-luz'), 2400); }, 60);
+  if (!p || !$(`#v .parte-${p}`)) return;
+  // o painel pode desenhar de novo logo depois de abrir (servidor, conta): o bloco é buscado na hora de rolar, não antes
+  const rola = (suave = true) => { const el = $(`#v .parte-${p}`); if (!el) return; el.scrollIntoView({ block: 'start', behavior: suave && !matchMedia('(prefers-reduced-motion: reduce)').matches ? 'smooth' : 'auto' }); el.classList.add('parte-luz'); setTimeout(() => el.classList.remove('parte-luz'), 2400); };
+  setTimeout(rola, 60);
+  setTimeout(() => { const el = $(`#v .parte-${p}`); if (el && Math.abs(el.getBoundingClientRect().top) > innerHeight * .4 && scrollY < 40) rola(false); }, 700); // ainda no topo: o primeiro desenho foi trocado no meio
 }
 
 const limita = p => Math.min(1, Math.max(0, p || 0));
@@ -2749,7 +2785,6 @@ async function conferirLicenca() {
   if (k === chaveLic()) {
     LIC.k = k; LIC.ok = !!l; LIC.n = l ? l.n : 0; LIC.ate = l ? l.ate : '';
     if (l) lsGravar(K_LIC, JSON.stringify({ pid: S.pid, codigo: S.licenca }));
-    passeEscola();
   }
   return !!l;
 }
@@ -3302,6 +3337,7 @@ function mostrarTrava(on) {
 }
 
 function render() {
+  if (SINC_ESCOLA) return; // o painel escondido da escola não desenha nada
   const v = areaV();
   $$('[data-a="ir"][data-nav]').forEach(a => a.setAttribute('aria-current', a.dataset.aba === ui.aba ? 'page' : 'false'));
   $$('[data-a="area"]').forEach(b => b.setAttribute('aria-pressed', String((b.dataset.area === 'v') === v)));
@@ -4608,7 +4644,7 @@ function formIA() {
 const hostDe = url => { try { return new URL(url).hostname.replace(/^www\./, ''); } catch (e) { return ''; } };
 const COMO_LIGAR = {
   airbnb: ['No Airbnb, onde acho o link', ['Abra o <b>Calendário</b> e escolha o anúncio.', 'Toque em <b>Disponibilidade</b> e depois em <b>Conectar calendários</b> (ou Sincronizar calendários).', 'Em <b>Exportar calendário</b>, copie o link que termina em <b>.ics</b>.'], ['No mesmo lugar, toque em <b>Importar calendário</b>.', 'Cole o link do painel e dê um nome, por exemplo "Painel".']],
-  booking: ['No Booking, onde acho o link', ['No extranet, abra <b>Calendário</b> (ou Tarifas e disponibilidade).', 'Toque em <b>Sincronizar calendários</b> e em <b>Adicionar conexão de calendário</b>.', 'No passo de <b>exportar</b>, copie o link do calendário do Booking.'], ['Em <b>Sincronizar calendários</b>, toque em <b>Adicionar conexão de calendário</b>.', 'No passo de <b>importar</b>, cole o link do painel e dê um nome.']],
+  booking: ['No Booking, onde acho o link', ['No extranet, abra <b>Tarifas e disponibilidade</b> (em algumas contas, <b>Calendário</b>).', 'Toque em <b>Sincronizar calendários</b> e em <b>Adicionar conexão de calendário</b>.', 'No passo de <b>exportar</b>, copie o link do calendário do Booking.'], ['Em <b>Sincronizar calendários</b>, toque em <b>Adicionar conexão de calendário</b>.', 'No passo de <b>importar</b>, cole o link do painel e dê um nome.']],
   google: ['', [], ['No computador, abra <b>calendar.google.com</b>.', 'À esquerda, em <b>Outras agendas</b>, toque no <b>+</b> e em <b>Por URL</b>.', 'Cole o link do painel e toque em <b>Adicionar agenda</b>. No celular, a agenda aparece em seguida.']],
 };
 const comoLigar = (k, lado) => `<details class="como" data-k="como-${k}-${lado}"><summary>${lado === 0 ? COMO_LIGAR[k][0] : `${k === 'google' ? 'No Google Agenda' : `No ${CANAIS[k].nome}`}, onde colo o link`}</summary><ol>${COMO_LIGAR[k][lado + 1].map(x => `<li>${x}</li>`).join('')}</ol><p class="dica">${k === 'google' ? 'O Google lê o link de tempos em tempos (pode levar algumas horas para atualizar).' : 'O nome dos botões muda de vez em quando. Procure por "calendário" e "sincronizar".'}</p></details>`;
@@ -5084,12 +5120,13 @@ const ACOES = {
   'comecar-zero': () => {
     const zerar = () => {
       const { nome, tema } = S.perfil;
+      if (!S.exemplo) limparEscolaAqui(); // o progresso e as fotos da Escola também saem
       mudar(() => { const s = novoPainel(); s.perfil.nome = nome; s.perfil.tema = tema; S = s; }, 'Painel zerado');
       irPara(inicioDaArea());
     };
     // saindo do exemplo: quem ainda não liberou este aparelho fica sabendo que o próximo passo é o pagamento
     if (S.exemplo) return confirmar('Começar o seu painel?', `O exemplo some e o painel fica vazio, pronto para os seus imóveis.${licAparelho()?.codigo ? '' : ` Depois você cria a sua conta e escolhe o plano: ${diasGratis()} dias grátis, e depois a partir de R$&nbsp;${numP(PIX.casas[0].valor)} por mês, pelo número de casas.`}`, 'Começar o meu painel', zerar, '');
-    confirmar('Apagar tudo e começar do zero?', `Imóveis, reservas, tarefas${vendasLigada() ? ', despesas, casas à venda e leilões' : ' e despesas'} somem deste aparelho${nuvem ? ', da sua conta e dos outros aparelhos que estão nela' : ''}. Baixe um backup antes, se quiser guardar.`, 'Apagar tudo', zerar);
+    confirmar('Apagar tudo e começar do zero?', `Imóveis, reservas, tarefas${vendasLigada() ? ', despesas, casas à venda, leilões' : ', despesas'} e o progresso e os certificados da Escola somem deste aparelho${nuvem ? ', da sua conta e dos outros aparelhos que estão nela' : ''}. Baixe um backup antes, se quiser guardar.`, 'Apagar tudo', zerar);
   },
 
   'cal-mes': b => { const d = Number(b.dataset.d); ui.mes = d ? addMes(ui.mes, d) : mesDe(hoje()); ui.calScroll = null; render(); },
@@ -5185,10 +5222,10 @@ window.addEventListener('afterprint', () => { $('#impressao').innerHTML = ''; })
 window.addEventListener('hashchange', () => { if (lerConvite() || lerLiberacao() || lerPago()) return; if (!S.boasVindas) { irPara(abaDoEndereco()); irParaParte(); } });
 // a escola (outra aba, ou a página de antes, no botão de voltar) gravou progresso: o painel leva para a conta
 window.addEventListener('storage', e => { if (e.key === K_ESCOLA) escolaMudou(); });
-window.addEventListener('pageshow', e => { if (e.persisted) escolaMudou(); });
-document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') escolaMudou(); });
+window.addEventListener('pageshow', e => { if (e.persisted) { if (painelFicouVelho()) { location.reload(); return; } escolaMudou(); } });
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') { if (painelFicouVelho()) { location.reload(); return; } escolaMudou(); } });
 // voltou para o painel (da página de pagamento, por exemplo): confere na hora se o pagamento caiu
-document.addEventListener('visibilitychange', () => { if (!document.hidden && pronto && pedidoPendente()) { pg.vezes = 0; olharPedido(); } });
+document.addEventListener('visibilitychange', () => { if (!document.hidden && pronto && !SINC_ESCOLA && pedidoPendente()) { pg.vezes = 0; olharPedido(); } });
 document.addEventListener('keydown', e => {
   if (S.boasVindas || precisaConta() || dlg.open || travado() || e.target.closest('input, textarea, select') || e.metaKey || e.ctrlKey || e.altKey) return;
   const v = areaV();
@@ -5204,6 +5241,7 @@ document.addEventListener('visibilitychange', () => {
 if (document.fonts?.ready) document.fonts.ready.then(() => { if (ui.aba === 'calendario' && pronto && !S.boasVindas) ajustarCalendario(); });
 
 (async () => {
+  if (SINC_ESCOLA) return sincParaEscola(); // o painel escondido da escola: só leva o progresso para a conta
   if (MODO_TESTE) document.title = 'Chave: versão de teste';
   const pedida = abaDoEndereco(); // com #vendas, liga a área neste aparelho
   S = await carregar();

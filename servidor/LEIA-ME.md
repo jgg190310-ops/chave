@@ -78,7 +78,8 @@ O worker lê os secrets como variáveis de ambiente (`env.MP_ACCESS_TOKEN`, `env
 | `PID_TESTE` | `"0DA6EFWV"` | Número de um painel de teste: paga R$ 1,00 (ou R$ 1,00 por mês na assinatura) e fica liberado por 1 dia. Vale mesmo com os interruptores fechados. |
 
 Só para teste local, passadas com `--var` no `wrangler dev` (não estão no toml): `MP_API_BASE` (endereço de um Mercado Pago
-de mentira), `ANTHROPIC_BASE_URL`, `ASSINATURA_ESPERA` (milissegundos entre consultas da assinatura; padrão 90000).
+de mentira), `ANTHROPIC_BASE_URL`, `ASSINATURA_ESPERA` (milissegundos entre consultas da assinatura; padrão 90000) e `ESCOLA_LINK_S` (segundos que vale o endereço
+de um vídeo da escola; padrão e máximo 900, para testar o link vencendo).
 
 Preços e planos estão no código: `PLANOS_CASAS` (c1 49,90 / c5 79,90 / c10 109,90 / c99 119,90, com o limite `n` de casas de cada um),
 `PRECO` (150), `PLANOS` (m 49,90 / t 134,90 / a 499,90), `PROMO_EXTRA` (89,90) e `VALOR_TESTE` (1) em `worker.js`; o painel tem os mesmos
@@ -99,8 +100,9 @@ valores em `PIX` dentro de `painel.js` (`PIX.casas`, `PIX.preco`, `PIX.planos`).
 
 ## Bindings, rotas e crons
 
-- **Durable Object** `COFRES` → classe `Cofre` (SQLite, migração `v1`). É o único armazenamento.
-- Sem KV, sem D1, sem cron. O servidor só reage a pedidos; o painel é quem busca os calendários (ao abrir e a cada 30 min
+- **Durable Object** `COFRES` → classe `Cofre` (SQLite, migração `v1`). Guarda tudo, menos os vídeos da escola.
+- **Workers KV** `VIDEOS` → namespace `chave-escola-videos`: só os vídeos da Escola Chave (veja "Vídeos da escola").
+- Sem D1, sem cron. O servidor só reage a pedidos; o painel é quem busca os calendários (ao abrir e a cada 30 min
   enquanto está aberto) e quem pergunta pelo pagamento e pela assinatura.
 - Sem rota própria: o endereço é o `workers.dev`. O painel aponta para ele em `SERVIDOR_PADRAO` (`painel.js`).
 
@@ -113,6 +115,61 @@ valores em `PIX` dentro de `painel.js` (`PIX.casas`, `PIX.preco`, `PIX.planos`).
 | `POST /pagar` → `GET /liberacao?pedido=` | Pedido de pagamento e consulta (devolve o código quando pago). |
 | `POST /assinar` → `GET /assinatura?id=` | Assinatura no cartão e consulta (devolve código novo a cada cobrança). |
 | `POST /mp/aviso` | Aviso (webhook) do Mercado Pago: só dispara uma conferência; o que vale é a consulta com o token. |
+| `POST /escola/link` `{ id }` | Endereço assinado de um vídeo da escola, que vale de 15 a 20 minutos (headers `x-painel` e `x-licenca`; sem liberação válida, 403). |
+| `GET`/`HEAD /escola/v/<id>.mp4?exp=&s=` | O vídeo, com Range. A abertura e a aula 1.1 abrem sem `exp` e `s`. |
+
+## Vídeos da escola (Workers KV, desde 24/12/2026)
+
+Os vídeos da Escola Chave não vão para o git (o repositório é público e o curso é pago). Ficam no **Workers KV** (plano grátis da
+Cloudflare, sem cartão; o R2 pediria cartão), uma chave por vídeo, e só saem por este servidor:
+
+- **Chave** `<id>.mp4` (`abertura`, `1-1`, `2-1`, `3-2`, `4-2`, `5-2`, `6-2`), com a **metadata** `{ "type": "video/mp4", "tam": <bytes>, "sha": "<sha256>" }`.
+  O servidor só entrega os nomes da lista `VIDEOS` do `worker.js`: qualquer outro nome dá 404 sem chegar ao KV.
+- **A amostra** (`VIDEOS_AMOSTRA`: `abertura` e `1-1`) abre sem nada em `/escola/v/<id>.mp4`, com `Cache-Control: public, max-age=86400`.
+- **As outras**: `POST /escola/link { id }` com `x-painel` e `x-licenca` confere a liberação como a IA (`assinante()`: assinatura do
+  código e validade, com os mesmos 3 dias de folga). O interruptor `EXIGIR_ASSINATURA` não abre os vídeos: eles sempre pedem a
+  liberação. A resposta é `{ caminho: "/escola/v/<id>.mp4?exp=<unix>&s=<assinatura>", validade }`. O `exp` cai num múltiplo de
+  5 minutos, entre 15 e 20 minutos à frente (quem pede de novo logo depois recebe o mesmo endereço e o navegador reaproveita).
+- **A assinatura do endereço** é HMAC-SHA256 de `escola|<id>|<exp>` com a chave SHA-256(`painel:escola-videos:` + segredo), e o
+  segredo são 32 bytes que o próprio servidor sorteia na primeira vez e guarda no Durable Object `licencas` (`segredoVideos`).
+  Nenhum secret para configurar. Sem o KV, `/escola/link` responde 503 e a amostra continua abrindo. O `/ping` diz `escola: true`
+  quando o KV está ligado.
+- **O vídeo**: `GET /escola/v/<id>.mp4` confere `exp` e `s` (403 se venceu ou não confere), lê o KV uma vez e responde com
+  `Accept-Ranges: bytes`, `Content-Length`, `ETag` (o sha) e `Cache-Control: private, max-age=<o que falta para o exp>`.
+  `Range: bytes=a-b`, `bytes=a-` e `bytes=-n` dão 206 com `Content-Range` (o iPhone começa com `bytes=0-1`); faixa que não cabe dá
+  416 com `Content-Range: bytes */<tam>`; várias faixas são ignoradas (200 com o vídeo inteiro); `HEAD` responde só os cabeçalhos.
+  Uma faixa é lida do KV em sequência e cortada no caminho (`fatiar`): o vídeo inteiro nunca fica na memória, nem quando alguém
+  pede 1 byte de cada vez.
+- **Plano grátis**: 100 mil leituras do KV por dia e 10 ms de CPU por pedido. Cada pedido faz no máximo uma leitura (com
+  `cacheTtl` de 1 hora na borda). Sem Range (ou `bytes=0-`), o vídeo passa direto do KV para a resposta, sem cópia; com Range,
+  o vídeo é lido inteiro e a resposta leva só a faixa. Uma aula vista gasta de 2 a 10 leituras (o link, o começo, os pulos),
+  então o limite cobre milhares de aulas por dia. O Cache API da Cloudflare não é usado: no endereço `workers.dev` ele não
+  guarda nada (só em domínio próprio). Escritas: 1 mil por dia, e subir os sete vídeos gasta 7.
+
+### Ligar (uma vez, com o login da Cloudflare) e subir os vídeos
+
+A ordem importa: **o namespace e o id no `wrangler.toml` vêm antes de publicar.** Com o id de mentira (`PREENCHER_ID_DO_KV`),
+o deploy falha em vez de subir um servidor sem os vídeos.
+
+```
+cd servidor
+npx wrangler login
+npx wrangler kv namespace create chave-escola-videos     # mostra o id: cole em wrangler.toml, no bloco [[kv_namespaces]]
+# sobe os sete (os .mp4 comprimidos ficam em escola/midia/ de quem trabalha; nunca no git)
+for id in abertura 1-1 2-1 3-2 4-2 5-2 6-2; do
+  F=../escola/midia/$id.mp4
+  npx wrangler kv key put --binding VIDEOS "$id.mp4" --path "$F" --remote \
+    --metadata "{\"type\":\"video/mp4\",\"tam\":$(stat -f%z "$F"),\"sha\":\"$(shasum -a 256 "$F" | cut -d' ' -f1)\"}"
+done
+```
+
+(`stat -f%z` é do Mac; no Linux, `stat -c%s`.) Trocar um vídeo é o mesmo comando para aquele `id`: a chave nova substitui a
+antiga (a borda pode servir a antiga por até 1 hora, e quem já viu a amostra pode ver a antiga por até 1 dia). Depois de
+publicar, confira: `curl -sI https://painel-servidor.jgg190310.workers.dev/escola/v/abertura.mp4` (200, `Content-Length` do
+arquivo) e `/ping` com `escola: true`.
+
+No computador, o `wrangler dev` usa um KV local: suba os vídeos com o mesmo comando trocando `--remote` por
+`--local --persist-to <a mesma pasta do --persist-to do wrangler dev>`. O teste é `~/chave/testes/escola-videos.mjs`.
 
 ## Onde ficam os dados
 

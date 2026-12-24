@@ -51,6 +51,14 @@ EMAIL_DE = "Chave <jgg190310@gmail.com>"
 # então qualquer um podia pôr esse número no próprio painel e assinar 1 casa por R$ 1,00. Para outro teste, use um número novo e tire depois.
 # PID_TESTE = ""
 
+# Os vídeos da Escola Chave (Workers KV, plano grátis, sem cartão): uma chave por vídeo, "<id>.mp4", com a metadata
+# { type, tam, sha }. Veja "Vídeos da escola" no LEIA-ME desta pasta. O namespace se chama chave-escola-videos.
+# O id abaixo é de mentira: troque pelo id do namespace (npx wrangler kv namespace create chave-escola-videos) ANTES de
+# publicar. Com ele assim, o deploy falha (de propósito) em vez de subir um servidor sem os vídeos.
+[[kv_namespaces]]
+binding = "VIDEOS"
+id = "e2cb6b3da4d949c99a56e30a34a67a84"
+
 [[durable_objects.bindings]]
 name = "COFRES"
 class_name = "Cofre"

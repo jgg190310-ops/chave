@@ -15,7 +15,7 @@ O curso do João (cópia de `~/chave/escola-chave-joao`) mora em `painelchave.co
 
 A escola lê o estado do painel no mesmo aparelho (mesmo endereço) e **sempre confere a assinatura do código de liberação** (`codigoVale`, a mesma conta do painel). Um valor gravado à mão no aparelho não abre o curso. As chaves públicas (`LIC_PUBS`) estão copiadas em `acesso.js` e no `painel.js`: **mudou lá, mude aqui.** O teste `escola.mjs` compara as duas listas e falha se forem diferentes.
 
-A trava é do navegador: o site é estático. Os textos (`conteudo.js`, com o gabarito das provas) e as imagens podem ser baixados por quem souber o endereço. Os vídeos ficam fora do git (veja "Vídeos").
+A trava é do navegador: o site é estático. Os textos (`conteudo.js`, com o gabarito das provas) e as imagens podem ser baixados por quem souber o endereço. Os vídeos não: ficam fora do git, no servidor do painel, e só a amostra sai sem liberação (veja "Vídeos").
 
 ## Progresso na conta
 
@@ -39,14 +39,19 @@ As ferramentas que têm tela no painel levam direto para ela: `#ajustes/epocas`,
 
 H.264, altura 720, `+faststart`, até 8 MB cada (`midia/*.mp4`, 49 MB os sete), com os pôsteres `midia/*.webp` (estes vão no git).
 
-**Os `.mp4` NÃO estão no git** (`.gitignore`): o repositório do painel é público e o curso é do João. Os comprimidos ficam na pasta `midia/` de quem trabalha; os originais, maiores, em `~/chave/escola-chave-joao/midia`, e saem de novo com o comando abaixo. Antes de publicar, alguém decide onde eles moram:
+**Os `.mp4` NÃO estão no git** (`.gitignore`): o repositório do painel é público e o curso é do João. Os comprimidos ficam na pasta `midia/` de quem trabalha; os originais, maiores, em `~/chave/escola-chave-joao/midia`, e saem de novo com o comando de compressão lá embaixo.
 
-1. **No próprio site (GitHub Pages), públicos.** Mais simples: `git add -f escola/midia/*.mp4` e commit. Quem souber o endereço baixa, e eles ficam no histórico público do git para sempre. O GitHub Pages aguenta uns 100 GB por mês (umas 1.800 vezes o curso inteiro).
-2. **No servidor do painel, só para quem assina.** Os vídeos vão para um bucket R2 e o Worker entrega um endereço que vale poucos minutos depois de conferir o código de liberação (pid + código). Na escola, só muda `VIDEOS` em `acesso.js`. Precisa criar o bucket, subir os vídeos e publicar a rota nova do servidor.
+**Eles moram no servidor do painel, só para quem assina** (a opção escolhida em 24/12/2026). Ficam no **Workers KV** da Cloudflare (namespace `chave-escola-videos`, plano grátis, sem cartão), uma chave por vídeo (`<id>.mp4`), e saem pelo Worker:
 
-Enquanto nenhum dos dois acontece, o painel publicado mostra a aula com o pôster, a transcrição e o resumo, e o tocador avisa que o vídeo não abriu.
+- **A amostra** (`abertura` e `1-1`) abre para qualquer um em `SERVIDOR/escola/v/<id>.mp4`, com cache de 1 dia no navegador. É o que o exemplo do painel, o `?teste` e a tela do brinde (a abertura) tocam.
+- **As outras aulas**: o tocador pede `POST SERVIDOR/escola/link { id }` com o número do painel e o código de liberação (headers `x-painel` e `x-licenca`, os mesmos da IA). O servidor confere a assinatura do código e a validade e devolve um endereço `/escola/v/<id>.mp4?exp=…&s=…` que vale de 15 a 20 minutos. Sem liberação válida: 403, e o tocador mostra o pôster, a transcrição e "Abra o painel para atualizar a sua assinatura".
+- **O endereço venceu com a página aberta** (a pessoa voltou depois de 20 minutos): no play, ao voltar para a aba, ou quando o navegador esbarra no endereço vencido, o tocador pede outro e continua do mesmo ponto. A legenda do iPhone continua no vídeo.
+- **Sem conexão com o servidor**: o tocador avisa ("Sem conexão com o servidor do Chave agora…"), a transcrição fica logo abaixo, e um toque no aviso tenta de novo.
+- Na escola: `ACESSO.video(id)` (em `acesso.js`) devolve o endereço da amostra ou a função que pede o link; o `src` do `Tocador` aceita os dois. `SERVIDOR_PADRAO` em `acesso.js` é o mesmo do `painel.js` (mudou lá, mude aqui; vale também o endereço que o painel gravou no aparelho).
 
-Para trocar um vídeo: comprimir com duas passadas (`-vf scale=-2:720 -c:v libx264 -preset slow -profile:v high -pix_fmt yuv420p -c:a aac -b:a 64k -movflags +faststart`) e subir o `?v=` em `index.html` se o nome mudar.
+Como subir os vídeos, os limites do plano grátis e o que o servidor confere: `servidor/LEIA-ME.md`, "Vídeos da escola".
+
+Para trocar um vídeo: comprimir com duas passadas (`-vf scale=-2:720 -c:v libx264 -preset slow -profile:v high -pix_fmt yuv420p -c:a aac -b:a 64k -movflags +faststart`) e subir de novo para o KV com o comando do LEIA-ME do servidor (a mesma chave substitui o vídeo antigo; quem já viu a amostra pode continuar vendo a antiga por até 1 dia). Vídeo com nome novo: entra também na lista `VIDEOS` do `worker.js` (o servidor só entrega os nomes dessa lista) e, se for amostra, em `VIDEOS_AMOSTRA` (`worker.js`) e `AMOSTRA_VIDEO` (`acesso.js`).
 
 No iPhone, a tela cheia é a do aparelho: a legenda vai junto no vídeo como faixa de texto (captions, feita da própria legenda do `midia.js`) e a pergunta do meio sai da tela cheia antes de aparecer.
 
@@ -57,3 +62,5 @@ O Início baixa só a foto da tarde (`hero/tarde.webp`, 108 KB). A casa viva (We
 ## Teste
 
 `~/chave/testes/escola.mjs PAINEL SERVIDOR SAIDA [GERADOR_TESTE.json]` (sem pagar vê o aviso, conta sem pagar libera no painel, vencida pede para abrir o painel, passe forjado não abre, `LIC_PUBS` iguais, exemplo e teste veem a amostra, quem paga vê tudo, vídeo toca, pergunta e legenda na tela cheia do iPhone, certificado com o nome, progresso em outro aparelho da mesma conta, escola parada não apaga nada, aparelho que só usa a escola leva o progresso sozinho, fotos por conta e apagadas ao sair, painel claro mesmo com o aparelho no modo escuro).
+
+`~/chave/testes/escola-videos.mjs PAINEL SERVIDOR SAIDA GERADOR_TESTE.json TEXTO_QUALQUER PASTA_DOS_MP4 [--vence]` (os vídeos pelo servidor: link só com liberação válida, vídeo inteiro igual ao arquivo, Range 0-1/meio/sufixo/aberto, HEAD, 416, link vencido ou mexido 403, nome fora da lista e truques de caminho 404, amostra sem liberação; no navegador, celular e computador: quem assina toca a 2.1 e pula para o meio, exemplo e `?teste` tocam a abertura e a 1.1, quem não assina não consegue a 2.1, sem servidor aparece o aviso e o toque tenta de novo, nenhum `.mp4` sai do site. Com `--vence`, contra um servidor com `--var ESCOLA_LINK_S:30`: o link vence de verdade e o tocador continua do mesmo ponto). O servidor local precisa confiar no gerador de teste e ter os vídeos no KV local (veja `servidor/LEIA-ME.md`).

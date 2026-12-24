@@ -1851,44 +1851,11 @@ async function fotoEscolhida(alvo) {
     cx.querySelector('.foto-dica').textContent = 'Foto escolhida. Toque em Salvar para guardar.';
   } catch (e) { erro(e.message); }
 }
-/* a capa do Início: uma cena de casa de temporada (vídeo do Higgsfield, mudo, em loop e com pôster) atrás da data e da
-   saudação. No celular, a casa de praia (vertical, recortada); no computador, a casa da piscina (larga). O vídeo é um só:
-   a cada desenho do Início ele muda para a capa nova sem recomeçar. Quem pediu menos movimento ou economia de dados, e a
-   capa fora da tela, ficam com a foto parada. Se a pessoa pôs foto na casa, ela aparece num quadro, no canto. */
-const CAPA_CENAS = { cel: 'capa-praia', pc: 'capa-piscina' }, CAPA_PC = '(min-width: 620px)', CAPA_INICIO = 4; // o pôster é o quadro dos 4 s (hora azul)
-function capaCena() {
-  if (!VISUAL) return '';
-  return `<span class="capa-cena" aria-hidden="true"><picture><source media="${CAPA_PC}" srcset="${RAIZ_APP}img/${CAPA_CENAS.pc}.webp"><img class="capa-poster" src="${RAIZ_APP}img/${CAPA_CENAS.cel}.webp" alt="" decoding="async" fetchpriority="high"></picture></span>`;
-}
 function capaImagem() {
   if (!VISUAL) return '';
-  const im = S.imoveis.find(x => fotoOk(x.foto));
-  return im ? `<span class="capa-foto" aria-hidden="true"><img src="${im.foto}" alt="" decoding="async"></span>` : '';
+  const fs = S.imoveis.filter(im => fotoOk(im.foto)).slice(0, 2);
+  return fs.length ? `<span class="capa-fotos n${fs.length}" aria-hidden="true">${fs.map(im => `<img src="${im.foto}" alt="" decoding="async">`).join('')}</span>` : i3d('ilha', 'capa-img');
 }
-let capaVideo = null, capaOlho = null;
-const capaCalma = () => matchMedia('(prefers-reduced-motion: reduce)').matches || !!navigator.connection?.saveData;
-function ligarCapa() {
-  const lugar = $('#v .capa-cena');
-  if (!lugar || capaCalma() || typeof HTMLVideoElement === 'undefined' || capaVideo?.dataset.erro) return;
-  const n = matchMedia(CAPA_PC).matches ? CAPA_CENAS.pc : CAPA_CENAS.cel;
-  if (!capaVideo) {
-    const v = document.createElement('video');
-    v.className = 'capa-video'; v.muted = true; v.defaultMuted = true; v.loop = true; v.playsInline = true; v.preload = 'auto';
-    for (const a of ['muted', 'playsinline', 'loop']) v.setAttribute(a, '');
-    v.setAttribute('aria-hidden', 'true'); v.tabIndex = -1; v.disablePictureInPicture = true;
-    v.addEventListener('loadedmetadata', () => { if (v.dataset.pulou !== v.dataset.n) { v.dataset.pulou = v.dataset.n; try { v.currentTime = CAPA_INICIO; } catch (e) { /* começa do início */ } } });
-    v.addEventListener('playing', () => v.classList.add('on'));
-    v.addEventListener('error', () => { v.dataset.erro = '1'; v.remove(); }); // sem o vídeo, fica o pôster
-    capaVideo = v;
-    if ('IntersectionObserver' in window) capaOlho = new IntersectionObserver(es => { for (const e of es) { if (e.isIntersecting) tocarCapa(); else capaVideo.pause(); } });
-  }
-  if (capaVideo.dataset.n !== n) { capaVideo.dataset.n = n; capaVideo.classList.remove('on'); capaVideo.src = `${RAIZ_APP}img/${n}.mp4`; }
-  if (capaVideo.parentNode !== lugar) lugar.appendChild(capaVideo);
-  if (capaOlho) { capaOlho.disconnect(); capaOlho.observe(lugar); } else tocarCapa();
-}
-function tocarCapa() { if (!capaVideo || !capaVideo.isConnected || document.hidden) return; const t = capaVideo.play(); if (t && t.catch) t.catch(() => {}); }
-document.addEventListener('visibilitychange', () => { if (!capaVideo) return; if (document.hidden) capaVideo.pause(); else if (capaVideo.isConnected) tocarCapa(); });
-try { matchMedia(CAPA_PC).addEventListener('change', () => { if (ui.aba === 'inicio') ligarCapa(); }); } catch (e) { /* navegador antigo: fica a cena do começo */ }
 /* como a casa está hoje, em poucas palavras */
 function situacaoCasa(im) {
   const t = hoje(), rs = S.reservas.filter(r => ativa(r) && r.imovel === im.id);
@@ -2050,7 +2017,7 @@ function blocoAlertas(al, cls = '') {
 }
 function viewInicio() {
   const t = hoje(), ym = mesDe(t), d = parse(t), mesNome = MESES[d.getMonth()];
-  const cab = `<header class="cabeca${VISUAL ? ' capa' : ''}">${capaCena()}<div class="cabeca-txt"><p class="olho">${maiuscula(DIAS[d.getDay()])}, ${d.getDate()} de ${mesNome}</p><h1 tabindex="-1">${saudacao()}${S.perfil.nome ? `, ${esc(S.perfil.nome.trim().split(/\s+/)[0])}` : ''}</h1>${S.perfil.nome || S.exemplo ? '' : '<button type="button" class="link link-nome" data-a="perfil">Como podemos te chamar?</button>'}</div>${capaImagem()}</header>`;
+  const cab = `<header class="cabeca${VISUAL ? ' capa' : ''}"><div class="cabeca-txt"><p class="olho">${maiuscula(DIAS[d.getDay()])}, ${d.getDate()} de ${mesNome}</p><h1 tabindex="-1">${saudacao()}${S.perfil.nome ? `, ${esc(S.perfil.nome.trim().split(/\s+/)[0])}` : ''}</h1>${S.perfil.nome || S.exemplo ? '' : '<button type="button" class="link link-nome" data-a="perfil">Como podemos te chamar?</button>'}</div>${capaImagem()}</header>`;
   if (!S.imoveis.length) return cab + primeiroPasso() + cartaoEscola();
   const m = resumoMes(ym), oc = ocupacao(ym), meta = S.perfil.meta || 0;
   const abertas = S.reservas.filter(r => fechada(r) && falta(r) > 0), aReceber = soma(abertas, falta);
@@ -3399,7 +3366,6 @@ function render() {
   if (f) { fab.setAttribute('aria-label', f[0]); $('#fab-txt').textContent = f[0]; fab.dataset.acao = f[1]; }
   if (ui.aba === 'calendario') ajustarCalendario();
   if (ui.aba === 'assistente') asLigar();
-  if (ui.aba === 'inicio') ligarCapa();
   mostrarTrava(travado());
 }
 function irPara(aba, extra = {}) {

@@ -6,8 +6,7 @@
   <title>Chave: versão de teste</title>
   <meta name="robots" content="noindex, nofollow">
   <meta name="description" content="Chave: calendário, reservas, tarefas e financeiro do seu imóvel de temporada num lugar só.">
-  <meta name="theme-color" content="#F3F1EC" media="(prefers-color-scheme: light)">
-  <meta name="theme-color" content="#0F0F0D" media="(prefers-color-scheme: dark)">
+  <meta name="theme-color" content="#F3F1EC">
   <link rel="icon" href="../icon.svg" type="image/svg+xml">
   <link rel="apple-touch-icon" href="../icon-180.png">
   <meta name="mobile-web-app-capable" content="yes">
@@ -15,12 +14,12 @@
   <meta name="apple-mobile-web-app-status-bar-style" content="default">
   <meta name="apple-mobile-web-app-title" content="Chave">
   <script>
-    try { var t = localStorage.getItem('painel-teste:tema'); if (t === 'claro') document.documentElement.dataset.theme = 'light'; else if (t === 'escuro') document.documentElement.dataset.theme = 'dark'; } catch (e) {}
+    document.documentElement.dataset.theme = 'light'; // tema único claro (guia da marca): nada de modo escuro automático
   </script>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,400..600&family=Geist:wght@400..700&family=Sora:wght@300..600&display=swap">
-  <link rel="stylesheet" href="../painel.css?v=49">
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,400..600&family=Geist:wght@400..700&family=JetBrains+Mono:wght@500&family=Sora:wght@300..600&display=swap">
+  <link rel="stylesheet" href="../painel.css?v=50">
 </head>
 <body>
 <a class="pular" href="#v">Pular para o conteúdo</a>
@@ -39,6 +38,7 @@
     <a href="#tarefas" class="nav-i nav-t" data-a="ir" data-nav data-aba="tarefas"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="3.5" width="17" height="17" rx="4.5"/><path d="m8 12.2 2.8 2.8L16.2 9"/></svg><span>Tarefas</span></a>
     <a href="#financeiro" class="nav-i nav-t" data-a="ir" data-nav data-aba="financeiro"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 20v-8M12 20V5M19 20v-11M3 20h18"/></svg><span>Dinheiro</span></a>
     <a href="#modelo3d" class="nav-i nav-t" data-a="ir" data-nav data-aba="modelo3d"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3 4 7.5v9L12 21l8-4.5v-9z"/><path d="m4 7.5 8 4.5 8-4.5M12 12v9"/></svg><span>Modelo 3D</span></a>
+    <a href="../escola/?teste" class="nav-i nav-t nav-escola" data-escola><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m2.5 9.5 9.5-5 9.5 5-9.5 5z"/><path d="M6.5 11.6v4.4c1.6 1.7 3.4 2.5 5.5 2.5s3.9-.8 5.5-2.5v-4.4M21.5 9.5v5.5"/></svg><span>Escola</span><small class="nav-brinde">De brinde</small></a>
     <a href="#v-inicio" class="nav-i nav-v" data-a="ir" data-nav data-aba="v-inicio"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 10.5 12 4l8 6.5V20h-5.5v-5.5h-5V20H4z"/></svg><span>Início</span></a>
     <a href="#v-casas" class="nav-i nav-v" data-a="ir" data-nav data-aba="v-casas"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="3.5" width="14" height="17" rx="1.5"/><path d="M9 8h.01M12 8h.01M15 8h.01M9 12h.01M12 12h.01M15 12h.01M10.5 20.5v-4h3v4"/></svg><span>Casas</span></a>
     <a href="#v-leiloes" class="nav-i nav-v" data-a="ir" data-nav data-aba="v-leiloes"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M11 4.5l7 7-3 3-7-7zM11.5 12 4 19.5M13 20.5h7.5"/></svg><span>Leilões</span></a>
@@ -54,6 +54,7 @@
         <svg viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="7.2" class="marca-bg"/><g transform="translate(4.125 3.94) scale(.04637)"><path class="marca-casa" d="M96 232 256 96l160 136v168a26 26 0 0 1-26 26H122a26 26 0 0 1-26-26Z"/><g class="marca-fura"><circle cx="256" cy="232" r="40"/><path d="M256 272v120M256 332h40M256 384h32"/></g></g></svg>
         <span>Chave</span>
       </a>
+      <a class="topo-escola" href="../escola/?teste" data-escola><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m2.5 9.5 9.5-5 9.5 5-9.5 5z"/><path d="M6.5 11.6v4.4c1.6 1.7 3.4 2.5 5.5 2.5s3.9-.8 5.5-2.5v-4.4M21.5 9.5v5.5"/></svg><span>Escola</span></a>
       <a class="avatar" id="avatar" href="#ajustes" data-a="ir" data-aba="ajustes" aria-label="Ajustes"></a>
     </header>
     <div class="areas areas-m" role="group" aria-label="Área do painel"><button type="button" data-a="area" data-area="t" aria-pressed="true">Temporada</button><button type="button" data-a="area" data-area="v" aria-pressed="false">Compra e venda</button></div>
@@ -92,6 +93,6 @@
   window.CHAVE_TESTE = {"pub": "BNhNtY+vJbprS7jBhxsoP+b6ySh5RjMgy0feWpJJm7at2hxM8Uv9JkhNuA/GRyV4ivKNLh50hUJGhSoJY3xMQIU=", "priv": {"key_ops": ["sign"], "ext": true, "kty": "EC", "x": "2E21j68lumtLuMGHGyg_5vrJKHlGMyDLR95akkmbtq0", "y": "2hxM8Uv9JkhNuA_GRyV4ivKNLh50hUJGhSoJY3xMQIU", "crv": "P-256", "d": "kbDBt59bzgfNwzaPbSaKSWSTMDla_jRTZcKREAf2lYc"}};
 </script>
 <script src="../casas.js?v=45"></script>
-<script src="../painel.js?v=49"></script>
+<script src="../painel.js?v=50"></script>
 </body>
 </html>

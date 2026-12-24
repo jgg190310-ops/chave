@@ -109,6 +109,9 @@ function datasFortes(de, n = 6) {
 /* ---------- ícones (traço, 24×24) ---------- */
 const IC = {
   cubo: '<path d="M12 3 4 7.5v9L12 21l8-4.5v-9z"/><path d="m4 7.5 8 4.5 8-4.5M12 12v9"/>',
+  escola: '<path d="m2.5 9.5 9.5-5 9.5 5-9.5 5z"/><path d="M6.5 11.6v4.4c1.6 1.7 3.4 2.5 5.5 2.5s3.9-.8 5.5-2.5v-4.4M21.5 9.5v5.5"/>',
+  presente: '<rect x="3.5" y="8.5" width="17" height="4" rx="1"/><path d="M5 12.5v8h14v-8M12 8.5v12M12 8.5S10.8 4 8.3 4C6.8 4 6 5 6 6.2 6 7.6 7.4 8.5 9 8.5M12 8.5S13.2 4 15.7 4C17.2 4 18 5 18 6.2c0 1.4-1.4 2.3-3 2.3"/>',
+  play: '<path d="M8 5.5v13l10.5-6.5z" fill="currentColor"/>',
   casa: '<path d="M4 10.5 12 4l8 6.5V20h-5.5v-5.5h-5V20H4z"/>',
   calendario: '<rect x="3.5" y="5" width="17" height="15.5" rx="3"/><path d="M3.5 10h17M8 3v4M16 3v4"/>',
   cama: '<path d="M3.5 18.5v-12M3.5 14.5h17v4M20.5 14.5v-2a3 3 0 0 0-3-3H10v5"/><circle cx="6.8" cy="11" r="1.6"/>',
@@ -373,6 +376,7 @@ function salvar() {
   if (!aplicando) agendarSinc();
   const txt = JSON.stringify(S.exemplo ? { v: 2, exemplo: true, perfil: S.perfil, salvoEm: S.salvoEm } : S); // do exemplo, só se guarda o nome e o tema
   try { localStorage.setItem(KEY, txt); armaz.ls = true; } catch (e) { armaz.ls = false; }
+  darEscola();
   filaIDB = filaIDB.then(() => idbGravar(txt)).then(() => { armaz.idb = true; }, () => { armaz.idb = false; }).then(() => {
     const falhou = !armaz.ls && !armaz.idb;
     if (falhou && !falhouSalvar) { toast('O navegador não deixou guardar. O que você anotar pode sumir ao fechar.'); falhouSalvar = true; render(); return; }
@@ -684,6 +688,65 @@ function aplicarNoAparelho(alvo) {
   render();
 }
 
+/* ---------- Escola Chave: o curso de brinde (pasta escola/) ----------
+   A escola é outra página, no mesmo endereço. Ela guarda o progresso em K_ESCOLA ({ E, em, de }) e o painel leva para
+   S.escola, que vai para a conta com o resto: a mescla de sempre junta as aulas feitas em cada aparelho.
+   de: 'escola' = mudança feita na escola que o painel ainda não pegou; de: 'painel' = o que o painel tem (da conta).
+   A escola só lê o painel: o nome do perfil, o exemplo e a liberação (K_ESCOLA_PASSE, a conta que o painel já fez). */
+const K_ESCOLA = PREFIXO + 'escola', K_ESCOLA_PASSE = PREFIXO + 'escola:acesso';
+const ESCOLA_AULAS = 29, ESCOLA_VALOR = 96.5;
+let escolaVista = 0;
+function pegarEscola() { // a escola mudou o progresso neste aparelho: entra em S (e a nuvem leva para os outros)
+  const k = lerJSON(lsLer(K_ESCOLA));
+  if (!k || k.de !== 'escola' || !ehObj(k.E) || !(Number(k.em) > escolaVista)) return false;
+  escolaVista = Number(k.em);
+  if (S.boasVindas || (k.pid && S.pid && k.pid !== S.pid) || mesmo(k.E, S.escola)) return false; // o progresso de outro painel neste aparelho não entra
+  S.escola = JSON.parse(JSON.stringify(k.E));
+  return true;
+}
+function darEscola() { // o progresso que está em S (veio da conta, de um backup ou de outro aparelho) vai para a escola ver
+  if (S.boasVindas || S.exemplo) return;
+  const k = lerJSON(lsLer(K_ESCOLA));
+  if (k && k.de === 'escola' && Number(k.em) > escolaVista) { agendarSinc(800); return; } // a escola mexeu no meio do caminho: o painel pega primeiro
+  if (!ehObj(S.escola)) { if (k && k.de === 'painel') lsGravar(K_ESCOLA, null); return; } // painel zerado ou outra conta: o progresso velho sai
+  if (k && ehObj(k.E) && k.pid === S.pid && mesmo(k.E, S.escola)) return;
+  const em = Date.now();
+  lsGravar(K_ESCOLA, JSON.stringify({ v: 1, E: S.escola, em, de: 'painel', pid: S.pid || '' }));
+  escolaVista = em;
+}
+function escolaMudou() { // a escola gravou (outra aba, ou a pessoa voltou da escola para o painel)
+  if (!pronto || !pegarEscola()) return;
+  salvar();
+  if (!dlg.open && ui.aba === 'inicio') render();
+}
+function passeEscola() { // a escola não refaz a conta da assinatura: lê esta
+  if (S.boasVindas || S.exemplo || !S.pid) return;
+  const p = { pid: S.pid, licenca: S.licenca || '', ok: liberado(), ate: LIC.ate || '' }, velho = lerJSON(lsLer(K_ESCOLA_PASSE));
+  if (!velho || !mesmo(velho, p)) lsGravar(K_ESCOLA_PASSE, JSON.stringify(p));
+}
+const linkEscola = () => `${RAIZ_APP}escola/${MODO_TESTE ? '?teste' : ''}`;
+function cartaoEscola() {
+  const e = ehObj(S.escola) ? S.escola : {}, total = Number(e.total) || ESCOLA_AULAS;
+  const feitas = Math.min(total, ehObj(e.feitas) ? Object.keys(e.feitas).length : 0), certs = ehObj(e.provas) ? Object.values(e.provas).filter(p => (Number(p?.nota) || 0) >= 4).length : 0;
+  const amostra = S.exemplo || MODO_TESTE, comecou = feitas > 0 || !!e.ultimo;
+  const vale = amostra || liberado();
+  const estado = amostra ? `${MODO_TESTE ? 'Na versão de teste' : 'No exemplo'}, a abertura e a aula <b>1.1</b> ficam abertas.`
+    : !vale ? 'O curso volta junto com a assinatura, com o seu progresso guardado.'
+    : feitas >= total ? `As <b>${total}</b> aulas estão feitas${certs ? `, com <b>${certs}</b> ${certs === 1 ? 'certificado' : 'certificados'}` : ''}.`
+    : comecou ? `<b>${feitas}</b> de <b>${total}</b> aulas feitas${certs ? `, <b>${certs}</b> ${certs === 1 ? 'certificado' : 'certificados'}` : ''}` : `<b>${total}</b> aulas curtas, no seu ritmo`;
+  return `<section class="escola-cartao" aria-labelledby="ec-t"><a class="ec" href="${linkEscola()}">
+    <span class="ec-img"><img src="${RAIZ_APP}img/escola-cartao.webp" alt="" width="720" height="900" loading="lazy" decoding="async">
+      <span class="ec-etq" aria-hidden="true"><span class="ec-etq-i">Escola Chave</span><span class="ec-etq-v">vale <b>R$&nbsp;${numP(ESCOLA_VALOR)}</b></span></span></span>
+    <span class="ec-txt"><span class="ec-rot">Seu curso de brinde</span>
+      <span class="ec-t" id="ec-t">Escola Chave</span>
+      <span class="ec-d">6 cursos para entender o mundo da casa de temporada e aplicar no mesmo dia: preço, anúncio, fotos, reserva direta e golpe.</span>
+      <span class="ec-tem"><span><b>29</b> aulas</span><span><b>15</b> ferramentas</span><span>provas</span><span>certificado com o seu nome</span></span>
+      <span class="ec-vale">Vale R$&nbsp;${numP(ESCOLA_VALOR)} e vem de brinde ${amostra ? 'com a assinatura do Chave, inclusive nos 15 dias grátis' : 'com a sua assinatura'}.</span>
+      ${!amostra && vale && comecou ? `<span class="ec-barra" role="img" aria-label="${feitas} de ${total} aulas feitas"><i style="width:${Math.max(2, feitas / total * 100).toFixed(1)}%"></i></span>` : ''}
+      <span class="ec-pe"><span class="ec-estado">${estado}</span><span class="ec-bt">${ic('play')}${amostra ? 'Ver a amostra' : !vale ? 'Ver a escola' : comecou && feitas < total ? 'Continuar o curso' : feitas >= total ? 'Abrir a escola' : 'Começar o curso'}</span></span>
+    </span></a></section>`;
+}
+
 function guardarNuvem() {
   const txt = nuvem ? JSON.stringify(nuvem) : null;
   lsGravar(K_NUVEM, txt);
@@ -710,6 +773,7 @@ function sincronizar() {
   if (!nuvem || nuvem.pausa || !pronto || S.boasVindas || S.exemplo) return Promise.resolve();
   if (sinc.rodando) { sinc.pendente = true; return sinc.rodando; }
   clearTimeout(sinc.timer);
+  if (pegarEscola()) { aplicando = true; salvar(); aplicando = false; } // o progresso da escola entra na mesma ida à conta
   mostrarEstadoNuvem();
   sinc.rodando = (async () => {
     try { await passoSinc(); if (nuvem) { nuvem.erro = ''; nuvem.ultimo = Date.now(); } }
@@ -830,7 +894,7 @@ async function reentrar(senha) {
 function sairDaConta() {
   const tema = S.perfil.tema;
   desligarNuvem(); largarPedido();
-  for (const k of [K_LIC, K_CAL]) lsGravar(k, null);
+  for (const k of [K_LIC, K_CAL, K_ESCOLA, K_ESCOLA_PASSE, K_ESCOLA + ':aparelho']) lsGravar(k, null); // o progresso da escola mora na conta e volta quando a pessoa entra de novo
   S = vazio(); S.boasVindas = true; S.perfil.tema = tema;
   LIC.k = null;
   salvar();
@@ -1679,7 +1743,14 @@ const vendasLigada = () => vendasNoAparelho() || (!!CV && !S.exemplo && (S.casas
 const ligarVendas = () => { if (!CV) return; ui.vendas = true; lsGravar(K_VENDAS, '1'); };
 const areaV = () => vendasLigada() && (ui.aba.startsWith('v-') || (ui.aba === 'ajustes' && ui.areaAjustes === 'v'));
 const inicioDaArea = () => (areaV() ? 'v-inicio' : 'inicio');
-const abaDoEndereco = () => { const h = location.hash.slice(1); if (h !== 'vendas') return h; ligarVendas(); return 'v-inicio'; };
+/* #aba ou #aba/parte (a Escola abre, por exemplo, #ajustes/epocas): a parte rola até o bloco certo depois de abrir */
+let partePedida = '';
+const abaDoEndereco = () => { const [h, parte = ''] = location.hash.slice(1).split('/'); partePedida = /^[a-z0-9-]{2,20}$/.test(parte) ? parte : ''; if (h !== 'vendas') return h; ligarVendas(); return 'v-inicio'; };
+function irParaParte() {
+  const p = partePedida; partePedida = '';
+  const el = p && $(`#v .parte-${p}`); if (!el) return;
+  setTimeout(() => { el.scrollIntoView({ block: 'start', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' }); el.classList.add('parte-luz'); setTimeout(() => el.classList.remove('parte-luz'), 2400); }, 60);
+}
 
 const limita = p => Math.min(1, Math.max(0, p || 0));
 const medidor = (p, rotulo) => `<div class="medidor" role="meter" aria-label="${esc(rotulo)}" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${Math.round(limita(p) * 100)}"><span style="width:${(limita(p) * 100).toFixed(1)}%"></span></div>`;
@@ -1911,7 +1982,7 @@ function blocoAlertas(al) {
 function viewInicio() {
   const t = hoje(), ym = mesDe(t), d = parse(t), mesNome = MESES[d.getMonth()];
   const cab = `<header class="cabeca${VISUAL ? ' capa' : ''}"><div class="cabeca-txt"><p class="olho">${maiuscula(DIAS[d.getDay()])}, ${d.getDate()} de ${mesNome}</p><h1 tabindex="-1">${saudacao()}${S.perfil.nome ? `, ${esc(S.perfil.nome.trim().split(/\s+/)[0])}` : ''}</h1>${S.perfil.nome || S.exemplo ? '' : '<button type="button" class="link link-nome" data-a="perfil">Como podemos te chamar?</button>'}</div>${capaImagem()}</header>`;
-  if (!S.imoveis.length) return cab + primeiroPasso();
+  if (!S.imoveis.length) return cab + primeiroPasso() + cartaoEscola();
   const m = resumoMes(ym), oc = ocupacao(ym), meta = S.perfil.meta || 0;
   const abertas = S.reservas.filter(r => fechada(r) && falta(r) > 0), aReceber = soma(abertas, falta);
   const painel = `<section class="painel-mes" aria-label="${maiuscula(mesNome)} em números">
@@ -1939,6 +2010,7 @@ function viewInicio() {
     + faixaCasas()
     + (conviteConta() || conviteCalendarios())
     + painel + blocoAlertas(alertas())
+    + cartaoEscola()
     + blocoAvaliacao()
     + `<div class="duas">${bloco('Próximos 7 dias', agendaHtml, linkAcao('Calendário', 'ir', 'data-aba="calendario"'))}
       ${bloco('Próximas reservas', proximas.length ? `<ul class="lista">${proximas.map(r => itemReserva(r)).join('')}</ul>` : vazioBox('Nenhuma reserva chegando', 'Anote a próxima reserva para ela entrar no calendário.', 'Nova reserva', 'nova-reserva'), linkAcao('Todas', 'ir', 'data-aba="reservas"'))}</div>`;
@@ -2152,7 +2224,6 @@ function viewFinanceiro() {
 
 /* ---------- ajustes ---------- */
 function viewAjustes() {
-  const temas = { sistema: 'igual ao aparelho', claro: 'claro', escuro: 'escuro' };
   const imoveis = S.imoveis.length ? `<ul class="lista">${S.imoveis.map(im => `<li><button class="item" type="button" data-a="editar-imovel" data-id="${im.id}">${icImovel(im)}<span class="item-txt"><span class="item-t">${esc(im.nome)}</span><span class="item-s">${[esc(im.cidade), im.capacidade ? `até ${plural(im.capacidade, 'pessoa', 'pessoas')}` : '', im.diaria ? `diária de ${din0(im.diaria)}` : ''].filter(Boolean).join(' · ') || 'Toque para completar'}</span></span>${ic('dir', 'seta')}</button></li>`).join('')}</ul>` : `<p class="calmo">Nenhum imóvel cadastrado ainda.</p>`;
   const epocas = S.epocas.slice().sort((a, b) => a.inicio.localeCompare(b.inicio));
   const fortes = datasFortes(hoje(), 5);
@@ -2163,15 +2234,15 @@ function viewAjustes() {
   const taxas = `<p class="calmo">${Object.entries(CANAIS).map(([k, c]) => `${c.nome} ${String(S.taxas[k] || 0).replace('.', ',')}%`).join(' · ')}. O painel usa esses números para sugerir a taxa de cada reserva. Confira com o que cada plataforma cobra de você.</p>`;
   return cabeca('Ajustes', 'Imóveis, preços, mensagens e os seus dados.')
     + (areaV() ? CV.blocoPadroes() : '')
-    + bloco(areaV() ? 'Imóveis de temporada' : 'Imóveis', imoveis, linkAcao('Adicionar', 'novo-imovel'))
-    + `<div class="duas">${bloco('Preços por época', epocasHtml, linkAcao('Adicionar', 'nova-epoca'))}${bloco('Mensagens prontas', msgs, linkAcao('Adicionar', 'novo-modelo'))}</div>`
-    + `<div class="duas">${bloco('Checklists', chk)}${bloco('Taxas das plataformas', taxas, linkAcao('Mudar', 'taxas'))}</div>`
+    + bloco(areaV() ? 'Imóveis de temporada' : 'Imóveis', imoveis, linkAcao('Adicionar', 'novo-imovel'), 'parte-imoveis')
+    + `<div class="duas">${bloco('Preços por época', epocasHtml, linkAcao('Adicionar', 'nova-epoca'), 'parte-epocas')}${bloco('Mensagens prontas', msgs, linkAcao('Adicionar', 'novo-modelo'), 'parte-mensagens')}</div>`
+    + `<div class="duas">${bloco('Checklists', chk)}${bloco('Taxas das plataformas', taxas, linkAcao('Mudar', 'taxas'), 'parte-taxas')}</div>`
     + blocoNuvem()
     + blocoCalendarios()
     + (!S.exemplo && liberado() ? bloco('Sua liberação', `${blocoLiberacao()}${blocoAssinatura()}<p class="dica">${linkTermos('Termos e condições')}${aceitou() ? `, aceitos em ${dataBR(S.termos.em)}.` : ''}</p>`) : '')
     + blocoIndicacao()
     + bloco('Ajuda', `<p class="calmo">Ficou com dúvida? Veja o passo a passo de novo ou chame a gente no WhatsApp.</p><div class="botoes"><button class="btn btn-sec" type="button" data-a="tour">${ic('info')}Ver o tutorial</button><a class="btn btn-sec" href="${esc(whatsPix('Oi! Estou usando o Chave e preciso de ajuda.'))}" target="_blank" rel="noopener">${ic('balao')}Chamar no WhatsApp</a></div>`)
-    + bloco('Você', `<ul class="lista"><li><button class="item" type="button" data-a="perfil"><span class="item-ic">${ic('usuario')}</span><span class="item-txt"><span class="item-t">${esc(S.perfil.nome || 'Sem nome')}</span><span class="item-s">${S.perfil.pix ? `Pix: ${esc(S.perfil.pix)}` : 'Sem chave Pix'} · tema ${temas[S.perfil.tema] || temas.sistema}</span></span>${ic('dir', 'seta')}</button></li></ul>`)
+    + bloco('Você', `<ul class="lista"><li><button class="item" type="button" data-a="perfil"><span class="item-ic">${ic('usuario')}</span><span class="item-txt"><span class="item-t">${esc(S.perfil.nome || 'Sem nome')}</span><span class="item-s">${S.perfil.pix ? `Pix: ${esc(S.perfil.pix)}` : 'Sem chave Pix'}</span></span>${ic('dir', 'seta')}</button></li></ul>`)
     + bloco('Seus dados', `<p class="calmo">${nuvem ? 'Fica guardado neste aparelho e, cifrado, na sua conta. Um backup de vez em quando não faz mal: é um arquivo que fica com você.' : 'Tudo fica guardado neste aparelho. Baixe um backup de vez em quando: se trocar de celular ou limpar o navegador, é ele que traz tudo de volta.'}</p>
       <div class="botoes"><button class="btn btn-sec" type="button" data-a="backup">${ic('baixar')}Baixar backup</button><label class="btn btn-sec">${ic('subir')}Restaurar backup<input type="file" id="arq-backup" accept=".json,application/json" hidden></label></div>
       <div class="botoes">${S.exemplo || nuvem ? '' : '<button class="btn-mini" type="button" data-a="carregar-exemplo">Ver com o exemplo</button>'}${S.exemplo ? '<button class="btn-mini" type="button" data-a="comecar-zero">Começar o meu painel</button>' : '<button class="btn-mini perigo" type="button" data-a="comecar-zero">Apagar tudo e começar do zero</button>'}</div>`)
@@ -2528,10 +2599,11 @@ function asOuvir() {
 const asParar = m => { if (!asRec) return; asRec._modo(m); try { asRec.stop(); } catch (e) { asRec = null; asOuveLiga(false); } };
 const VIEWS = { inicio: viewInicio, calendario: viewCalendario, reservas: viewReservas, assistente: viewAssistente, tarefas: viewTarefas, financeiro: viewFinanceiro, modelo3d: viewModelo3d, ajustes: viewAjustes };
 const FAB = { inicio: ['Nova reserva', 'nova-reserva'], calendario: ['Nova reserva', 'nova-reserva'], reservas: ['Nova reserva', 'nova-reserva'], tarefas: ['Nova tarefa', 'nova-tarefa'], financeiro: ['Anotar despesa', 'nova-despesa'] };
-function aplicarTema(t = S.perfil.tema) {
-  const r = document.documentElement;
-  if (t === 'claro') r.dataset.theme = 'light'; else if (t === 'escuro') r.dataset.theme = 'dark'; else delete r.dataset.theme;
-  try { localStorage.setItem(PREFIXO + 'tema', t || 'sistema'); } catch (e) { /* sem localStorage */ }
+/* Tema único claro (guia da marca, 24/12/2026): o painel não segue mais o modo escuro do aparelho. A Assistente continua
+   escura por dentro, de propósito. S.perfil.tema fica guardado como estava, mas não muda mais nada. */
+function aplicarTema() {
+  document.documentElement.dataset.theme = 'light';
+  try { localStorage.removeItem(PREFIXO + 'tema'); } catch (e) { /* sem localStorage */ }
 }
 /* ---------- liberação: pagamento por Pix ou cartão ----------
    O exemplo é livre. O painel de verdade abre depois do pagamento: a pessoa manda o
@@ -2679,6 +2751,7 @@ async function conferirLicenca() {
   if (k === chaveLic()) {
     LIC.k = k; LIC.ok = !!l; LIC.n = l ? l.n : 0; LIC.ate = l ? l.ate : '';
     if (l) lsGravar(K_LIC, JSON.stringify({ pid: S.pid, codigo: S.licenca }));
+    passeEscola();
   }
   return !!l;
 }
@@ -3238,6 +3311,7 @@ function render() {
   document.body.classList.toggle('sem-vendas', !vendasLigada());
   $$('.marca[data-a="ir"]').forEach(a => { a.dataset.aba = v ? 'v-inicio' : 'inicio'; a.setAttribute('href', v ? '#v-inicio' : '#inicio'); });
   $$('.nav-as').forEach(a => { a.hidden = false; }); // a página guardada de antes ainda traz a aba escondida
+  $$('[data-escola]').forEach(a => { if (a.getAttribute('href') !== linkEscola()) a.setAttribute('href', linkEscola()); });
   { const rot = { calendario: 'Agenda', financeiro: 'Dinheiro' }; $$('[data-nav]').forEach(a => { const n = rot[a.dataset.aba]; const s = n && a.querySelector('span'); if (s && s.textContent !== n) s.textContent = n; }); } // nomes curtos, para as 7 abas caberem no celular
   document.body.classList.toggle('as-tela', ui.aba === 'assistente' && !S.boasVindas && !precisaConta() && !travado());
   const inicial = S.perfil.nome.trim().charAt(0).toUpperCase();
@@ -3986,9 +4060,8 @@ function formTaxas() {
 function formPerfil() {
   folha('Você', `
     ${campo('Seu nome', `<input name="nome" maxlength="40" autocomplete="given-name" value="${esc(S.perfil.nome)}">`)}
-    <div class="linha2">${campo('Chave Pix', `<input name="pix" maxlength="80" placeholder="Vai na mensagem de cobrança" value="${esc(S.perfil.pix)}">`)}${campo('Seu WhatsApp', `<input name="fone" type="tel" inputmode="tel" maxlength="20" placeholder="(11) 90000-0000" value="${esc(S.perfil.fone || '')}">`, 'vai nas páginas do hóspede e da faxineira')}</div>
-    <fieldset class="campo"><legend>Aparência</legend><div class="chips">${radios('tema', [['sistema', 'Igual ao aparelho'], ['claro', 'Claro'], ['escuro', 'Escuro']], S.perfil.tema, 'chip')}</div></fieldset>`,
-  { enviar: fd => { mudar(() => { S.perfil.nome = String(fd.get('nome') || '').trim(); S.perfil.pix = String(fd.get('pix') || '').trim(); S.perfil.fone = String(fd.get('fone') || '').trim(); S.perfil.tema = fd.get('tema') || 'sistema'; }, 'Guardado', false); } });
+    <div class="linha2">${campo('Chave Pix', `<input name="pix" maxlength="80" placeholder="Vai na mensagem de cobrança" value="${esc(S.perfil.pix)}">`)}${campo('Seu WhatsApp', `<input name="fone" type="tel" inputmode="tel" maxlength="20" placeholder="(11) 90000-0000" value="${esc(S.perfil.fone || '')}">`, 'vai nas páginas do hóspede e da faxineira')}</div>`,
+  { enviar: fd => { mudar(() => { S.perfil.nome = String(fd.get('nome') || '').trim(); S.perfil.pix = String(fd.get('pix') || '').trim(); S.perfil.fone = String(fd.get('fone') || '').trim(); }, 'Guardado', false); } });
 }
 
 /* ---------- calendário do Airbnb e do Booking (.ics) ---------- */
@@ -5111,7 +5184,11 @@ document.addEventListener('scroll', e => { if (e.target.id === 'cal-rolo') ui.ca
 let ajusteTimer;
 window.addEventListener('resize', () => { clearTimeout(ajusteTimer); ajusteTimer = setTimeout(() => { if (ui.aba === 'calendario' && pronto && !S.boasVindas) ajustarCalendario(); }, 120); });
 window.addEventListener('afterprint', () => { $('#impressao').innerHTML = ''; });
-window.addEventListener('hashchange', () => { if (lerConvite() || lerLiberacao() || lerPago()) return; if (!S.boasVindas) irPara(abaDoEndereco()); });
+window.addEventListener('hashchange', () => { if (lerConvite() || lerLiberacao() || lerPago()) return; if (!S.boasVindas) { irPara(abaDoEndereco()); irParaParte(); } });
+// a escola (outra aba, ou a página de antes, no botão de voltar) gravou progresso: o painel leva para a conta
+window.addEventListener('storage', e => { if (e.key === K_ESCOLA) escolaMudou(); });
+window.addEventListener('pageshow', e => { if (e.persisted) escolaMudou(); });
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') escolaMudou(); });
 // voltou para o painel (da página de pagamento, por exemplo): confere na hora se o pagamento caiu
 document.addEventListener('visibilitychange', () => { if (!document.hidden && pronto && pedidoPendente()) { pg.vezes = 0; olharPedido(); } });
 document.addEventListener('keydown', e => {
@@ -5140,6 +5217,7 @@ if (document.fonts?.ready) document.fonts.ready.then(() => { if (ui.aba === 'cal
   if (pedida === 'exemplo' && S.boasVindas) { const tema = S.perfil.tema; S = exemplo(); S.boasVindas = false; S.perfil.tema = tema; }
   ui.aba = ABAS.includes(pedida) && (!pedida.startsWith('v-') || vendasLigada()) ? pedida : vendasLigada() && lsLer(K_AREA) === 'v' ? 'v-inicio' : 'inicio';
   await Promise.all([conferirArmazenamento(), carregarNuvem()]);
+  pegarEscola(); // voltou da escola: o progresso de lá entra antes de tudo
   pronto = true;
   if (!S.boasVindas) await salvar(); // regrava nas duas cópias (e testa se o navegador deixa)
   await conferirLicenca();
@@ -5147,6 +5225,7 @@ if (document.fonts?.ready) document.fonts.ready.then(() => { if (ui.aba === 'cal
   if (planoCasas(planoQ)) ui.casas = planoQ;
   if (/^[A-Za-z0-9]{6,10}$/.test(q.get('ind') || '')) lsGravar(K_IND, q.get('ind').toUpperCase()); // chegou pelo link de indicação de alguém
   render();
+  irParaParte(); // veio da Escola com #ajustes/epocas, por exemplo
   if (!nuvem) expirarPreReservas(); // uma pré-reserva pode ter vencido com o painel fechado (com conta, vence depois de sincronizar: iniciarNuvem)
   if (['criar', 'entrar', 'plano', 'email', 'ind'].some(k => q.has(k))) { for (const k of ['criar', 'entrar', 'plano', 'email', 'ind']) q.delete(k); history.replaceState(null, '', location.pathname + (q.toString() ? '?' + q : '') + location.hash); }
   if (!nuvem) conferirServidor().then(() => { // sem conta neste aparelho: a tela inicial precisa saber se o servidor entra por código

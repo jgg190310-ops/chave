@@ -10,7 +10,7 @@
   --surface-2: #ECE9E2;
   --ink: #191813;
   --ink-2: #5C594F;
-  --ink-3: #86837A;
+  --ink-3: #6B675E; /* guia da marca: o #86837A reprovava no contraste (3,4); este passa (5,0) */
   --line: #E5E1D8;
   --line-2: #D3CFC4;
   --on-ink: #F7F5F0;
@@ -1591,3 +1591,56 @@ body.as-tela .trilho { background: #0F0F0D; }
 @media (min-width: 920px) { .as-molde { inset: 4vh 18vw; } }
 html.as-escutando { overflow: hidden; }
 @media (prefers-reduced-motion: reduce) { .as-rg, .as-pts i, .as-tp i, .as-cur, .as-novo, .as-ia.as-novo > *, .as-ia.as-novo .as-anel circle:last-of-type, .as-esq i, .as-pensa { animation: none; } }
+
+/* ---------- Escola Chave: o curso de brinde de quem assina ----------
+   Guia da marca (24/12/2026): dentro do painel a Escola é clara (creme e latão), no jeito do cartão de curso,
+   com a etiqueta dourada "vale R$" (o chaveiro de hotel) e a pílula "De brinde" no menu. Ouro só como superfície
+   no claro (nunca texto); texto de destaque pequeno em latão escuro #80601A. */
+.nav-escola .nav-brinde { margin-left: auto; display: inline-flex; align-items: center; height: 22px; padding: 0 8px; border-radius: 999px; font: 600 .6rem/1 "JetBrains Mono", ui-monospace, monospace; letter-spacing: .1em; text-transform: uppercase; color: #80601A; background: rgba(154, 116, 32, .08); box-shadow: inset 0 0 0 1px rgba(154, 116, 32, .45); white-space: nowrap; }
+.topo-escola { margin: 0 10px 0 auto; display: inline-flex; align-items: center; gap: 6px; height: 38px; padding: 0 14px 0 11px; border-radius: 999px; background: var(--surface); color: var(--ink); text-decoration: none; font-weight: 600; font-size: .86rem; box-shadow: inset 0 0 0 1px rgba(154, 116, 32, .5); }
+.topo-escola .ic { width: 18px; height: 18px; color: var(--brass); }
+.modo-bv .topo-escola { display: none; }
+body.area-v .topo-escola { display: none; }
+
+.escola-cartao .ec { display: grid; grid-template-columns: minmax(220px, 300px) minmax(0, 1fr); border-radius: calc(var(--r) + 4px); overflow: hidden; background: var(--surface); border: 1px solid var(--line); color: var(--ink); text-decoration: none; box-shadow: 0 1px 2px rgba(25, 24, 19, .04), 0 16px 36px -28px rgba(25, 24, 19, .35); transition: box-shadow .2s, border-color .2s; }
+.escola-cartao .ec:hover { border-color: var(--line-2); box-shadow: 0 1px 2px rgba(25, 24, 19, .05), 0 22px 44px -26px rgba(25, 24, 19, .4); }
+.escola-cartao .ec:focus-visible { outline: 3px solid var(--brass); outline-offset: 3px; }
+.ec-img { position: relative; min-height: 100%; background: #CDBB99; }
+.ec-img img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; object-position: 45% 70%; display: block; }
+/* a etiqueta dourada "vale R$": placa de metal com o furo do chaveiro */
+.ec-etq { position: absolute; left: 16px; bottom: 16px; display: inline-flex; flex-direction: column; gap: 3px; padding: 9px 16px 10px 36px; border-radius: 12px 16px 16px 12px; background: linear-gradient(160deg, #FCEBB4 0%, #F5C96B 38%, #E3B252 70%, #C99A3C 100%); color: #1A1508; box-shadow: 0 1px 0 rgba(255, 255, 255, .5) inset, 0 10px 24px -8px rgba(26, 21, 8, .55); white-space: nowrap; }
+.ec-etq::before { content: ""; position: absolute; left: 13px; top: 50%; width: 11px; height: 11px; margin-top: -5.5px; border-radius: 50%; background: #2B2419; box-shadow: inset 0 2px 2px rgba(0, 0, 0, .6), 0 0 0 2px rgba(255, 255, 255, .35); }
+.ec-etq-i { font: 600 .6rem/1.1 "JetBrains Mono", ui-monospace, monospace; letter-spacing: .12em; text-transform: uppercase; opacity: .8; }
+.ec-etq-v { display: flex; align-items: baseline; gap: 5px; font: 600 .7rem/1 "JetBrains Mono", ui-monospace, monospace; letter-spacing: .06em; text-transform: uppercase; }
+.ec-etq-v b { font: 500 1.3rem/1 "Sora", var(--f-body); letter-spacing: -.03em; text-transform: none; }
+.ec-txt { display: grid; align-content: start; gap: 10px; padding: 24px 26px 22px; min-width: 0; }
+.ec-rot { display: inline-flex; align-items: center; gap: 10px; font: 500 .72rem/1 "JetBrains Mono", ui-monospace, monospace; letter-spacing: .14em; text-transform: uppercase; color: #80601A; }
+.ec-rot::before { content: ""; width: 24px; height: 1px; background: currentColor; opacity: .8; }
+.ec-t { font: 500 1.65rem/1.08 "Sora", var(--f-body); letter-spacing: -.03em; color: var(--ink); }
+.ec-d { font-size: .95rem; line-height: 1.5; color: var(--ink-2); max-width: 54ch; }
+.ec-tem { display: flex; flex-wrap: wrap; gap: 6px; }
+.ec-tem > span { display: inline-flex; align-items: baseline; gap: 4px; height: 28px; align-items: center; padding: 0 10px; border-radius: 999px; background: var(--surface-2); color: var(--ink-2); font-size: .8rem; }
+.ec-tem b { font: 500 .8rem/1 "JetBrains Mono", ui-monospace, monospace; color: var(--ink); }
+.ec-vale { font-size: .86rem; line-height: 1.45; color: var(--ink-2); }
+.ec-barra { display: block; height: 4px; border-radius: 4px; background: var(--surface-2); overflow: hidden; max-width: 360px; margin-top: 2px; }
+.ec-barra i { display: block; height: 100%; border-radius: 4px; background: var(--brass); }
+.ec-pe { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px 18px; margin-top: 4px; padding-top: 14px; border-top: 1px solid var(--line); }
+.ec-estado { font-size: .86rem; line-height: 1.35; color: var(--ink-2); }
+.ec-estado b { font: 500 .86rem/1 "JetBrains Mono", ui-monospace, monospace; color: var(--ink); letter-spacing: -.02em; }
+.ec-bt { display: inline-flex; align-items: center; gap: 8px; height: 44px; padding: 0 20px 0 16px; border-radius: 999px; background: var(--ink); color: var(--on-ink); font-weight: 600; font-size: .92rem; transition: transform .15s; }
+.ec-bt .ic { width: 14px; height: 14px; }
+.ec:active .ec-bt { transform: scale(.98); }
+@media (max-width: 640px) {
+  .escola-cartao .ec { grid-template-columns: minmax(0, 1fr); }
+  .ec-img { height: 170px; min-height: 0; }
+  .ec-img img { object-position: 50% 66%; }
+  .ec-txt { padding: 18px 18px 18px; gap: 9px; }
+  .ec-t { font-size: 1.45rem; }
+  .ec-pe { flex-direction: column; align-items: stretch; }
+  .ec-bt { justify-content: center; }
+}
+
+/* a parte que a Escola pediu (#ajustes/epocas): uma luz dourada por um instante */
+.parte-luz { animation: parte-luz 2.2s ease-out; }
+@keyframes parte-luz { 0%, 35% { box-shadow: 0 0 0 3px rgba(226, 189, 108, .9); } 100% { box-shadow: 0 0 0 3px rgba(226, 189, 108, 0); } }
+@media (prefers-reduced-motion: reduce) { .parte-luz { animation: none; box-shadow: 0 0 0 3px rgba(226, 189, 108, .9); } }

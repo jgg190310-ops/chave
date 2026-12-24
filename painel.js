@@ -1514,10 +1514,10 @@ function blocoResumo() {
   if (ia?.dia === t && ia.resumo && S.perfil.ia !== false) {
     const velho = ia.chave !== chaveFatos();
     return `<section class="resumo resumo-ia" aria-label="Resumo de hoje" aria-busy="${iaPedindo ? 'true' : 'false'}">
-      <div class="resumo-topo"><p class="rot"><img class="chavinha" src="${RAIZ_APP}chavinha.svg" alt="" width="28" height="28">Resumo da Chavinha · ${horaDe(ia.em)}</p>${infoServidor?.ia ? `<button class="btn-mini" type="button" data-a="ia-atualizar" ${iaPedindo ? 'disabled' : ''}>${iaPedindo ? 'Escrevendo…' : 'Atualizar'}</button>` : ''}</div>
+      <div class="resumo-topo"><p class="rot"><img class="chavinha" src="${RAIZ_APP}chavinha.svg" alt="" width="28" height="28">Resumo da Assistente · ${horaDe(ia.em)}</p>${infoServidor?.ia ? `<button class="btn-mini" type="button" data-a="ia-atualizar" ${iaPedindo ? 'disabled' : ''}>${iaPedindo ? 'Escrevendo…' : 'Atualizar'}</button>` : ''}</div>
       <p class="resumo-txt">${esc(ia.resumo)}</p>
       ${ia.dicas?.length ? `<ul class="resumo-dicas">${ia.dicas.map(x => `<li>${esc(x)}</li>`).join('')}</ul>` : ''}
-      <p class="resumo-nota">${velho ? 'Os números mudaram depois deste resumo. ' : ''}Escrito pela Chavinha (IA) com os números do painel. Confira antes de agir.</p>
+      <p class="resumo-nota">${velho ? 'Os números mudaram depois deste resumo. ' : ''}Escrito pela Assistente (IA) com os números do painel. Confira antes de agir.</p>
     </section>`;
   }
   const extra = iaPedindo ? `<p class="resumo-nota">${ic('brilho')}A IA está escrevendo o resumo de hoje…</p>` : iaErro && iaLigada() ? `<p class="resumo-nota">A IA não respondeu agora (${esc(iaErro)}). <button class="link" type="button" data-a="ia-atualizar">Tentar de novo</button></p>` : '';

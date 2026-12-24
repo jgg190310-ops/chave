@@ -2458,7 +2458,7 @@ function asCasas() {
 }
 const AS_PERGUNTAS = [[AS_I.carteira, 'Quanto vou receber este mês?', 'Quanto vou receber este mês?'], [AS_I.agenda, 'Qual casa está parada?', 'Qual casa está mais parada?'], [AS_I.chat, 'Responder um hóspede', 'Me ajuda a responder um hóspede']];
 function asRepouso() {
-  const h = new Date().getHours(), saud = h < 12 ? 'Bom dia' : h < 18 ? 'Boa tarde' : 'Boa noite', nome = String(S.perfil.nome || '').trim().split(/\s+/)[0] || '';
+  const saud = saudacao(), nome = String(S.perfil.nome || '').trim().split(/\s+/)[0] || '';
   const r = asEl('div', 'as-rep'); r.append(asEmbG(true));
   r.append(asEl('h2', 'as-sauda', `${saud}${nome ? ', ' + nome : ''}.`), asEl('p', 'as-sub', 'O que você precisa?'), asNumeros());
   const ph = asParaHoje(); if (ph) r.append(ph);
@@ -4407,6 +4407,10 @@ function verChaveRec(rk, nova = false) {
    guarda a chave. Depois vem o tutorial. Só numa conta que ainda está vazia: quem volta pelo mesmo link depois não vê de novo. */
 async function boasVindasAssinante() {
   if (S.exemplo || !nuvem || nuvem.pausa || S.perfil.tour || S.imoveis.length) return;
+  // quem criou a conta no /comecar e parou antes do cartão também chega com ?email=: sem liberação, não diz que a
+  // assinatura está ativa (a trava "Comece a usar o Chave" fica na tela para ele pôr o cartão)
+  try { await conferirLicenca(); } catch (e) { /* sem rede: decide pelo que já está no aparelho */ }
+  if (!liberado() || vencida()) { render(); return; }
   let rk = '';
   try { rk = await lerChaveRec(); } catch (e) { /* sem rede agora: a chave continua em Ajustes */ }
   if (dlg.open || tour) return; // a pessoa já abriu outra coisa enquanto a chave chegava
@@ -4590,7 +4594,7 @@ function formEntrarConta(pre = '') {
   const perguntar = S.imoveis.length > 0 && !S.exemplo && !S.boasVindas, email = limparEmail(pre);
   const assinou = !!email; // veio do "Abrir meu painel" da página de vendas, logo depois de assinar
   folhaConta('Entrar na sua conta', `
-    ${email ? '<p class="calmo">Tudo pronto. Entre com a senha que você acabou de criar.</p>' : ''}
+    ${email ? '<p class="calmo">Entre com a senha que você criou na página do Chave.</p>' : ''}
     ${campoEmail(email ? `value="${esc(email)}"` : 'autofocus')}
     ${campoSenha('Senha', 'senha', 'current-password').replace('<input ', email ? '<input autofocus ' : '<input ')}
     ${MOSTRAR_SENHA}

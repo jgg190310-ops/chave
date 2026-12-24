@@ -815,7 +815,8 @@ async function pedirAssistente(env, { pergunta, historico, fatos }) {
    Pergunta que não depende do dono (por exemplo, "faxina abate do imposto?") tem a mesma resposta para todo mundo.
    A primeira resposta fica guardada por 30 dias e as próximas saem daqui, sem chamar a IA e sem gastar pergunta do cliente.
    Só guarda quando: é a primeira pergunta da conversa, a própria IA marcou "generica", não houve busca, não há texto pronto
-   nem mapa, e nenhum nome, cidade ou texto dos dados do dono aparece na resposta. A chave leva a versão do conhecimento:
+   nem mapa, e nenhum nome, cidade ou texto dos dados do dono aparece na resposta. A versão guardada é pedida de novo
+   sem os dados do dono (uma chamada a mais, uma vez por pergunta a cada 30 dias), para o painel de uma conta nunca chegar às outras. A chave leva a versão do conhecimento:
    mudou o prompt, o conhecimento ou o modelo, as respostas antigas deixam de valer sozinhas. */
 const RESPOSTA_PRONTA_MS = 30 * 24 * 3600 * 1000;
 const normalizarPergunta = t => String(t || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9 ]+/g, ' ').replace(/\s+/g, ' ').trim();
@@ -1368,7 +1369,7 @@ async function cancelarAssinaturas(req, env) {
 }
 
 /* ---------- rotas ---------- */
-async function rota(req, env) {
+async function rota(req, env, ctx) {
   const url = new URL(req.url), p = url.pathname.replace(/\/+$/, '') || '/', m = req.method;
   if (m === 'OPTIONS') return new Response(null, { status: 204, headers: cors(req, env) });
 
@@ -1581,7 +1582,13 @@ async function rota(req, env) {
     if (!livre) throw new Falha(429, 'A Assistente chegou ao limite do dia no servidor. Amanhã volta.');
     const { _generica, ...resposta } = await pedirAssistente(env, { pergunta, historico, fatos });
     if (chavePronta && podeGuardar({ ...resposta, _generica }, fatos)) {
-      try { await instancia(env, chavePronta).guardarResposta(resposta, Date.now() + RESPOSTA_PRONTA_MS); } catch (e) { /* sem guardar, segue */ }
+      // A resposta que fica guardada para todo mundo sai de uma pergunta feita SEM os dados deste dono. Assim nada que uma conta
+      // escreva no painel (nem um texto plantado de propósito para a IA repetir) chega à resposta que as outras contas recebem.
+      const guardar = (async () => {
+        const { _generica: g, ...limpa } = await pedirAssistente(env, { pergunta, historico: [], fatos: {} });
+        if (podeGuardar({ ...limpa, _generica: g }, {})) await instancia(env, chavePronta).guardarResposta(limpa, Date.now() + RESPOSTA_PRONTA_MS);
+      })().catch(() => { /* sem guardar, segue */ });
+      if (ctx && typeof ctx.waitUntil === 'function') ctx.waitUntil(guardar); else await guardar;
     }
     return json(req, env, { ...resposta, restam: uso.restam });
   }
@@ -1774,8 +1781,8 @@ async function rota(req, env) {
 }
 
 export default {
-  async fetch(req, env) {
-    try { return await rota(req, env); }
+  async fetch(req, env, ctx) {
+    try { return await rota(req, env, ctx); }
     catch (e) {
       const status = e instanceof Falha ? e.status : 500;
       if (!(e instanceof Falha)) console.error(e);

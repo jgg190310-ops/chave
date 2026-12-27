@@ -709,7 +709,7 @@ function aplicarNoAparelho(alvo) {
    Assim uma escola parada há horas (aba esquecida, página guardada pelo botão de voltar) não apaga o que veio de outro
    aparelho depois. A escola só lê o painel: o nome do perfil, o exemplo e o código de liberação, que ela confere sozinha. */
 const K_ESCOLA = PREFIXO + 'escola', K_ESCOLA_PASSE = PREFIXO + 'escola:acesso', K_ESCOLA_SINC = PREFIXO + 'escola:sinc';
-const ESCOLA_AULAS = 39, ESCOLA_VALOR = 96.5;
+const ESCOLA_AULAS = 39, ESCOLA_FERRAMENTAS = 27, ESCOLA_VALOR = 96.5;
 let escolaVista = 0;
 function pegarEscola() { // a escola mudou o progresso neste aparelho: entra em S (e a nuvem leva para os outros)
   const k = lerJSON(lsLer(K_ESCOLA));
@@ -781,7 +781,7 @@ function cartaoEscola() {
     <span class="ec-txt"><span class="ec-rot">Seu curso de brinde</span>
       <span class="ec-t" id="ec-t">Escola Chave</span>
       <span class="ec-d">8 cursos para entender o mundo da casa de temporada e aplicar no mesmo dia: preço, anúncio, fotos, reserva direta, golpe, imposto e condomínio.</span>
-      <span class="ec-tem"><span><b>29</b> aulas</span><span><b>15</b> ferramentas</span><span>provas</span></span>
+      <span class="ec-tem"><span><b>${ESCOLA_AULAS}</b> aulas</span><span><b>${ESCOLA_FERRAMENTAS}</b> ferramentas</span><span>provas</span></span>
       <span class="ec-cert">${ic('selo')}Certificado com o seu nome</span>
       <span class="ec-vale">Vale R$&nbsp;${numP(ESCOLA_VALOR)} e vem de brinde ${amostra ? 'com a assinatura do Chave, inclusive nos 15 dias grátis' : 'com a sua assinatura'}.</span>
       ${!amostra && vale && comecou ? `<span class="ec-barra" role="img" aria-label="${feitas} de ${total} aulas feitas"><i style="width:${Math.max(2, feitas / total * 100).toFixed(1)}%"></i></span>` : ''}

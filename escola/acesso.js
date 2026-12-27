@@ -114,9 +114,20 @@ window.ACESSO = (() => {
     throw naoAbriu('O vídeo não abriu agora. Toque para tentar de novo, ou leia a transcrição logo abaixo.', r.status);
   }
   // o que o tocador recebe: o endereço (amostra) ou a função que pede um endereço novo ao servidor
-  /* os vídeos que já estão no servidor. Um vídeo novo entra aqui depois de subir para lá: até isso, a aula aparece como aula para ler */
-  const NO_SERVIDOR = ['abertura', '1-1', '2-1', '3-2', '4-2', '5-2', '6-2'], temVideo = id => NO_SERVIDOR.includes(id);
-  const video = id => (AMOSTRA_VIDEO.includes(id) ? `${servidor()}/escola/v/${id}.mp4` : () => pedeLink(id));
+  /* os vídeos que já estão no servidor. A lista vem de lá (GET /escola/lista, feita pelo servidor/sobe-videos.mjs): um vídeo que
+     sobe aparece aqui sozinho, sem mudar código. Sem resposta, vale a última lista deste aparelho. Os sete do começo já estavam
+     lá antes da lista; até o vídeo novo deles subir, a legenda e as perguntas são as do vídeo antigo (MIDIA_ANTIGA, em midia.js). */
+  const DO_COMECO = ['abertura', '1-1', '2-1', '3-2', '4-2', '5-2', '6-2'], K_VIDEOS = PREFIXO + 'escola:videos', NOVA = { ...(window.MIDIA || {}) };
+  let novos = json(lsLer(K_VIDEOS)); if (!ehObj(novos)) novos = {};
+  const temVideo = id => !!window.MIDIA[id] && (id in novos || DO_COMECO.includes(id));
+  const video = id => (AMOSTRA_VIDEO.includes(id) ? `${servidor()}/escola/v/${id}.mp4${novos[id] ? `?v=${novos[id]}` : ''}` : () => pedeLink(id));
+  const legendas = () => { const v = window.MIDIA_ANTIGA || {}; for (const id of Object.keys(v)) window.MIDIA[id] = id in novos ? NOVA[id] : v[id]; }; legendas();
+  /* pergunta uma vez, ao abrir, e espera pouco. Devolve true quando a lista mudou */
+  async function lista() {
+    const r = await prazo(fetch(servidor() + '/escola/lista'), 1200), d = await r.json();
+    if (!r.ok || !ehObj(d.videos) || mesmo(d.videos, novos)) return false;
+    novos = d.videos; lsGravar(K_VIDEOS, JSON.stringify(novos)); legendas(); return true;
+  }
 
   /* ---------- o progresso ----------
      A escola guarda em K o que tem e a versão do painel em que se baseou (base). O painel junta as duas coisas com o que
@@ -259,5 +270,5 @@ window.ACESSO = (() => {
     return true;
   }
 
-  return { LUGAR: 'painel', CONVITE, TESTE, PREFIXO, PAINEL, COMECAR, video, temVideo, hero, baixar, entrar, ler, antes, gravar, liga, confere, fotos, SO_AQUI, codigoVale, LIC_PUBS, mesclar, sinc: () => ultimoSinc };
+  return { LUGAR: 'painel', CONVITE, TESTE, PREFIXO, PAINEL, COMECAR, video, temVideo, lista, hero, baixar, entrar, ler, antes, gravar, liga, confere, fotos, SO_AQUI, codigoVale, LIC_PUBS, mesclar, sinc: () => ultimoSinc };
 })();

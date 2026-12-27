@@ -4,7 +4,8 @@
 (() => {
   const { cursos, fontes, semana, trilhas, ferramentas } = ESCOLA, { F: PECAS, PADRAO, util: U } = FER, { esc, num, mil, fmt, fmtN, plural, ic } = U;
   const $ = (s, e = document) => e.querySelector(s), $$ = (s, e = document) => [...e.querySelectorAll(s)], main = $('#conteudo'), CALMO = matchMedia('(prefers-reduced-motion: reduce)').matches;
-  const AULAS = []; cursos.forEach(c => c.aulas.forEach((a, i) => { a.c = c; a.i = i + 1; if (a.video && !ACESSO.temVideo(a.id)) a.video = false; AULAS.push(a); }));
+  const AULAS = []; cursos.forEach(c => c.aulas.forEach((a, i) => { a.c = c; a.i = i + 1; a.gravada = !!a.video; AULAS.push(a); }));
+  const dizVideo = () => AULAS.forEach(a => { a.video = a.gravada && ACESSO.temVideo(a.id); }); dizVideo(); // no painel, a aula só aparece em vídeo depois que o vídeo está no servidor
   const aula = id => AULAS.find(a => a.id === id), curso = id => cursos.find(c => c.id === id), seg = a => (a.video ? MIDIA[a.id].dur : a.min * 60), mm = s => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`, minutos = l => Math.round(l.reduce((s, a) => s + seg(a), 0) / 60), rot = a => a.id.replace('-', '.');
 
   const QTD = 5, MIN = 4; // cada prova sorteia 5 das 10 perguntas do curso. Com 4 certas, a pessoa passa
@@ -160,14 +161,16 @@
     },
     aula(a) {
       const c = a.c, px = c.aulas[a.i], ir = px ? `aula-${px.id}` : `prova-${c.id}`, faca = `<section class="faca"><h2>Para fazer na sua casa</h2><div class="trilho"><i></i></div><ul class="marca-l">${a.faca.map((x, i) => `<li><button type="button" role="checkbox" aria-checked="${!!E.tarefas[`${a.id}.${i}`]}" data-tarefa="${a.id}.${i}"><i>${ic('certo')}</i><span>${x}</span></button></li>`).join('')}</ul></section>`;
+      /* a ferramenta da aula: com vídeo, fica em "Faça agora", e o texto aponta para lá; sem vídeo, fica no lugar dela no texto (ou no fim, quando o texto não diz onde) */
+      const peca = a.fer ? `<div data-fer="${a.fer}"></div>` : '', noTexto = peca && a.corpo.includes(peca), corpo = !peca ? a.corpo : a.video ? a.corpo.replace(peca, `<p><button class="bt-texto" type="button" data-faca><span>Abrir em “Faça agora”</span>${ic('seta')}</button></p>`) : noTexto ? a.corpo : a.corpo + peca;
       return `<div class="pg"><div class="sala"><div><a class="migalha" href="#curso-${c.id}">${ic('esq')}${c.t}, aula ${a.i} de ${c.aulas.length}</a>
         ${a.video ? '<div class="tela-pl"></div>' : `<figure class="capa-a">${img(`aula/g-${a.id}.webp`, 1600, 900, '', 'decoding="async"')}<figcaption>${ic('livro')}Aula para ler, uns ${a.min} minutos</figcaption></figure>`}
         <header class="au-t"><h1>${a.t}</h1><p>${a.d}</p></header>
         ${a.av && !(window.MIDIA[a.id] || {}).novo ? `<p class="nota av"><span>${a.av}</span></p>` : ''}${a.video ? `<div class="abas" role="tablist" aria-label="Partes da aula">${[['faca', 'Faça agora'], ['resumo', 'Resumo'], ['fala', 'Transcrição']].map(([k, t], i) => `<button type="button" role="tab" id="aba-${k}" aria-controls="pa-${k}" aria-selected="${!i}" tabindex="${i ? -1 : 0}" data-aba="${k}">${t}</button>`).join('')}</div>
           <div id="pa-faca" role="tabpanel" aria-labelledby="aba-faca"><div data-fer="${a.fer}"></div>${faca}</div>
-          <div id="pa-resumo" role="tabpanel" aria-labelledby="aba-resumo" hidden><div class="texto">${a.corpo}</div></div>
+          <div id="pa-resumo" role="tabpanel" aria-labelledby="aba-resumo" hidden><div class="texto">${corpo}</div></div>
           <div id="pa-fala" role="tabpanel" aria-labelledby="aba-fala" hidden><p class="miudo" style="margin-bottom:12px">Transcrição é tudo o que o vídeo fala, por escrito. Toque numa frase para ir até ela.</p><div class="fala">${MIDIA[a.id].leg.map(([t, , , x]) => `<button type="button" data-vai="${t}"><time>${mm(t)}</time><span>${esc(x)}</span></button>`).join('')}</div></div>`
-          : `<div class="texto" style="margin-top:28px">${a.corpo}${a.fer ? `<div data-fer="${a.fer}"></div>` : ''}</div>${faca}`}${a.mais ? `<div class="texto mais-a">${a.mais}</div>` : ''}${a.id === '6-1' ? convite('Faça junto com a aula') : ''}
+          : `<div class="texto" style="margin-top:28px">${corpo}</div>${faca}`}${a.mais ? `<div class="texto mais-a">${a.mais}</div>` : ''}${a.id === '6-1' ? convite('Faça junto com a aula') : ''}
         <div class="fim-a"><a class="prox" href="#${ir}" data-fiz="${a.id}">${px ? thumb(px) : figura('pv', c, { p: 1 })}<div>${px ? `Aula ${rot(px)}` : `${QTD} perguntas`}<h3>${px ? px.t : `Prova: ${c.t}`}</h3></div><span class="bt bt-forte"><span>${px ? 'Próxima aula' : 'Fazer a prova'}</span>${ic('seta')}</span></a><p class="miudo"><span></span> <button class="bt-texto" type="button" data-conclui="${a.id}"></button></p></div></div>
         <aside class="sala-l" aria-label="Aulas do curso"><header><a href="#curso-${c.id}">${c.t}</a><div class="barra"><i style="width:${nf(c) / c.aulas.length * 100}%"></i></div><small>${nf(c)} de ${c.aulas.length} aulas feitas</small></header><div>${c.aulas.map(x => `<a class="pi" href="#aula-${x.id}" ${x === a ? 'aria-current="page"' : ''}>${thumb(x, { p: 1 })}<span><b>${x.t}</b>${x.video ? `Vídeo, ${mm(seg(x))}` : `${x.min} min`}</span></a>`).join('')}<a class="pi" href="#prova-${c.id}">${figura('pv', c, { p: 1 })}<span><b>Prova e certificado</b>${QTD} perguntas</span></a></div></aside></div>${rodape()}</div>`;
     },
@@ -359,7 +362,7 @@
 
   /* ---------- procurar ---------- */
   const semTag = s => String(s || '').replace(/<[^>]+>/g, ' '), ico = i => `<span class="ico">${ic(i)}</span>`;
-  const INDICE = [
+  const INDICE = () => [
     ...AULAS.map(a => ({ id: `a${a.id}`, h: `#aula-${a.id}`, t: a.t, r: `${rot(a)} ${a.t}`, d: a.c.t + (a.video ? ', com vídeo' : ''), i: () => thumb(a, { p: 1 }), k: `${a.busca} ${a.d}`, b: `${semTag(a.corpo)} ${a.faca.join(' ')} ${a.video ? MIDIA[a.id].leg.map(x => x[3]).join(' ') : ''}` })),
     ...ferramentas.map(([k, , t, d, i]) => ({ id: `f${k}`, h: `#fer-${k}`, t, d: `Ferramenta. ${d}`, i: () => ico(i), k: 'ferramenta calculadora' })),
     ...DADOS.PEDIDOS.map(n => ({ id: `p${n}`, h: '#fer-dificil', p: n, t: `“${DADOS.pedido(base(), n).q}”`, d: 'Resposta pronta para copiar, em dois tons', i: () => ico('balao2'), k: 'responder hóspede' })),
@@ -367,10 +370,10 @@
     { id: 'plano', h: '#progresso', t: 'O plano de 7 dias', d: 'Meia hora por dia, com as aulas de cada dia', i: () => ico('prog'), k: 'começar semana' },
     { id: 'certs', h: '#progresso', t: 'Provas e certificados', d: 'O que já saiu e o que falta', i: () => ico('selo'), k: 'nota diploma' },
     { id: 'letra', t: 'Letra maior', d: 'Aumenta o texto da Escola neste aparelho', i: () => ico('aa'), k: 'tamanho enxergar' },
-  ], acha = BUSCA.cria(INDICE), PROCURADOS = ['a1-1', 'a2-1', 'a5-2', 'fmensagens', 'fminimo', 'a6-2'];
+  ], PROCURADOS = ['a1-1', 'a2-1', 'a5-2', 'fmensagens', 'fminimo', 'a6-2']; let naBusca = INDICE(), acha = BUSCA.cria(naBusca); // refeito quando a lista de vídeos do servidor muda
   const achado = x => `<${x.h ? `a href="${x.h}"${x.p == null ? '' : ` data-pedido="${x.p}"`}` : 'button type="button" data-letra'}>${x.i()}<span><b>${x.r || x.t}</b>${x.d}</span></${x.h ? 'a' : 'button'}>`;
   const procura = () => {
-    const v = $('#busca-in').value, limpo = BUSCA.limpo(v), { l, achou } = limpo ? acha(v) : { l: [], achou: false }, mais = PROCURADOS.map(id => INDICE.find(x => x.id === id));
+    const v = $('#busca-in').value, limpo = BUSCA.limpo(v), { l, achou } = limpo ? acha(v) : { l: [], achou: false }, mais = PROCURADOS.map(id => naBusca.find(x => x.id === id));
     $('#busca-r').innerHTML = !limpo ? `<p>Mais procurados</p>${mais.map(achado).join('')}` : achou ? l.slice(0, 12).map(achado).join('') : `<p>Não achei “${esc(v.trim())}”. ${l.length ? 'Uma destas pode ajudar:' : 'Estas são as mais procuradas:'}</p>${[...l, ...mais.filter(x => !l.includes(x))].slice(0, Math.max(5, l.length)).map(achado).join('')}`;
     $('#busca-r').scrollTop = 0;
   };
@@ -451,7 +454,9 @@
   /* antes de saber quem é (o painel fica no IndexedDB), a moldura da página já aparece: nada de tela preta */
   main.innerHTML = '<div class="espera-pg" aria-busy="true" aria-label="Abrindo a Escola Chave"><i></i><i></i><i></i></div>';
   const inicia = async () => {
+    const lista = ACESSO.lista ? ACESSO.lista().catch(() => false) : false; // os vídeos que o servidor já tem
     try { A = await ACESSO.entrar(); } catch (e) { /* fica a tela do brinde */ }
+    if (await lista) { dizVideo(); naBusca = INDICE(); acha = BUSCA.cria(naBusca); }
     const g = ACESSO.ler(A.modo, A.painelE, A.pid); junta(E, g.ap); junta(E, novo(g.E)); if (g.mais) junta(E, novo(g.mais)); (g.ex || []).forEach(n => exemplos.add(n));
     F = await ACESSO.fotos.ler(); arruma();
     document.body.dataset.modo = A.modo; $$('[data-painel]').forEach(l => { l.href = PAINEL; });

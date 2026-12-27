@@ -42,6 +42,7 @@
  *   POST   /assinar                  { pid, plano, licenca, volta }  →  { assinatura, url }: renovação sozinha no cartão
  *   GET    /assinatura?id=ID         →  { situacao: 'aberta' | 'ativa' | 'pausada' | 'cancelada', proxima, ate, codigo }
  *   POST   /assinatura/cancelar      { id, pid }  →  { ok, canceladas }: a conta vai ser apagada, a renovação no cartão para
+ *   POST   /cofre/:id/medida         { contato, contagens, uso, origem }   header x-cofre-auth: o que o dashboard interno conta (nada de hóspede)
  *   POST   /escola/link              { id }   headers x-painel e x-licenca  →  { caminho, validade }: endereço assinado de um vídeo da escola
  *   GET    /escola/v/<id>.mp4?exp=&s=  o vídeo (Range e HEAD); a abertura e a aula 1.1 abrem sem exp e s (veja "os vídeos da Escola Chave")
  *
@@ -223,6 +224,7 @@ export class Cofre extends DurableObject {
     const s = await this._situacao(auth, ap);
     return s === 'ok' ? { status: 200 } : recusa(s);
   }
+  async criadaEm() { return (await this.ctx.storage.get('criado')) || 0; }
   /* resposta pronta da Assistente: uma instância por pergunta genérica (a chave já traz a versão do conhecimento) */
   async lerResposta() {
     const r = await this.ctx.storage.get('resposta');
@@ -535,6 +537,24 @@ const admOk = x => x === undefined || x === '' || (typeof x === 'string' && /^a1
 const recOk = x => typeof x === 'string' && /^[gp]1\.[A-Za-z0-9+/=]{8,40}\.[A-Za-z0-9+/=]{16,2000}$/.test(x); // um texto cifrado do painel, pequeno
 const instancia = (env, nome) => env.COFRES.get(env.COFRES.idFromName(nome));
 const MUITAS = 'Muitas tentativas com a senha errada. Espere 15 minutos e tente de novo.';
+/* ---------- dashboard interno ----------
+   A coleta (dashboard/coleta) é outro servidor, ligado por service binding. Ela nunca segura quem está usando: o aviso vai
+   depois da resposta, e se ela falhar ou não existir, nada muda aqui. */
+function avisarColeta(env, ctx, metodo, ...dados) {
+  if (env.COLETA) ctx.waitUntil((async () => { try { await env.COLETA[metodo](...dados); } catch (e) { console.error('coleta:', metodo, String(e)); } })());
+}
+/* só passa o que o dashboard usa: contato, contagens e quais ferramentas foram abertas. Nome de casa, hóspede, valor e data não passam. */
+async function medidaLimpa(c, id) {
+  const s = (v, n) => String(v ?? '').trim().slice(0, n), n = v => (Number.isInteger(v) && v >= 0 ? Math.min(v, 100000) : null), o = v => (v && typeof v === 'object' && !Array.isArray(v) ? v : null);
+  const ct = o(c.contato), cg = o(c.contagens), og = o(c.origem), email = s(ct?.email, 120).toLowerCase();
+  return {
+    painel: s(c.painel, 8).toUpperCase(), login: c.login === true, interno: c.interno === true, ref: ehPedido(c.ref) ? c.ref : '',
+    ...(ct ? { contato: { nome: s(ct.nome, 80), whatsapp: s(ct.whatsapp, 20), email: emailOk(email) && (await idDaConta(email)) === id ? email : '' } } : {}), // o e-mail tem que ser o desta conta
+    ...(cg ? { contagens: { casas: n(cg.casas), calendarios: n(cg.calendarios), reservas: n(cg.reservas) } } : {}),
+    ...(og ? { origem: { utm_source: s(og.utm_source, 80), utm_medium: s(og.utm_medium, 80), utm_campaign: s(og.utm_campaign, 80), gclid: og.gclid === true, ind: og.ind === true, ref: s(og.ref, 100), app: s(og.app, 20) } } : {}),
+    ...(o(c.uso) ? { uso: Object.fromEntries(Object.entries(c.uso).slice(0, 12).filter(([k, v]) => /^[a-z0-9]{1,20}$/.test(k) && n(v)).map(([k, v]) => [k, n(v)])) } : {}),
+  };
+}
 const DESLIGADO = 'O pagamento automático ainda não foi ligado neste servidor.';
 const NAO_CONFERE = 'O código ou a senha desta conta não confere.';
 
@@ -1079,7 +1099,7 @@ const RECUSAS = [
   [/duplicated/, 'Este cartão acabou de ser usado. Espere um minuto e tente de novo.'],
   [/payer_email|email/, 'O Mercado Pago não aceitou este e-mail. Confira o e-mail e tente de novo.'],
 ];
-async function checkoutLP(req, env) {
+async function checkoutLP(req, env, ctx) {
   const c = await corpoJSON(req, 4096), pid = String(c.pid || '').toUpperCase(), email = String(c.email || '').trim().toLowerCase(), token = String(c.card_token_id || '');
   if (!ehPid(pid)) throw new Falha(400, 'Número do painel inválido.');
   if (!porCasas(env) || !assinaturaPara(env, pid)) throw new Falha(503, DESLIGADO);
@@ -1124,6 +1144,7 @@ async function checkoutLP(req, env) {
   await instancia(env, `painel:${pid}`).guardar({ codigo, n, ate, em: Date.now(), assinatura: id });
   if (!teste && dias > 0) await anotarGratis(env, email, pid);
   if (ind) await instancia(env, `indicacao:${ind}`).anotarIndicado(pid, 'teste');
+  if (!teste) avisarColeta(env, ctx, 'assinatura', { ref: id, email });
   return { assinatura: id, codigo, ate, dias, plano: c.plano, valor };
 }
 
@@ -1622,7 +1643,7 @@ async function rota(req, env, ctx) {
 
   if (p === '/checkout' && m === 'POST') {
     if (!env.MP_ACCESS_TOKEN) throw new Falha(503, DESLIGADO);
-    return json(req, env, await checkoutLP(req, env));
+    return json(req, env, await checkoutLP(req, env, ctx));
   }
 
   if (p === '/assinar' && m === 'POST') {
@@ -1652,6 +1673,7 @@ async function rota(req, env, ctx) {
     if (!(await instancia(env, 'geral').contar(`avisos:${hoje()}`, 3000))) return new Response('ok'); // teto: cada aviso vira uma consulta ao Mercado Pago
     let corpo = {}; try { corpo = JSON.parse((await lerTexto(req, 8192)) || '{}'); } catch (e) { /* aviso antigo vem só no endereço */ }
     const tipo = corpo.type || url.searchParams.get('type') || url.searchParams.get('topic') || '';
+    if (/^(payment|subscription_|topic_chargebacks)/.test(tipo)) avisarColeta(env, ctx, 'conferir'); // recusa, estorno e cancelamento chegam ao dashboard sem esperar a meia hora
     const idPag = String(corpo.data?.id || url.searchParams.get('data.id') || (url.searchParams.get('topic') === 'payment' ? url.searchParams.get('id') : '') || '');
     if (tipo === 'payment' && /^\d{1,20}$/.test(idPag)) {
       try { await fecharPedido(env, await mercadoPago(env, 'GET', `/v1/payments/${idPag}`)); }
@@ -1803,7 +1825,7 @@ async function rota(req, env, ctx) {
     return json(req, env, { ...resposta, restam: uso.restam });
   }
 
-  const cf = /^\/cofre\/([a-f0-9]{32})(\/agendas|\/senha|\/rec|\/publicos|\/respostas|\/foto|\/indicacao|\/avaliacao|\/mestre)?$/.exec(p);
+  const cf = /^\/cofre\/([a-f0-9]{32})(\/agendas|\/senha|\/rec|\/publicos|\/respostas|\/foto|\/indicacao|\/avaliacao|\/mestre|\/medida)?$/.exec(p);
   if (cf) {
     const id = cf[1], auth = req.headers.get('x-cofre-auth') || '', ap = req.headers.get('x-cofre-aparelho') || '';
     const cofre = instancia(env, `cofre:${id}`);
@@ -1941,6 +1963,21 @@ async function rota(req, env, ctx) {
       const painel = await instancia(env, `painel:${pid}`).campos();
       return json(req, env, { indicados: (i.indicados || []).map(x => ({ em: x.em, status: x.status })), ...(provou && painel.bonusEm && painel.codigo ? { bonus: { codigo: painel.codigo, ate: painel.ate, em: painel.bonusEm } } : {}) });
     }
+    if (cf[2] === '/medida') { // o que o dashboard interno conta desta conta (veja medidaLimpa). Sem a coleta ligada, não faz nada.
+      if (m !== 'POST') throw new Falha(405, 'Método não aceito.');
+      if (!env.COLETA) return json(req, env, { ok: true, ligada: false });
+      const c = await corpoJSON(req, 4096), r = await cofre.conferirConta(auth, ap);
+      recusou(r);
+      if (!(await instancia(env, `medida:${id}`).usarPorPainel('md', 150, 0)).ok) return json(req, env, { ok: true, ligada: true });
+      const md = await medidaLimpa(c, id);
+      md.criada = await cofre.criadaEm();
+      if (md.ref) { // a assinatura só é ligada à conta se for do painel dela; o plano no Mercado Pago ajuda a achar a que foi feita pela página dele
+        const a = await instancia(env, `assinatura:${md.ref}`).campos();
+        if (a.pid && a.pid === md.painel && !a.teste) md.planoMp = a.mpPlano || ''; else md.ref = '';
+      }
+      avisarColeta(env, ctx, 'medida', id, md);
+      return json(req, env, { ok: true, ligada: true });
+    }
     if (cf[2] === '/avaliacao') { // nota e comentário de quem usa, com a permissão (ou não) de mostrar na página
       if (m !== 'POST') throw new Falha(405, 'Método não aceito.');
       const c = await corpoJSON(req, 8192), nota = Math.round(Number(c.nota));
@@ -1981,9 +2018,14 @@ async function rota(req, env, ctx) {
       if (r.status === 403) throw new Falha(403, NAO_CONFERE);
       if (r.status === 429) throw new Falha(429, MUITAS);
       if (r.status === 409) return json(req, env, { conflito: true, versao: r.versao, dados: r.dados }, 409);
+      if (r.versao === 1 && !dados.startsWith('p1.teste.')) avisarColeta(env, ctx, 'medida', id, { cadastro: true }); // conta nova (a do teste-conta.mjs não conta)
       return json(req, env, { versao: r.versao });
     }
     if (m === 'DELETE') {
+      if (env.COLETA) { // o contato que está no dashboard sai junto. Primeiro ele: se falhar, nada foi apagado e a pessoa tenta de novo
+        recusou(await cofre.conferirConta(auth, ap));
+        try { await env.COLETA.apagarConta(id); } catch (e) { console.error('coleta: apagar', String(e)); throw new Falha(502, 'Não consegui apagar tudo agora. Nada foi apagado. Tente de novo em instantes.'); }
+      }
       const r = await cofre.apagar(auth, ap);
       if (r.status === 403) throw new Falha(403, NAO_CONFERE);
       if (r.status === 429) throw new Falha(429, MUITAS);

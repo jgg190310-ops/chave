@@ -1,0 +1,68 @@
+name: Dashboard interno
+
+# Coloca no ar o dashboard interno (banco, coleta e telas). Só roda à mão: Actions → "Dashboard interno" → Run workflow.
+# O passo a passo está em dashboard/LEIA-ME.md. Secrets e variáveis (Settings → Secrets and variables → Actions):
+#   secrets: CLOUDFLARE_API_TOKEN (o de sempre, com a permissão D1: Edit a mais), MP_ACCESS_TOKEN (o de sempre),
+#            EMAILS_AUTORIZADOS (quem entra) e CONTAS_IGNORADAS (contas de vocês e de teste), separados por vírgula
+#   variables: ACCESS_EQUIPE (https://NOME.cloudflareaccess.com) e ACCESS_PUBLICO (o AUD do aplicativo no Access)
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: dashboard
+  cancel-in-progress: false
+
+jobs:
+  publicar:
+    runs-on: ubuntu-latest
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN || secrets.CLOUDFARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+      MP_ACCESS_TOKEN: ${{ secrets.MP_ACCESS_TOKEN }}
+      EMAILS_AUTORIZADOS: ${{ secrets.EMAILS_AUTORIZADOS }}
+      CONTAS_IGNORADAS: ${{ secrets.CONTAS_IGNORADAS }}
+      ACCESS_EQUIPE: ${{ vars.ACCESS_EQUIPE }}
+      ACCESS_PUBLICO: ${{ vars.ACCESS_PUBLICO }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Instala as dependências
+        working-directory: servidor
+        run: npm ci --no-audit --no-fund
+      - name: Acha ou cria o banco
+        run: |
+          set -euo pipefail
+          W=servidor/node_modules/.bin/wrangler
+          acha() { $W d1 list --json | node -e 'let t="";process.stdin.on("data",d=>t+=d).on("end",()=>{const b=JSON.parse(t.slice(t.indexOf("["))).find(x=>x.name==="chave-dados");process.stdout.write(b?b.uuid:"")})'; }
+          ID=$(acha)
+          if [ -z "$ID" ]; then $W d1 create chave-dados; ID=$(acha); fi
+          [ -n "$ID" ] || { echo "::error::Não achei nem criei o banco. O token da Cloudflare tem a permissão D1: Edit?"; exit 1; }
+          sed -i "s/PREENCHIDO_NO_DEPLOY/$ID/" dashboard/coleta/wrangler.toml dashboard/site/wrangler.toml
+          $W d1 migrations apply chave-dados --remote -c dashboard/coleta/wrangler.toml
+      - name: Publica a coleta
+        run: |
+          set -euo pipefail
+          W=servidor/node_modules/.bin/wrangler; C=dashboard/coleta/wrangler.toml
+          $W deploy -c $C
+          for S in MP_ACCESS_TOKEN CONTAS_IGNORADAS; do
+            if [ -n "${!S}" ]; then printf '%s' "${!S}" | $W secret put "$S" -c $C; else echo "::warning::Falta o secret $S."; fi
+          done
+      - name: Publica as telas
+        run: |
+          set -euo pipefail
+          W=servidor/node_modules/.bin/wrangler; C=dashboard/site/wrangler.toml
+          $W deploy -c $C --var "EQUIPE:$ACCESS_EQUIPE" --var "PUBLICO:$ACCESS_PUBLICO"
+          if [ -n "$EMAILS_AUTORIZADOS" ]; then printf '%s' "$EMAILS_AUTORIZADOS" | $W secret put EMAILS_AUTORIZADOS -c $C; fi
+          if [ -z "$EMAILS_AUTORIZADOS" ] || [ -z "$ACCESS_EQUIPE" ] || [ -z "$ACCESS_PUBLICO" ]; then echo "::warning::Falta configurar o acesso (dashboard/LEIA-ME.md, passo 3). Até lá o dashboard não abre para ninguém."; fi
+      - name: Confere que está fechado para quem não entrou
+        run: |
+          sleep 8
+          S=$(curl -s -o /dev/null -w '%{http_code}' https://chave-dashboard.jgg190310.workers.dev/api/dados)
+          echo "Sem entrar: $S"
+          case "$S" in 302|401|403) ;; *) echo "::error::O dashboard respondeu $S para quem não entrou."; exit 1;; esac

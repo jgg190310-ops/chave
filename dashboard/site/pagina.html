@@ -1,0 +1,188 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex, nofollow">
+<meta name="theme-color" content="#0B0B0A">
+<title>Chave · Negócio</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,500&family=Inter+Tight:wght@400..700&display=swap">
+<style nonce="__NONCE__">
+:root{color-scheme:dark;--fundo:#0B0B0A;--sup:#141412;--sup2:#1E1D1A;--linha:rgba(255,248,230,.11);--creme:#F4F1EA;--t2:#B5B1A6;--t3:#969288;--ouro:#F5C96B;--marca:#C99A3C;--bom:#6CCB78;--mau:#FF8A80;--aviso:#FBB315;
+  --serif:"Fraunces","Iowan Old Style",Georgia,serif;--txt:"Inter Tight",system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+*{box-sizing:border-box}body{margin:0;background:var(--fundo);color:var(--creme);font:400 16px/1.5 var(--txt);-webkit-text-size-adjust:100%}
+.w{max-width:1180px;margin:0 auto;padding:20px max(18px,env(safe-area-inset-left)) 64px}
+h1,h2{font-family:var(--serif);font-weight:500;letter-spacing:-.01em;margin:0;text-wrap:balance}h1{font-size:30px;line-height:1.15}h2{font-size:21px;line-height:1.25}
+button,input,select{font:inherit;color:inherit}button{cursor:pointer}:focus-visible{outline:2px solid var(--ouro);outline-offset:2px}
+.topo{display:flex;align-items:center;gap:12px;margin-bottom:14px}.topo b{font:500 22px var(--serif);color:var(--ouro)}.topo span{margin-left:auto;color:var(--t3);font-size:13px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+nav{display:flex;gap:4px;overflow-x:auto;margin:0 -18px 18px;padding:0 18px;scrollbar-width:none;border-bottom:1px solid var(--linha)}nav::-webkit-scrollbar{display:none}
+nav button{flex:none;min-height:46px;padding:0 12px;background:none;border:0;border-bottom:2px solid transparent;color:var(--t2)}nav button[aria-current]{color:var(--creme);border-color:var(--ouro);font-weight:600}
+.filtros{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:18px}
+.filtros button,.bt,select,input{min-height:44px;padding:0 14px;border-radius:10px;border:1px solid var(--linha);background:var(--sup)}
+.filtros button[aria-pressed=true]{background:var(--ouro);border-color:var(--ouro);color:#1A1508;font-weight:600}
+.datas{display:flex;gap:8px;align-items:center;flex-wrap:wrap}.datas[hidden]{display:none}
+.alerta{display:flex;gap:10px;align-items:center;flex-wrap:wrap;padding:12px 14px;border-radius:12px;background:var(--sup2);margin-bottom:8px}.alerta i{font-style:normal;font-weight:700;color:var(--aviso)}.alerta.critico i{color:var(--mau)}.alerta span{flex:1 1 200px}
+.link{background:none;border:0;padding:0 4px;min-height:44px;color:var(--ouro);text-decoration:underline;text-underline-offset:4px}
+.cab{display:flex;flex-wrap:wrap;gap:12px;align-items:end;justify-content:space-between;margin:22px 0 16px}.cab p{margin:4px 0 0;color:var(--t2);max-width:62ch}
+.nums{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:1px;background:var(--linha);border:1px solid var(--linha);border-radius:14px;overflow:hidden}
+.num{background:var(--sup);padding:16px}.num small{display:block;color:var(--t2);font-size:14px;line-height:1.3}.num b{display:block;font-size:30px;line-height:1.2;font-weight:600;margin:4px 0 2px;overflow-wrap:anywhere}.num em{font-style:normal;font-size:13px;color:var(--t3);display:block;line-height:1.35}
+.num b.sem{font-size:18px;color:var(--t3);font-weight:400;padding:7px 0}.num.dest{grid-column:1/-1}.num.dest b{font-size:50px;line-height:1.1}
+.sobe{color:var(--bom)}.desce{color:var(--mau)}
+.bl{background:var(--sup);border-radius:14px;padding:18px;margin-top:14px;min-width:0}.bl>p{color:var(--t2);margin:6px 0 0;font-size:14px}.duas{display:grid;gap:14px;margin-top:14px}.duas .bl{margin:0}
+.barras{list-style:none;margin:14px 0 0;padding:0}.barras li{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:2px 12px;padding:7px 0}.barras .r{overflow-wrap:anywhere}.barras .v{font-variant-numeric:tabular-nums;font-weight:600;text-align:right}.barras .v small{font-weight:400;color:var(--t3)}
+.tr{grid-column:1/-1;height:8px;display:block;width:100%}.tr rect{fill:var(--marca)}
+.graf{position:relative;margin-top:14px}.graf svg{display:block;width:100%;height:210px}.graf .c{fill:var(--marca)}.graf rect.h{fill:transparent}.graf g:hover .c,.graf g:focus .c{fill:var(--ouro)}.graf g{outline:none}.graf line{stroke:var(--linha)}.graf text{fill:var(--t3);font:12px var(--txt)}
+.dica{position:absolute;top:0;transform:translateX(-50%);background:var(--sup2);border:1px solid var(--linha);border-radius:8px;padding:6px 10px;font-size:13px;pointer-events:none;white-space:nowrap}.dica[hidden]{display:none}
+.funil{list-style:none;padding:0;margin:0}.funil li{padding:14px 0;border-top:1px solid var(--linha)}.funil li:first-child{border:0}.funil .l{display:flex;justify-content:space-between;gap:12px;align-items:baseline}.funil .l b{font-size:24px;font-weight:600}.funil .l b.sem{font-size:16px;font-weight:400;color:var(--t3)}.funil small{color:var(--t2);display:block;margin-top:4px}.funil .maior small{color:var(--mau);font-weight:600}
+.rol{overflow-x:auto;margin-top:12px}table{border-collapse:collapse;width:100%;font-size:15px}th{font-weight:500;color:var(--t3);font-size:13px;text-align:left}th,td{padding:10px 14px 10px 0;border-bottom:1px solid var(--linha);vertical-align:top}td.n,th.n{text-align:right;font-variant-numeric:tabular-nums}td small{display:block;color:var(--t3);overflow-wrap:anywhere}
+.st{white-space:nowrap}.st::before{content:"● ";color:var(--t3)}.st.pagante::before,.st.approved::before{color:var(--bom)}.st.recusada::before,.st.rejected::before{color:var(--mau)}.st.teste::before,.st.aguardando::before{color:var(--aviso)}
+.marca{display:inline-block;margin-top:4px;padding:1px 8px;border-radius:6px;background:var(--sup2);color:var(--aviso);font-size:13px}
+.busca{display:grid;gap:8px;grid-template-columns:repeat(2,minmax(0,1fr))}.busca input{grid-column:1/-1}.busca select,.busca input{width:100%;min-width:0}
+.vazio{color:var(--t2);padding:26px 0;margin:0}.fontes{margin-top:28px;padding-top:14px;border-top:1px solid var(--linha);color:var(--t3);font-size:13px}.fontes span{display:inline-block;margin-right:18px}details{margin-top:10px}summary{cursor:pointer;color:var(--t2);min-height:44px;display:flex;align-items:center}
+@media(min-width:760px){.w{padding-top:28px}h1{font-size:38px}nav{margin:0 0 22px;padding:0}.nums{grid-template-columns:repeat(4,minmax(0,1fr))}.num{padding:20px}.num b{font-size:36px}.num.dest{grid-column:span 2}.num.dest b{font-size:58px}.duas{grid-template-columns:1fr 1fr}.busca{grid-template-columns:2fr repeat(4,1fr)}.busca input{grid-column:auto}}
+@media(max-width:759px){.num b.din{font-size:22px;padding:5px 0;white-space:nowrap}.num.dest b.din{font-size:46px;padding:0}.filtros{display:grid;grid-template-columns:repeat(5,auto);gap:6px}.filtros button{padding:0 6px;font-size:15px}.datas{grid-column:1/-1}.cli thead{position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden}.cli,.cli tbody{display:block}.cli tr{display:grid;grid-template-columns:1fr 1fr;gap:6px 12px;padding:14px 0;border-bottom:1px solid var(--linha)}.cli td{display:block;border:0;padding:0;text-align:left!important}.cli td::before{content:attr(data-r);display:block;color:var(--t3);font-size:12px}.cli td:first-child{grid-column:1/-1}.cli td:first-child::before{content:none}}
+</style>
+</head>
+<body>
+<div class="w">
+  <header class="topo"><b>Chave</b><span id="quem"></span></header>
+  <nav id="abas" aria-label="Telas"></nav>
+  <div class="filtros" id="filtros" role="group" aria-label="Período"></div>
+  <div id="alertas" role="status"></div>
+  <main id="v" tabindex="-1"><p class="vazio">Carregando os números…</p></main>
+  <footer class="fontes" id="fontes"></footer>
+</div>
+<script nonce="__NONCE__">
+(() => {
+const $ = s => document.querySelector(s), h = t => String(t ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const TELAS = [['geral', 'Visão geral'], ['funil', 'Funil'], ['site', 'Site'], ['clientes', 'Clientes'], ['uso', 'Uso do painel'], ['financeiro', 'Financeiro'], ['curso', 'Curso'], ['instagram', 'Instagram'], ['anuncios', 'Anúncios']];
+const ORIGEM = { instagram: 'Instagram', anuncio: 'Anúncio', olx: 'OLX', whatsapp: 'WhatsApp', google: 'Google', facebook: 'Facebook', indicacao: 'Indicação', direto: 'Direto', outros: 'Outros', '': 'Não identificada' };
+const SIT = { pagante: 'Pagante', teste: 'Em teste', aguardando: 'Aguardando a 1ª cobrança', recusada: 'Pagamento recusado', pausada: 'Pausada', cancelada: 'Cancelada', aberta: 'Não terminou de assinar', sem_assinatura: 'Sem assinatura' };
+const PAG = { approved: 'Aprovado', rejected: 'Recusado', refunded: 'Devolvido', charged_back: 'Contestado', pending: 'Pendente', in_process: 'Em análise', cancelled: 'Cancelado', authorized: 'Autorizado' };
+const FER = { inicio: 'Início', calendario: 'Calendário', reservas: 'Reservas', assistente: 'Assistente', tarefas: 'Tarefas', financeiro: 'Financeiro', modelo3d: 'Modelo 3D', ajustes: 'Ajustes', vendas: 'Compra e venda', escola: 'Escola' };
+const ETAPA = { abriu: 'Abriu o checkout', email_ok: 'Preencheu o e-mail', conta_ok: 'Criou a conta', cartao_visto: 'Viu o cartão', enviou: 'Enviou o cartão', recusado: 'Cartão recusado', assinou: 'Assinou' };
+const nf = new Intl.NumberFormat('pt-BR'), rf = new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' }), N = n => nf.format(n), R = n => rf.format(n);
+const br = d => (d ? d.split('-').reverse().join('/') : ''), curto = d => d.slice(8) + '/' + d.slice(5, 7), mais = (d, n) => new Date(Date.parse(d) + n * 864e5).toISOString().slice(0, 10);
+const hoje = () => new Date(Date.now() - 108e5).toISOString().slice(0, 10), pct = (a, b) => (b ? Math.round(a / b * 100) + '%' : '');
+const PER = { hoje: ['Hoje', () => [hoje(), hoje()]], d7: ['7 dias', () => [mais(hoje(), -6), hoje()]], d30: ['30 dias', () => [mais(hoje(), -29), hoje()]], mes: ['Mês', () => [hoje().slice(0, 8) + '01', hoje()]], livre: ['Período', () => livre] };
+let tela = TELAS.some(t => '#' + t[0] === location.hash) ? location.hash.slice(1) : 'geral', per = 'd7', livre = [mais(hoje(), -29), hoje()], D = null, erro = '', vez = 0, csv = null;
+const F = { q: '', plano: '', casas: '', origem: '', sit: '' };
+
+const SEM = '<p class="vazio">Sem dados ainda.</p>', cab = (t, p, temCsv) => `<div class="cab"><div><h1>${t}</h1>${p ? `<p>${p}</p>` : ''}</div>${temCsv ? '<button class="bt" data-csv>Exportar CSV</button>' : ''}</div>`;
+function num(rot, v, { din, menosMelhor, dest, nota } = {}) {
+  if (!v) return `<div class="num${dest ? ' dest' : ''}"><small>${rot}</small><b class="sem">Sem dados ainda</b></div>`;
+  const [a, b] = v, f = din ? R : N; let e = nota || '';
+  if (!e) { if (b == null) e = 'Sem período anterior para comparar'; else if (a === b) e = `Igual ao período anterior`;
+    else { const s = a > b, bom = menosMelhor ? !s : s; e = `<span class="${bom ? 'sobe' : 'desce'}">${s ? '▲' : '▼'} ${b ? Math.round(Math.abs(a - b) / b * 100) + '%' : f(Math.abs(a - b))}</span> antes: ${f(b)}`; } }
+  return `<div class="num${dest ? ' dest' : ''}"><small>${rot}</small><b${din ? ' class="din"' : ''}>${f(a)}</b><em>${e}</em></div>`;
+}
+function barras(l, { rot = k => k, val = x => N(x.n), n = x => x.n } = {}) {
+  if (!l || !l.length) return SEM; const m = Math.max(...l.map(n), 1);
+  return `<ul class="barras">${l.map(x => `<li><span class="r">${h(rot(x.k))}</span><span class="v">${val(x)}</span><svg class="tr" aria-hidden="true"><rect width="${Math.max(n(x) / m * 100, n(x) ? 1 : 0)}%" height="8" rx="4"/></svg></li>`).join('')}</ul>`;
+}
+function colunas(l, rotulo) { // uma série só: visitantes por dia
+  const W = Math.max(300, Math.min(1100, ($('#v').clientWidth || 340) - 36)), H = 210, B = 24, E = 34, m = Math.max(...l.map(x => x.n), 1), p = 10 ** Math.floor(Math.log10(m)), passo = [1, 2, 5, 10].map(k => k * p / 2).find(k => m / k <= 4 && k >= 1) || Math.ceil(m / 4), topo = Math.ceil(m / passo) * passo;
+  const y = v => 10 + (H - B - 10) * (1 - v / topo), banda = (W - E) / l.length, larg = Math.min(24, Math.max(1, banda - 2)), cada = Math.ceil(l.length / (W / 56));
+  let s = ''; for (let v = 0; v <= topo; v += passo) s += `<line x1="${E}" x2="${W}" y1="${y(v)}" y2="${y(v)}"/><text x="${E - 8}" y="${y(v) + 4}" text-anchor="end">${N(v)}</text>`;
+  l.forEach((x, i) => { const cx = E + banda * (i + .5), alt = y(0) - y(x.n), r = Math.min(4, alt, larg / 2);
+    s += `<g tabindex="0" role="img" aria-label="${curto(x.dia)}: ${N(x.n)} ${rotulo}" data-dica="${br(x.dia)}: ${N(x.n)} ${rotulo}" data-x="${cx / W * 100}"><rect class="h" x="${cx - banda / 2}" y="0" width="${banda}" height="${H - B}"/>${x.n ? `<path class="c" d="M${cx - larg / 2} ${y(0)}v${-(alt - r)}q0 ${-r} ${r} ${-r}h${larg - 2 * r}q${r} 0 ${r} ${r}v${alt - r}z"/>` : ''}</g>${i % cada === 0 ? `<text x="${cx}" y="${H - 6}" text-anchor="middle">${curto(x.dia)}</text>` : ''}`; });
+  return `<div class="graf"><svg viewBox="0 0 ${W} ${H}">${s}</svg><div class="dica" hidden></div></div>`;
+}
+const naoLigado = (t, p) => { csv = null; return cab(t, '') + `<div class="bl"><h2>Não conectado</h2><p>${p}</p></div>`; };
+
+const V = {
+  geral() {
+    const r = D.resumo, linhas = Object.entries({ visitantes: 'Visitantes', cadastros: 'Cadastros', ativos: 'Usuários ativos', testes: 'Testes em andamento', pagantes: 'Assinantes pagantes', mrr: 'Receita mensal recorrente', cancelamentos: 'Cancelamentos' });
+    csv = [['métrica', 'período', 'período anterior'], ...linhas.map(([k, t]) => [t, r[k] ? r[k][0] : 'sem dados', r[k] && r[k][1] != null ? r[k][1] : 'sem dados'])];
+    return cab('Visão geral', `De ${br(D.periodo.de)} a ${br(D.periodo.ate)}, comparado com ${br(D.periodo.ade)} a ${br(D.periodo.aate)}.`, 1)
+      + `<div class="nums">${num('Receita mensal recorrente', r.mrr, { din: 1, dest: 1 })}${num('Assinantes pagantes', r.pagantes)}${num('Testes em andamento', r.testes)}${num('Visitantes', r.visitantes)}${num('Cadastros', r.cadastros)}${num('Usuários ativos', r.ativos)}${num('Cancelamentos', r.cancelamentos, { menosMelhor: 1 })}</div>`
+      + `<div class="bl"><h2>O que cada número quer dizer</h2><p>Visitantes: pessoas diferentes a cada dia, somadas. Quem volta outro dia conta de novo. Ativos: contas que abriram alguma tela do painel. Pagantes: assinatura ativa com pelo menos uma mensalidade aprovada. Receita mensal: a soma da mensalidade dos pagantes.</p></div>`;
+  },
+  funil() {
+    const f = D.funil; let maior = -1, pior = 0;
+    f.forEach((x, i) => { const a = f[i - 1]; if (a && a.n && x.n != null) { const perda = a.n - x.n; if (perda / a.n > pior && x.n <= a.n) { pior = perda / a.n; maior = i; } } });
+    csv = [['etapa', 'quantidade', 'conversão da etapa anterior'], ...f.map((x, i) => [x.nome, x.n ?? x.falta ?? 'sem dados', i && f[i - 1].n && x.n != null ? pct(x.n, f[i - 1].n) : ''])];
+    const m = Math.max(...f.map(x => x.n || 0), 1);
+    return cab('Funil', 'Até o cadastro, são totais do período, não as mesmas pessoas. Do cadastro em diante, são as pessoas que se cadastraram no período. Quem ainda está nos 15 dias grátis não conta como pagante.', 1) + `<div class="bl"><ol class="funil">${f.map((x, i) => {
+      const a = f[i - 1], conv = a && a.n && x.n != null; let t = '';
+      if (conv) t = x.n > a.n ? 'Maior que a etapa anterior: os totais não são das mesmas pessoas.' : `${pct(x.n, a.n)} da etapa anterior${i === maior ? `. Maior perda: ${N(a.n - x.n)} ${a.totais && x.totais ? 'a menos' : a.n - x.n === 1 ? 'pessoa parou aqui' : 'pessoas pararam aqui'}.` : ''}`;
+      return `<li class="${i === maior ? 'maior' : ''}"><div class="l"><span>${x.nome}</span><b class="${x.n == null ? 'sem' : ''}">${x.n == null ? x.falta || 'sem dados ainda' : N(x.n)}</b></div>${x.n ? `<svg class="tr" aria-hidden="true"><rect width="${Math.max(x.n / m * 100, 1)}%" height="8" rx="4"/></svg>` : ''}${t ? `<small>${t}</small>` : ''}</li>`; }).join('')}</ol></div>`;
+  },
+  site() {
+    const s = D.site; if (!s) { csv = null; return cab('Site') + SEM; }
+    const mapa = new Map(s.dias.map(x => [x.dia, x])), dias = []; for (let d = D.desde.site > D.periodo.de ? D.desde.site : D.periodo.de, fim = D.periodo.ate > D.hoje ? D.hoje : D.periodo.ate; d <= fim; d = mais(d, 1)) dias.push({ dia: d, n: mapa.get(d)?.v || 0, s: mapa.get(d)?.s || 0, p: mapa.get(d)?.p || 0 });
+    csv = [['dia', 'visitantes', 'visitas', 'páginas vistas'], ...dias.map(x => [x.dia, x.n, x.s, x.p])];
+    const LUGAR = { hero: 'topo', oferta: 'oferta', preco: 'preço', fim: 'fim da página', barra: 'barra fixa', duvida: 'dúvidas', rodape: 'rodapé' }, bot = k => { const [t, ...r] = k.split('-'), l = r.join('-'); return `${t === 'assinar' ? 'Começar' : 'WhatsApp'}: ${LUGAR[l] || l.replace('plano-', 'plano ')}`; }, ck = Object.entries(ETAPA).map(([k, r]) => ({ k: r, n: s.checkout.find(x => x.k === k)?.n || 0 }));
+    return cab('Site', D.desde.site > D.periodo.de ? `Medindo desde ${br(D.desde.site)}.` : '', 1) + `<div class="bl"><h2>Visitantes por dia</h2>${dias.length ? colunas(dias, 'visitantes') : SEM}<details><summary>Ver em tabela</summary><div class="rol"><table><thead><tr><th>Dia</th><th class="n">Visitantes</th><th class="n">Visitas</th><th class="n">Páginas</th></tr></thead><tbody>${dias.map(x => `<tr><td>${br(x.dia)}</td><td class="n">${N(x.n)}</td><td class="n">${N(x.s)}</td><td class="n">${N(x.p)}</td></tr>`).join('')}</tbody></table></div></details></div>
+      <div class="duas"><div class="bl"><h2>De onde vieram</h2>${barras(s.origens, { rot: k => ORIGEM[k] || k })}</div><div class="bl"><h2>Botões tocados</h2>${barras(s.cliques.slice(0, 10), { rot: bot })}</div>
+      <div class="bl"><h2>Páginas</h2>${barras(s.paginas, { rot: k => ({ '/': 'Início', '/comecar/': 'Checkout', '/oferta/': 'Oferta', '/escola/': 'Escola', '/assistente/': 'Assistente', '/3d/': 'Modelo 3D', '/assinou/': 'Assinou' }[k] || k) })}</div><div class="bl"><h2>Etapas do checkout</h2>${s.checkout.length ? barras(ck) : SEM}</div>
+      <div class="bl"><h2>Cidades</h2>${barras(s.cidades, { rot: k => k || 'Não identificada' })}<p>Aproximada, pela rede da pessoa.</p></div><div class="bl"><h2>Celular ou computador</h2>${barras(s.aparelhos, { rot: k => (k === 'celular' ? 'Celular' : 'Computador') })}</div>
+      ${s.campanhas.length ? `<div class="bl"><h2>Campanhas</h2>${barras(s.campanhas)}</div>` : ''}</div>`;
+  },
+  clientes() {
+    const l = D.clientes; if (!l) { csv = null; return cab('Clientes') + SEM; }
+    const planos = [...new Set(l.map(c => c.plano).filter(Boolean))], ors = [...new Set(l.map(c => c.origem))], sts = [...new Set(l.map(c => c.situacao).filter(Boolean))];
+    const op = (n, t, os, r = x => x) => `<select data-f="${n}" aria-label="${t}"><option value="">${t}</option>${os.map(o => `<option value="${h(o || '-')}"${F[n] === (o || '-') ? ' selected' : ''}>${h(r(o))}</option>`).join('')}</select>`;
+    return cab('Clientes', 'Quem ainda não aceitou os termos novos aparece sem nome e sem contato.', 1) + `<div class="busca"><input type="search" data-f="q" placeholder="Nome, e-mail ou WhatsApp" aria-label="Buscar" value="${h(F.q)}">${op('plano', 'Plano', planos)}${op('casas', 'Casas', ['0', '1', '2 a 5', '6 a 10', 'Mais de 10'], x => (x === '0' ? 'Nenhuma casa' : x === '1' ? '1 casa' : x + ' casas'))}${op('origem', 'Origem', ors, o => ORIGEM[o] || o)}${op('sit', 'Situação', [...sts, 'parado', 'acabando'], s => ({ parado: 'Sem entrar há 7 dias', acabando: 'Teste acabando' }[s] || SIT[s] || s))}</div><div id="lista"></div>`;
+  },
+  uso() {
+    const u = D.uso; if (!u) { csv = null; return cab('Uso do painel') + SEM; }
+    const todas = Object.keys(FER).filter(k => k !== 'escola').map(k => u.find(x => x.k === k) || { k, n: 0, contas: 0 }).sort((a, b) => b.contas - a.contas || b.n - a.n);
+    csv = [['ferramenta', 'contas', 'vezes aberta'], ...todas.map(x => [FER[x.k], x.contas, x.n])];
+    return cab('Uso do painel', 'Da mais usada para a menos usada, pelo número de contas que abriram cada uma no período.', 1) + `<div class="bl">${barras(todas, { rot: k => FER[k], n: x => x.contas, val: x => `${N(x.contas)} ${x.contas === 1 ? 'conta' : 'contas'} <small>· ${N(x.n)} ${x.n === 1 ? 'vez' : 'vezes'}</small>` })}</div>`;
+  },
+  financeiro() {
+    const f = D.financeiro; if (!f) { csv = null; return cab('Financeiro') + SEM; }
+    csv = [['dia', 'cliente', 'plano', 'valor', 'devolvido', 'situação', 'motivo'], ...f.pagamentos.map(p => [p.dia, p.quem, p.plano, p.valor, p.devolvido, PAG[p.situacao] || p.situacao, p.motivo])];
+    return cab('Financeiro', 'Valores cobrados no Mercado Pago, antes das taxas dele.', 1) + `<div class="nums">${num('Recebido', f.recebido, { din: 1, dest: 1 })}${num('Previsto nos próximos 30 dias', [f.previsto], { din: 1, nota: `${N(f.previstas)} ${f.previstas === 1 ? 'cobrança' : 'cobranças'}, se ninguém cancelar` })}${num('Recusado', f.recusado, { din: 1, menosMelhor: 1 })}${num('Cancelado, por mês', [f.cancelado], { din: 1, nota: 'Mensalidades de quem cancelou no período' })}${num('Devolvido', [f.devolvido], { din: 1, nota: 'Reembolsos no período' })}</div>
+      <div class="bl"><h2>Recebido por plano</h2>${barras(f.planos, { val: x => `${R(x.n)} <small>· ${N(x.assinantes)} ${x.assinantes === 1 ? 'assinante' : 'assinantes'}</small>` })}</div>
+      <div class="bl"><h2>Pagamentos</h2>${f.pagamentos.length ? `<table class="cli"><thead><tr><th>Cliente</th><th>Dia</th><th class="n">Valor</th><th>Situação</th></tr></thead><tbody>${f.pagamentos.map(p => `<tr><td>${h(p.quem)}<small>${h(p.plano)}</small></td><td data-r="Dia">${br(p.dia)}</td><td class="n" data-r="Valor">${R(p.valor)}</td><td data-r="Situação"><span class="st ${h(p.situacao)}">${h(PAG[p.situacao] || p.situacao)}</span></td></tr>`).join('')}</tbody></table>` : '<p class="vazio">Nenhum pagamento no período.</p>'}</div>`;
+  },
+  curso: () => { csv = null; return cab('Curso') + '<div class="bl"><h2>Sem dados ainda</h2><p>O curso é brinde da assinatura e não tem venda separada. O progresso dos alunos entra na última parte do projeto.</p></div>'; },
+  instagram: () => naoLigado('Instagram', 'Seguidores, alcance, visualizações e o ranking dos posts entram na próxima parte, quando a conta for autorizada na Meta.'),
+  anuncios: () => naoLigado('Anúncios', 'Gasto, cliques, custo por cadastro e custo por assinante entram na próxima parte, quando a conta de anúncios for autorizada na Meta.'),
+};
+const faixa = c => (c == null ? '' : c === 0 ? '0' : c === 1 ? '1' : c <= 5 ? '2 a 5' : c <= 10 ? '6 a 10' : 'Mais de 10');
+function lista() {
+  const cx = $('#lista'); if (!cx) return; const q = F.q.trim().toLowerCase(), qn = q.replace(/\D/g, '');
+  const l = D.clientes.filter(c => (!q || `${c.nome} ${c.email} ${c.painel}`.toLowerCase().includes(q) || (qn.length >= 4 && c.whatsapp.includes(qn))) && (!F.plano || c.plano === F.plano) && (!F.casas || faixa(c.casas) === F.casas) && (!F.origem || (c.origem || '-') === F.origem) && (!F.sit || (F.sit === 'parado' ? c.parado : F.sit === 'acabando' ? c.acabando : c.situacao === F.sit)));
+  csv = [['nome', 'e-mail', 'whatsapp', 'plano', 'casas', 'origem', 'cadastro', 'último acesso', 'situação', 'fim do teste', 'sem entrar há 7 dias'], ...l.map(c => [c.nome, c.email, c.whatsapp, c.plano, c.casas ?? '', ORIGEM[c.origem], c.cadastro, c.acesso, SIT[c.situacao] || '', c.fimTeste, c.parado ? 'sim' : ''])];
+  cx.innerHTML = `<p class="vazio">${l.length === 1 ? '1 cliente' : N(l.length) + ' clientes'}</p>` + (l.length ? `<table class="cli"><thead><tr><th>Cliente</th><th>Plano</th><th class="n">Casas</th><th>Origem</th><th>Cadastro</th><th>Último acesso</th><th>Situação</th></tr></thead><tbody>${l.slice(0, 500).map(c => `<tr><td>${h(c.nome || c.email || 'Sem contato ainda')}<small>${h([c.nome ? c.email : '', c.whatsapp].filter(Boolean).join(' · '))}</small></td><td data-r="Plano">${h(c.plano || 'Sem plano')}</td><td class="n" data-r="Casas">${c.casas == null ? 'Sem dados' : N(c.casas)}</td><td data-r="Origem">${h(ORIGEM[c.origem] || c.origem)}</td><td data-r="Cadastro">${br(c.cadastro) || 'Sem dados'}</td><td data-r="Último acesso">${br(c.acesso) || 'Sem dados'}${c.parado ? '<br><span class="marca">Sem entrar há 7 dias</span>' : ''}</td><td data-r="Situação"><span class="st ${h(c.situacao)}">${h(SIT[c.situacao] || 'Sem dados')}</span>${c.fimTeste ? `<small>até ${br(c.fimTeste)}</small>` : ''}${c.acabando ? '<span class="marca">Teste acabando</span>' : ''}</td></tr>`).join('')}</tbody></table>` : '');
+}
+function pinta() {
+  $('#abas').innerHTML = TELAS.map(([k, t]) => `<button data-t="${k}"${k === tela ? ' aria-current="page"' : ''}>${t}</button>`).join('');
+  $('#filtros').innerHTML = Object.entries(PER).map(([k, [t]]) => `<button data-p="${k}" aria-pressed="${k === per}">${t}</button>`).join('') + `<div class="datas"${per === 'livre' ? '' : ' hidden'}><input type="date" data-d="0" aria-label="De" value="${livre[0]}"> a <input type="date" data-d="1" aria-label="Até" value="${livre[1]}"></div>`;
+  $('#abas [aria-current]').scrollIntoView({ block: 'nearest', inline: 'center' });
+  if (erro) { $('#v').innerHTML = `<p class="vazio">${h(erro)}</p><button class="bt" data-de-novo>Tentar de novo</button>`; $('#alertas').innerHTML = ''; return; }
+  if (!D) return;
+  $('#quem').textContent = D.email;
+  $('#alertas').innerHTML = D.alertas.map(a => `<div class="alerta ${h(a.nivel)}"><i>${a.nivel === 'critico' ? 'Atenção' : 'Aviso'}</i><span>${h(a.texto)}</span>${a.tela ? `<button class="link" data-t="${h(a.tela)}" data-sit="${h(a.filtro || '')}">Ver</button>` : ''}</div>`).join('');
+  $('#v').innerHTML = V[tela](); if (tela === 'clientes') lista();
+  const hora = ms => (ms ? new Date(ms).toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }) : 'sem dados ainda');
+  $('#fontes').innerHTML = `Última atualização: <span>Site: ${hora(D.fontes.site)}</span><span>Painel: ${hora(D.fontes.painel)}</span><span>Mercado Pago: ${hora(D.fontes.mercadopago)}</span><span>Instagram: não conectado</span><span>Meta Ads: não conectado</span>`;
+}
+async function busca() {
+  const n = ++vez, [de, ate] = PER[per][1](); $('#v').setAttribute('aria-busy', 'true');
+  try { const r = await fetch(`/api/dados?de=${de}&ate=${ate}`, { cache: 'no-store' }), d = await r.json(); if (n !== vez) return; if (!r.ok) throw new Error(d.erro || 'O dashboard não respondeu.'); D = d; erro = ''; }
+  catch (e) { if (n !== vez) return; erro = e instanceof SyntaxError || e instanceof TypeError ? 'Não consegui carregar. Confira a internet ou entre de novo.' : e.message; }
+  $('#v').removeAttribute('aria-busy'); pinta();
+}
+function baixa() {
+  const cel = v => { let s = typeof v === 'number' ? String(v).replace('.', ',') : String(v ?? ''); if (/^[=+\-@\t\r]/.test(s) && typeof v !== 'number') s = "'" + s; return /[";\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
+  const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob(['\ufeff' + csv.map(l => l.map(cel).join(';')).join('\r\n')], { type: 'text/csv;charset=utf-8' })); a.download = `chave-${tela}-${D.periodo.de}-a-${D.periodo.ate}.csv`; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+}
+document.addEventListener('click', e => {
+  const b = e.target.closest('button'); if (!b) return;
+  if (b.dataset.t) { tela = b.dataset.t; if ('sit' in b.dataset) Object.assign(F, { q: '', plano: '', casas: '', origem: '', sit: b.dataset.sit }); history.replaceState(null, '', '#' + tela); pinta(); $('#v').focus({ preventScroll: true }); }
+  else if (b.dataset.p) { per = b.dataset.p; busca(); pinta(); } else if ('csv' in b.dataset && csv) baixa(); else if ('deNovo' in b.dataset) busca();
+});
+document.addEventListener('input', e => { const f = e.target.dataset.f; if (f) { F[f] = e.target.value; lista(); } });
+document.addEventListener('change', e => { const d = e.target.dataset.d; if (d !== undefined && e.target.value) { livre[d] = e.target.value; if (livre[0] > livre[1]) livre[1 - d] = livre[d]; busca(); } });
+const mostra = e => { const g = e.target.closest?.('g[data-dica]'), dc = $('.dica'); if (!dc) return; dc.hidden = !g; if (g) { dc.textContent = g.dataset.dica; dc.style.left = `clamp(90px, ${g.dataset.x}%, calc(100% - 90px))`; } };
+document.addEventListener('pointerover', mostra); document.addEventListener('focusin', mostra);
+let larg = innerWidth; addEventListener('resize', () => { if (tela === 'site' && Math.abs(innerWidth - larg) > 20) { larg = innerWidth; pinta(); } });
+busca(); setInterval(() => { if (document.visibilityState === 'visible' && !document.activeElement?.dataset?.f) busca(); }, 5 * 60e3);
+})();
+</script>
+</body>
+</html>

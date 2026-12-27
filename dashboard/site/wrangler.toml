@@ -1,0 +1,20 @@
+# O dashboard interno: só lê o banco e só abre para os e-mails autorizados (Cloudflare Access + conferência aqui dentro).
+name = "chave-dashboard"
+main = "worker.js"
+compatibility_date = "2025-09-01"
+preview_urls = false
+
+[vars]
+EQUIPE = ""        # https://NOME.cloudflareaccess.com
+PUBLICO = ""       # o "Application Audience (AUD) Tag" do Access
+# Secret: EMAILS_AUTORIZADOS (os dois e-mails, separados por vírgula). Sem os três, o dashboard não abre para ninguém.
+
+[[rules]]
+type = "Text"
+globs = ["**/*.html"]
+
+[[d1_databases]]
+binding = "DB"
+database_name = "chave-dados"
+database_id = "PREENCHIDO_NO_DEPLOY"
+migrations_dir = "../migracoes"

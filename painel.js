@@ -1315,9 +1315,9 @@ function blocoAvaliacao() {
   return `<section class="bloco aval" aria-label="Avaliação do Chave"><div class="bloco-topo"><h2>Como está sendo usar o Chave?</h2></div>
     <p class="calmo">Já faz um mês. Uma nota e uma frase ajudam a gente a melhorar, e podem ajudar outros donos a conhecer o painel.</p>
     <form class="aval-form" data-form="avaliacao" novalidate>
-      <div class="estrelas" role="radiogroup" aria-label="Nota de 1 a 5">${[1, 2, 3, 4, 5].map(n => `<label><input type="radio" name="nota" value="${n}" aria-label="${n} ${n === 1 ? 'estrela' : 'estrelas'}"><span>${ic('estrela')}</span></label>`).join('')}</div>
-      <label class="campo"><span>O que você diria para outro dono de casa de temporada?</span><textarea name="texto" rows="2" maxlength="600" placeholder="Opcional"></textarea></label>
-      <label class="marcar"><input type="checkbox" name="publicar" checked><span>Pode mostrar na página do Chave, com o meu primeiro nome${S.imoveis[0]?.cidade ? ` e a cidade (${esc(S.imoveis[0].cidade)})` : ''}</span></label>
+      <div class="estrelas" role="radiogroup" aria-label="Nota de 1 a 5">${[1, 2, 3, 4, 5].map(n => `<label><input type="radio" name="nota" data-rascunho value="${n}" aria-label="${n} ${n === 1 ? 'estrela' : 'estrelas'}"><span>${ic('estrela')}</span></label>`).join('')}</div>
+      <label class="campo"><span>O que você diria para outro dono de casa de temporada?</span><textarea name="texto" data-rascunho rows="2" maxlength="600" placeholder="Opcional"></textarea></label>
+      <label class="marcar"><input type="checkbox" name="publicar" data-rascunho checked><span>Pode mostrar na página do Chave, com o meu primeiro nome${S.imoveis[0]?.cidade ? ` e a cidade (${esc(S.imoveis[0].cidade)})` : ''}</span></label>
       <p class="dica erro" id="aval-erro" hidden>Escolha uma nota de 1 a 5.</p>
       <div class="botoes"><button class="btn" type="submit">Enviar</button><button class="btn btn-sec" type="button" data-a="aval-depois">Agora não</button></div>
     </form></section>`;
@@ -2210,8 +2210,8 @@ function viewTarefas() {
   ].filter(g => g[1].length);
   const feitas = doTipo.filter(x => x.feita).sort((a, b) => (b.feitaEm || '').localeCompare(a.feitaEm || '')).slice(0, 15);
   const form = `<form class="rapido" data-form="tarefa-rapida" autocomplete="off"><label class="sr" for="tar-rapida">Nova tarefa</label>
-    <input id="tar-rapida" name="titulo" maxlength="120" placeholder="${f === 'compra' ? 'Ex.: comprar lâmpadas' : f === 'manutencao' ? 'Ex.: consertar a torneira' : 'Anotar uma tarefa'}">
-    <select name="quando" aria-label="Quando"><option value="0">Hoje</option><option value="1">Amanhã</option><option value="">Sem data</option></select>
+    <input id="tar-rapida" name="titulo" data-rascunho maxlength="120" placeholder="${f === 'compra' ? 'Ex.: comprar lâmpadas' : f === 'manutencao' ? 'Ex.: consertar a torneira' : 'Anotar uma tarefa'}">
+    <select name="quando" data-rascunho aria-label="Quando"><option value="0">Hoje</option><option value="1">Amanhã</option><option value="">Sem data</option></select>
     <button class="btn" type="submit">Anotar</button></form>`;
   return cabeca('Tarefas', 'Limpeza, manutenção e compras de cada imóvel.')
     + `<div class="filtros"><div class="seg" role="tablist" aria-label="Tipo de tarefa">${tipos.map(([k, n]) => `<button type="button" role="tab" aria-selected="${f === k}" data-a="tar-tipo" data-tipo="${k}">${n}</button>`).join('')}</div></div>`
@@ -2444,7 +2444,7 @@ function viewAssistente() {
     <div class="as-centro">
       <div class="as-topo"><button class="as-circ as-so-cel" type="button" data-a="ir" data-aba="ajustes" aria-label="Ajustes">${AS_I.menu}</button><b>Assistente</b><button class="as-circ as-novab" type="button" data-a="as-nova" aria-label="Nova conversa">${AS_I.mais}<span>Nova conversa</span></button></div>
       <div class="as-corpo" id="as-corpo" aria-live="polite"></div>
-      <form class="as-barra" id="as-form" autocomplete="off"><label class="as-campo"><button class="as-mic" type="button" data-a="as-mic" aria-label="Falar a pergunta" ${asVozOk() ? '' : 'hidden'}>${AS_I.mic}</button><input id="as-in" type="text" maxlength="1000" enterkeyhint="send" placeholder="Pergunte ou fale…" aria-label="Sua pergunta"></label><button class="as-env" type="submit" aria-label="Enviar">${AS_I.seta}</button></form>
+      <form class="as-barra" id="as-form" autocomplete="off"><label class="as-campo"><button class="as-mic" type="button" data-a="as-mic" aria-label="Falar a pergunta" ${asVozOk() ? '' : 'hidden'}>${AS_I.mic}</button><input id="as-in" type="text" data-rascunho maxlength="1000" enterkeyhint="send" placeholder="Pergunte ou fale…" aria-label="Sua pergunta"></label><button class="as-env" type="submit" aria-label="Enviar">${AS_I.seta}</button></form>
     </div>
     <aside class="as-lado" id="as-lado" aria-label="Resumo de hoje"></aside></section>`;
 }
@@ -3415,7 +3415,9 @@ function render() {
   if (precisaConta()) { mostrarTrava(false); $('#v').innerHTML = avisoArmazenamento() + bannerTeste() + viewPrecisaConta(); fab.hidden = true; return; }
   if (!S.exemplo && LIC.k !== chaveLic()) { conferirLicenca().then(() => render()); return; } // confere em milissegundos e volta
   contarTela(ui.aba);
+  const devolver = guardarRascunho($('#v'), '[data-rascunho]');
   $('#v').innerHTML = (ui.aba === 'assistente' ? '' : avisoArmazenamento() + bannerTeste() + (S.exemplo ? bannerExemplo() : '')) + VIEWS[ui.aba]();
+  devolver();
   const f = ui.aba.startsWith('v-') ? CV.fabDe(ui.aba) : FAB[ui.aba];
   fab.hidden = !f || (!ui.aba.startsWith('v-') && !S.imoveis.length);
   if (f) { fab.setAttribute('aria-label', f[0]); $('#fab-txt').textContent = f[0]; fab.dataset.acao = f[1]; }
@@ -3472,11 +3474,37 @@ function acomodarToast() {
 /* Abre uma folha por cima de outra e, depois de salvar, volta para a primeira. */
 function abrirDentro(fn) { const volta = dlg.open ? folhaAtual : null; fn(); voltar = volta; }
 function erro(msg) { const e = $('.folha-erro', dlg); if (!e) return; e.textContent = msg; e.hidden = false; e.scrollIntoView({ block: 'nearest' }); }
-/* Reabre a folha que está na tela com os dados novos, sem perder a posição da rolagem. */
+/* A tela se redesenha sozinha (um calendário que chegou, outro aparelho que sincronizou, um link que foi publicado) e isso pode
+   acontecer com a pessoa no meio de um campo. Guarda o que ela já mexeu e ainda não salvou, com o cursor, e devolve depois do desenho. */
+function guardarRascunho(raiz, campos) {
+  const marca = c => /^(checkbox|radio)$/.test(c.type);
+  const lista = () => {
+    const vez = {};
+    return $$(campos, raiz).filter(c => (c.name || c.id) && !/^(file|hidden|submit|button)$/.test(c.type)).map(c => {
+      const k = (c.name || c.id) + (marca(c) ? '=' + c.value : '');
+      vez[k] = (vez[k] ?? -1) + 1;
+      return [k + '#' + vez[k], c];
+    });
+  };
+  const mexido = c => (marca(c) ? c.checked !== c.defaultChecked : c.tagName === 'SELECT' ? c.value !== ([...c.options].find(o => o.defaultSelected) || c.options[0])?.value : c.value !== c.defaultValue);
+  const antes = lista(), valores = antes.filter(([, c]) => mexido(c)).map(([k, c]) => [k, c.value, c.checked]);
+  const noCampo = antes.find(([, c]) => c === document.activeElement), cursor = noCampo ? [noCampo[0], noCampo[1].selectionStart, noCampo[1].selectionEnd] : null;
+  return () => {
+    if (!valores.length && !cursor) return;
+    const novos = new Map(lista());
+    for (const [k, v, marcado] of valores) { const c = novos.get(k); if (!c) continue; if (marca(c)) c.checked = marcado; else c.value = v; }
+    const c = cursor && novos.get(cursor[0]);
+    if (!c || c === document.activeElement) return;
+    c.focus({ preventScroll: true });
+    if (cursor[1] != null) { try { c.setSelectionRange(cursor[1], cursor[2]); } catch (e) { /* campo sem cursor de texto */ } }
+  };
+}
+/* Reabre a folha que está na tela com os dados novos, sem perder a posição da rolagem nem o que já foi digitado. */
 function refazerFolha() {
   if (!folhaAtual || !dlg.open) return;
-  const y = $('.folha-corpo', dlg)?.scrollTop || 0, abertos = $$('details[open]', dlg).map(d => d.dataset.k);
+  const y = $('.folha-corpo', dlg)?.scrollTop || 0, abertos = $$('details[open]', dlg).map(d => d.dataset.k), devolver = guardarRascunho(dlg, 'input,textarea,select');
   folhaAtual();
+  devolver();
   for (const d of $$('details', dlg)) if (abertos.includes(d.dataset.k)) d.open = true;
   const corpo = $('.folha-corpo', dlg); if (corpo) corpo.scrollTop = y;
 }
@@ -4762,6 +4790,7 @@ function verCalendarios(id) {
     const atual = imovelPor(id); if (!atual) return true;
     if ((atual.calendarios || []).some(c => c.url === u.url)) { erro('Esse calendário já está ligado.'); return false; }
     const canal = u.canal || 'outro', novo = { id: uid(), canal, url: u.url };
+    const cx = $('[name=url]', dlg); if (cx) { cx.value = ''; cx.blur(); } // ligado: o campo volta vazio para o próximo link
     mudar(() => { const x = imovelPor(id); x.calendarios = [...(x.calendarios || []), novo]; }, `Calendário do ${(CANAIS[canal] || CANAIS.outro).nome} ligado. Buscando as reservas…`, false);
     refazerFolha();
     atualizarCalendarios({ so: novo.id, avisar: true }).catch(() => {});
@@ -5258,6 +5287,7 @@ document.addEventListener('submit', e => {
   const fd = new FormData(f), titulo = String(fd.get('titulo') || '').trim(), q = fd.get('quando');
   if (!titulo) { f.querySelector('input').focus(); return; }
   const data = q === '' ? '' : addDias(hoje(), Number(q));
+  f.elements.titulo.value = ''; // anotada: o campo volta vazio para a próxima
   mudar(() => { S.tarefas.push({ id: uid(), titulo, tipo: ui.tarTipo || 'outro', imovel: S.imoveis.length === 1 ? S.imoveis[0].id : '', data, feita: false, feitaEm: null, reserva: '', quem: '', custo: 0, criada: hoje() }); }, data ? `Anotado para ${rotDia(data).toLowerCase()}` : 'Anotado, sem data', false);
   const novo = $('#tar-rapida'); if (novo) { novo.focus(); novo.form.elements.quando.value = q; }
 });

@@ -107,13 +107,16 @@ function feriados(y) {
 const feriado = d => feriados(Number(d.slice(0, 4)))[d] || '';
 function datasFortes(de, n = 6) {
   const out = [];
-  for (let i = 0, d = de; i < 400 && out.length < n; i++, d = addDias(d, 1)) {
+  // vai até achar a data seguinte à última: só assim a última já tem todos os dias dela (o Carnaval são dois)
+  for (let i = 0, d = de; i < 400 && out.length <= n; i++, d = addDias(d, 1)) {
     const f = feriado(d);
     if (f && !(out.length && out[out.length - 1].nome === f && difDias(d, out[out.length - 1].fim) <= 1)) out.push({ nome: f, data: d, fim: d });
     else if (f) out[out.length - 1].fim = d;
   }
-  return out;
+  return out.slice(0, n);
 }
+/* as noites que o painel sugere para cada data: a véspera, o dia e o dia seguinte. No Carnaval, de sexta a terça, que é quando a casa enche */
+const noitesFortes = f => (f.nome === 'Carnaval' ? [addDias(f.data, -3), f.fim] : [addDias(f.data, -1), addDias(f.fim, 1)]);
 
 /* ---------- ícones (traço, 24×24) ---------- */
 const IC = {
@@ -2315,7 +2318,7 @@ function viewAjustes() {
   const epocas = S.epocas.slice().sort((a, b) => a.inicio.localeCompare(b.inicio));
   const fortes = datasFortes(hoje(), 5);
   const epocasHtml = (epocas.length ? `<ul class="lista">${epocas.map(e => `<li><button class="item" type="button" data-a="editar-epoca" data-id="${e.id}"><span class="item-ic">${ic('estrela')}</span><span class="item-txt"><span class="item-t">${esc(e.nome)}</span><span class="item-s">${rotPeriodo(e.inicio, e.fim)} · ${e.imovel ? esc(nomeImovel(e.imovel)) : 'todos os imóveis'}</span></span><span class="item-v">${din0(e.diaria)}</span></button></li>`).join('')}</ul>` : `<p class="calmo">Sem preço especial: vale a diária padrão de cada imóvel.</p>`)
-    + `<p class="rot rot-solto">Próximas datas fortes</p><div class="fichas">${fortes.map(f => `<button type="button" class="ficha" data-a="nova-epoca" data-nome="${esc(f.nome)}" data-inicio="${addDias(f.data, -1)}" data-fim="${addDias(f.fim, 1)}">${esc(f.nome)} · ${rotData(f.data)}</button>`).join('')}</div>`;
+    + `<p class="rot rot-solto">Próximas datas fortes</p><div class="fichas">${fortes.map(f => `<button type="button" class="ficha" data-a="nova-epoca" data-nome="${esc(f.nome)}" data-inicio="${noitesFortes(f)[0]}" data-fim="${noitesFortes(f)[1]}">${esc(f.nome)} · ${rotData(f.data)}</button>`).join('')}</div>`;
   const msgs = `<ul class="lista">${S.mensagens.map(mg => `<li><button class="item" type="button" data-a="editar-modelo" data-id="${mg.id}"><span class="item-ic">${ic('balao')}</span><span class="item-txt"><span class="item-t">${esc(mg.nome)}</span><span class="item-s corta">${esc(mg.texto.split('\n')[0])}</span></span>${ic('dir', 'seta')}</button></li>`).join('')}</ul>`;
   const chk = `<ul class="lista">${[['entrada', 'Entrada do hóspede', 'entra'], ['saida', 'Saída do hóspede', 'sai']].map(([k, n, i]) => `<li><button class="item" type="button" data-a="checklist" data-lado="${k}"><span class="item-ic">${ic(i)}</span><span class="item-txt"><span class="item-t">${n}</span><span class="item-s">${plural(S.checklist[k].length, 'item', 'itens')}</span></span>${ic('dir', 'seta')}</button></li>`).join('')}</ul>`;
   const taxas = `<p class="calmo">${Object.entries(CANAIS).map(([k, c]) => `${c.nome} ${String(S.taxas[k] || 0).replace('.', ',')}%`).join(' · ')}. O painel usa esses números para sugerir a taxa de cada reserva. Confira com o que cada plataforma cobra de você.</p>`;

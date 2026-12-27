@@ -2001,13 +2001,13 @@ function viewBoasVindas() {
 
     <div class="bvt-palco">
       <p class="bvt-leg">O Início do painel, com dados de exemplo</p>
-      <figure class="intro-tela intro-tela-1"><img src="${RAIZ_APP}intro-inicio.jpg" width="624" height="1216" alt="A tela de início do painel: o resumo do dia, quanto entrou em reservas no mês, a meta, a ocupação e o lucro."></figure>
+      <figure class="intro-tela intro-tela-1"><img src="${RAIZ_APP}intro-inicio.jpg" width="780" height="1520" alt="A tela de início do painel: o resumo do dia, com quem entra e quanto já entrou no mês, e a lista do que pede atenção."></figure>
     </div>
 
     <div class="intro-bloco">
       <h2>Tudo o que a casa pede, num lugar só</h2>
       <ul class="intro-lista">
-        <li>${ic('calendario')}<div><b>Um calendário para todos os canais</b><span>Airbnb, Booking e reservas diretas juntas, uma linha por imóvel. Se duas reservas baterem, o painel avisa.</span></div></li>
+        <li>${ic('calendario')}<div><b>Um calendário para todos os canais</b><span>Airbnb, Booking e reservas diretas juntas, uma linha por imóvel. Data ocupada não aceita reserva nova.</span></div></li>
         <li>${ic('grafico')}<div><b>O dinheiro na ponta do lápis</b><span>Sinal, restante, as taxas de cada plataforma, as despesas e o lucro de verdade de cada mês.</span></div></li>
         <li>${ic('tarefas')}<div><b>Limpeza e manutenção em dia</b><span>Checklist de entrada e de saída, quem limpa, quanto custa e as contas que vencem.</span></div></li>
         <li>${ic('balao')}<div><b>Mensagens prontas para o WhatsApp</b><span>Confirmação, instruções de chegada, cobrança do restante e agradecimento, com um toque.</span></div></li>
@@ -2017,9 +2017,10 @@ function viewBoasVindas() {
     <div class="intro-bloco">
       <h2>Veja por dentro</h2>
       <div class="intro-galeria" tabindex="0" role="group" aria-label="Telas do painel. Role para o lado para ver todas.">
-        <figure class="intro-tela"><img src="${RAIZ_APP}intro-calendario.jpg" width="624" height="1216" loading="lazy" alt="O calendário: as reservas de cada casa, coloridas por canal."><figcaption>O mês inteiro de cada casa, com a cor de cada canal</figcaption></figure>
-        <figure class="intro-tela"><img src="${RAIZ_APP}intro-financeiro.jpg" width="624" height="1216" loading="lazy" alt="O financeiro: o lucro do mês, já sem as taxas e as despesas."><figcaption>O lucro do mês, já sem as taxas e as despesas</figcaption></figure>
-        <figure class="intro-tela"><img src="${RAIZ_APP}intro-tarefas.jpg" width="624" height="1216" loading="lazy" alt="As tarefas: limpeza, manutenção e compras de cada casa, por dia."><figcaption>Limpeza, manutenção e compras de cada casa</figcaption></figure>
+        <figure class="intro-tela"><img src="${RAIZ_APP}intro-calendario.jpg" width="780" height="1520" loading="lazy" alt="O calendário: as reservas de cada casa, coloridas por canal."><figcaption>O mês inteiro de cada casa, com a cor de cada canal</figcaption></figure>
+        <figure class="intro-tela"><img src="${RAIZ_APP}intro-assistente.jpg" width="780" height="1520" loading="lazy" alt="A Assistente: quanto há a receber, o que cobrar hoje e perguntas prontas, como qual casa está parada."><figcaption>A Assistente responde com os números da sua casa</figcaption></figure>
+        <figure class="intro-tela"><img src="${RAIZ_APP}intro-financeiro.jpg" width="780" height="1520" loading="lazy" alt="O financeiro: o lucro do mês, já sem as taxas e as despesas."><figcaption>O lucro do mês, já sem as taxas e as despesas</figcaption></figure>
+        <figure class="intro-tela"><img src="${RAIZ_APP}intro-tarefas.jpg" width="780" height="1520" loading="lazy" alt="As tarefas: limpeza, manutenção e compras de cada casa, por dia."><figcaption>Limpeza, manutenção e compras de cada casa</figcaption></figure>
       </div>
     </div>
 

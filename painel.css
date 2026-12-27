@@ -598,7 +598,9 @@ button.caixa::after { content: ''; position: absolute; inset: min(-9px, calc(50%
 .intro-marca svg { width: 36px; height: 36px; }
 @media (min-width: 700px) {
   .bv.intro { max-width: 620px; }
-  .intro-galeria { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); overflow: visible; margin: 0; padding: 4px 0 0; }
+}
+@media (min-width: 960px) {
+  .intro-galeria { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 22px; overflow: visible; margin: 0; padding: 4px 0 0; }
   .intro-galeria .intro-tela { flex: none; }
 }
 @media (min-width: 920px) {

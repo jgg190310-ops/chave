@@ -107,12 +107,13 @@ function feriados(y) {
 const feriado = d => feriados(Number(d.slice(0, 4)))[d] || '';
 function datasFortes(de, n = 6) {
   const out = [];
-  for (let i = 0, d = de; i < 400 && out.length < n; i++, d = addDias(d, 1)) {
+  // vai até achar a data seguinte à última: só assim a última já tem todos os dias dela (o Carnaval são dois)
+  for (let i = 0, d = de; i < 400 && out.length <= n; i++, d = addDias(d, 1)) {
     const f = feriado(d);
     if (f && !(out.length && out[out.length - 1].nome === f && difDias(d, out[out.length - 1].fim) <= 1)) out.push({ nome: f, data: d, fim: d });
     else if (f) out[out.length - 1].fim = d;
   }
-  return out;
+  return out.slice(0, n);
 }
 /* as noites que o painel sugere para cada data: a véspera, o dia e o dia seguinte. No Carnaval, de sexta a terça, que é quando a casa enche */
 const noitesFortes = f => (f.nome === 'Carnaval' ? [addDias(f.data, -3), f.fim] : [addDias(f.data, -1), addDias(f.fim, 1)]);

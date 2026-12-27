@@ -1,12 +1,12 @@
 # Escola Chave dentro do painel
 
-O curso do João (cópia de `~/chave/escola-chave-joao`) mora em `painelchave.com.br/escola/`. Ele vale R$ 96,50 e vem de brinde para quem assina o Chave, inclusive nos 15 dias grátis.
+O curso do João mora em `painelchave.com.br/escola/`. Ele vale R$ 96,50 e vem de brinde para quem assina o Chave, inclusive nos 15 dias grátis.
 
 ## Quem vê o quê (`acesso.js`)
 
 | Situação | O que aparece |
 |---|---|
-| Liberação válida (assinante ou nos 15 dias grátis) | o curso inteiro: 6 cursos, 29 aulas, 15 ferramentas, provas e certificado |
+| Liberação válida (assinante ou nos 15 dias grátis) | o curso inteiro: 6 cursos, 29 aulas, 17 ferramentas, provas e certificado |
 | Exemplo do painel (`#exemplo`) | amostra: a abertura e a aula 1.1. O resto mostra o aviso do brinde |
 | Versão de teste (`/escola/?teste`, o link do menu do `/teste/`) | a mesma amostra, com "Voltar ao teste" |
 | Sem conta neste aparelho | a tela do brinde: vale R$ 96,50, a pilha de valor e o botão de ouro "Começar 15 dias grátis" para `chavetemporada.com.br/comecar/`, mais "Já assino: entrar no painel" |
@@ -23,13 +23,21 @@ A trava é do navegador: o site é estático. Os textos (`conteudo.js`, com o ga
 - Antes de gravar, e sempre que a página volta para a frente (`pageshow`, `visibilitychange`, `focus`, `storage`), a escola relê o que o painel deixou e junta antes de deixar a pessoa mexer.
 - O que vem da conta o painel devolve em `painel:escola` (`de: 'painel'`), e a escola mostra. Com uma aula aberta, ela só repinta o botão e as tarefas (o vídeo não para).
 - **Sem painel aberto neste aparelho** (a pessoa entra direto pela escola, por favorito ou atalho): depois de gravar, a escola pergunta pelo `BroadcastChannel` se há painel aberto. Se ninguém responde, ela abre o painel escondido (`/?sinc-escola`, num iframe invisível), que pega o progresso, sincroniza com a conta e avisa que terminou. Ele não desenha nada. Se depois uma aba velha do painel volta (botão de voltar, aba congelada no celular), ela recarrega (`painel:escola:sinc`).
-- Fica só no aparelho: o ponto do vídeo, a velocidade, a legenda (`painel:escola:aparelho`) e as fotos das ferramentas (IndexedDB `escola`, uma chave por painel: `painel:fotos:<pid>`).
+- Fica só no aparelho: o ponto do vídeo, a velocidade, a legenda, a letra maior (`painel:escola:aparelho`) e as fotos das ferramentas (IndexedDB `escola`, uma chave por painel: `painel:fotos:<pid>`).
 - Sair da conta e "Apagar tudo e começar do zero" apagam do aparelho o progresso e o banco `escola` (fotos). O progresso volta da conta quando a pessoa entra de novo; as fotos, não (nunca saíram do aparelho).
 - A amostra guarda à parte (`painel:escola:amostra`, fotos em `painel:fotos:amostra`) e nunca vai para a conta.
 
+## Os arquivos e os dados
+
+- O **código é o mesmo do link aberto do João**: `conteudo.js` (aulas e provas), `dados.js` (o que a pessoa preenche, contrato e mensagens), `ferramentas.js`, `busca.js`, `escola.js`, `tocador.js`, `midia.js` e `viva.js`. O que muda de um lugar para o outro fica em `acesso.js`, `index.html` e `estilo.css`. Correção de conta ou de texto vale nos dois.
+- **`dados.js` manda nos dados.** `PADRAO` é a forma atual (`v: 4`) e `migra` traz qualquer versão antiga para ela. Os campos começam vazios; "Ver com exemplo" usa uma cópia que não é guardada. Quem já tinha dados não perde nada: o que a pessoa mudou fica, o exemplo que ela nunca tocou vira campo vazio, e o que não dá para saber fica com um pedido para conferir. Antes de migrar, a escola guarda uma cópia do jeito antigo em `painel:escola:antes` (sair da conta apaga).
+- O antigo `lucro` (um número, quanto a pessoa quer que sobre no mês) agora é `meta`. `lucro` é a ferramenta "Lucro do mês".
+- As perguntas da prova são guardadas pelo número delas na lista `prova` de cada curso: **pergunta nova entra no fim**, sem mudar a ordem das antigas.
+- Mudou qualquer `.js` ou `.css`: troque o `?v=` no `index.html` da escola.
+
 ## Certificado
 
-O nome vem do perfil do painel (Ajustes, Você). A pessoa pode trocar o nome só no certificado. O botão "Baixar o certificado" gera o PNG no aparelho.
+O nome vem do perfil do painel (Ajustes, Você). A pessoa pode trocar o nome só no certificado. O botão "Baixar o certificado" gera o PNG no aparelho. Ele só diz "concluiu o curso" para quem fez todas as aulas; quem passou só na prova recebe "aprovado na prova".
 
 ## Abrir no painel
 

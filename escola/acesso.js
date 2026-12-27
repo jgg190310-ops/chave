@@ -120,8 +120,8 @@ window.ACESSO = (() => {
      A escola guarda em K o que tem e a versão do painel em que se baseou (base). O painel junta as duas coisas com o que
      ele tem agora (mescla de três vias, igual à da conta): o que veio de outro aparelho depois da base não some, mesmo
      que esta página esteja parada há horas (aba esquecida, ou a página guardada pelo botão de voltar). */
-  // fica só neste aparelho: onde o vídeo parou, a velocidade, a legenda e a análise da foto de capa
-  const SO_AQUI = ['tempo', 'vel', 'leg', 'laudo'];
+  // fica só neste aparelho: onde o vídeo parou, a velocidade, a legenda, a análise da foto de capa e o tamanho da letra
+  const SO_AQUI = ['tempo', 'vel', 'leg', 'laudo', 'letra'];
   const daConta = E => { const o = {}; for (const k of Object.keys(E)) if (!SO_AQUI.includes(k)) o[k] = E[k]; return o; };
   const doAparelho = E => { const o = {}; for (const k of SO_AQUI) if (k in E) o[k] = E[k]; return o; };
   const copia = x => (x == null ? x : JSON.parse(JSON.stringify(x)));
@@ -176,6 +176,10 @@ window.ACESSO = (() => {
     if (k.de === 'escola' && k.aba !== ABA && Number(k.em) > minhaEm) { minhaEm = Number(k.em) || 0; return mesclar('base' in k && mesmo(k.base, base) ? base : undefined, atual, k.E); }
     return null;
   }
+  /* em 27/12/2026 os dados das ferramentas mudaram de forma (dados.js, migra). Antes de mudar, fica uma cópia do jeito que
+     estavam, uma vez só, neste aparelho. Sair da conta no painel apaga (K_ESCOLA + ':antes'). */
+  const K_ANTES = PREFIXO + 'escola:antes';
+  const antes = E => { if (modoAqui === 'livre' && !lsLer(K_ANTES)) lsGravar(K_ANTES, JSON.stringify({ pid: pidAqui, em: Date.now(), E })); };
   let pega = null, poe = null; // a escola liga: pega() devolve o progresso da página, poe(novo) troca o que é da conta
   function gravar(E, modo) {
     if (modo !== 'livre') return lsGravar(K_AMOSTRA, JSON.stringify(E));
@@ -244,5 +248,14 @@ window.ACESSO = (() => {
     gravar: F => idbGravar('escola', 'fotos', chaveFotos(), JSON.stringify(F)).then(() => true, () => false),
   };
 
-  return { TESTE, PREFIXO, PAINEL, COMECAR, video, entrar, ler, gravar, liga, confere, fotos, SO_AQUI, codigoVale, LIC_PUBS, mesclar, sinc: () => ultimoSinc };
+  /* ---------- o que muda entre o painel e o link aberto do João (o escola.js é o mesmo nos dois) ---------- */
+  const hero = n => `hero/${n}.webp`;
+  const CONVITE = 'Faz parte do Chave, o painel de quem aluga casa por temporada: https://chavetemporada.com.br';
+  async function baixar(nome, imagem) {
+    const b = await imagem(), u = URL.createObjectURL(b), l = document.createElement('a');
+    l.href = u; l.download = nome; document.body.append(l); l.click(); l.remove(); setTimeout(() => URL.revokeObjectURL(u), 8000);
+    return true;
+  }
+
+  return { LUGAR: 'painel', CONVITE, TESTE, PREFIXO, PAINEL, COMECAR, video, hero, baixar, entrar, ler, antes, gravar, liga, confere, fotos, SO_AQUI, codigoVale, LIC_PUBS, mesclar, sinc: () => ultimoSinc };
 })();

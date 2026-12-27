@@ -4,7 +4,7 @@
 (() => {
   const { cursos, fontes, semana, trilhas, ferramentas } = ESCOLA, { F: PECAS, PADRAO, util: U } = FER, { esc, num, mil, fmt, fmtN, plural, ic } = U;
   const $ = (s, e = document) => e.querySelector(s), $$ = (s, e = document) => [...e.querySelectorAll(s)], main = $('#conteudo'), CALMO = matchMedia('(prefers-reduced-motion: reduce)').matches;
-  const AULAS = []; cursos.forEach(c => c.aulas.forEach((a, i) => { a.c = c; a.i = i + 1; a.gravada = !!a.video; AULAS.push(a); }));
+  const AULAS = []; cursos.forEach(c => c.aulas.forEach((a, i) => { a.c = c; a.i = i + 1; a.gravada = !!a.video && !!(window.MIDIA || {})[a.id]; AULAS.push(a); }));
   const dizVideo = () => AULAS.forEach(a => { a.video = a.gravada && ACESSO.temVideo(a.id); }); dizVideo(); // no painel, a aula só aparece em vídeo depois que o vídeo está no servidor
   const aula = id => AULAS.find(a => a.id === id), curso = id => cursos.find(c => c.id === id), seg = a => (a.video ? MIDIA[a.id].dur : a.min * 60), mm = s => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`, minutos = l => Math.round(l.reduce((s, a) => s + seg(a), 0) / 60), rot = a => a.id.replace('-', '.');
 

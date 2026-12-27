@@ -76,7 +76,7 @@ window.DADOS = (() => {
     sindico: () => ({ nome: 'Ana', sind: { nome: 'Marta', uni: 'apartamento 302' } }),
     contador: () => ({ casa: casaEx(), cont: { mes: 'março', rec: 4200, cond: 650, iptu: 180, com: 672, cob: null, outra: 'sal' } }),
     dupla: () => ({ casa: casaEx(), dupla: { caso: 'bd', pagou: 'sim', nome: 'Renata', data: 'de 5 a 10 de fevereiro', outra: 'de 12 a 17 de fevereiro', sinal: 900, mais: null } }),
-    pacote: () => ({ casa: casaEx(), nome: 'Ana', contas: { ...Object.fromEntries(CONTAS.map(([k, , v]) => [k, v])) }, noites: 12, naosei: false, limpeza: 180, vesp: { luz: 25, roupa: 30 }, pac: { noite: 380, noites: 4, desc: 15, nome: 'Renata', quando: 'em maio, de segunda a quinta' } }),
+    pacote: () => ({ casa: casaEx(), nome: 'Ana', contas: { ...Object.fromEntries(CONTAS.map(([k, , v]) => [k, v])) }, noites: 12, naosei: false, limpeza: 180, vesp: { luz: 25, roupa: 30 }, pac: { noite: 380, noites: 4, desc: 15, nome: 'Renata', quando: 'em maio, de segunda a sexta' } }),
     grupo: () => ({ casa: casaEx(), gru: { quem: 'Renata Farias', dormem: 12, dia: 8, ate: '22:00', cau: 1000, limpa: 200, som: 22, festa: 'nao' } }),
     prestacao: () => ({ pres: { casa: 'Casa da Praia', mes: 'março', dia: 5000, limpa: 540, site: 800, fax: 540, con: 120, out: null, pct: 20, base: 'liq', quando: 'dia 5' } }),
   };

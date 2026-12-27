@@ -466,6 +466,54 @@ window.FER = (() => {
       const P = ESCOLA.telas[id]; let k = 0; el.innerHTML = `<section class="fer telas"><div class="fone"><div class="fone-t">${[...new Set(P.map(x => x[0]))].map(n => `<img data-tela="${n}" src="img/tela-${n}.webp" alt="Tela do Chave: ${esc(P.find(x => x[0] === n)[1])}" loading="lazy" width="585" height="1266">`).join('')}</div></div><ol>${P.map(([, t, d], i) => `<li><button type="button" data-n="${i}"><i>${i + 1}</i><span><b>${t}</b><small>${d}</small></span></button></li>`).join('')}</ol><p class="miudo">Toque em cada passo para ver a tela. Os nomes e valores são de exemplo.</p></section>`;
       const p = () => { $$('[data-n]', el).forEach((b, i) => b.setAttribute('aria-current', i === k ? 'step' : 'false')); $$('[data-tela]', el).forEach(i => i.classList.toggle('on', i.dataset.tela === P[k][0])); }; el.addEventListener('click', e => { const b = e.target.closest('[data-n]'); if (b) { k = +b.dataset.n; p(); } }); p(); return () => {};
     },
+    /* ---------- curso 9: situações para resolver tocando na tela do painel ---------- */
+    sim(el, E, api, id) {
+      const S = SIM[id], M = S.m, N = M.length, nome = `sim-${id}`, R = () => E.treino[nome] || (E.treino[nome] = {}), calmo = matchMedia('(prefers-reduced-motion: reduce)').matches; let k = 0, erros = 0, fim = false;
+      el.innerHTML = cx(S.t, S.d, '<div class="pv-n sim-n" aria-hidden="true"></div><div class="sim-c"><div class="fone sim-f"><div class="fone-t"><div class="sim-t" tabindex="0" role="region"><div class="sim-r"><img alt="" decoding="async"><i class="sim-a" hidden></i></div></div><div class="sim-b"></div><i class="sim-x" hidden></i><p class="sim-v" role="status"></p></div></div><div class="sim-q"><div class="sim-m" aria-live="polite"></div><div class="sim-s" aria-live="polite"></div></div></div>', 'tela');
+      const [c, f, vidro, t, r, im, ba, an, xi, q, v, sa, tr] = ['.sim-c', '.sim-f', '.fone-t', '.sim-t', '.sim-r', '.sim-r img', '.sim-b', '.sim-a', '.sim-x', '.sim-m', '.sim-v', '.sim-s', '.sim-n'].map(s => $(s, el)), foco = s => $(s, el)?.focus({ preventScroll: true });
+      const perto = (x, y, a, g = 9) => x >= a[0] - g && x <= a[0] + a[2] + g && y >= a[1] - g && y <= a[1] + a[3] + g;
+      const trilho = () => { tr.innerHTML = M.map((_, i) => `<i class="${R()[i] === 1 ? 'c' : R()[i] === 0 ? 'e' : i === k ? 'a' : ''}"></i>`).join(''); };
+      const rola = (y, manso) => t.scrollTo({ top: Math.max(0, y * r.clientWidth / 390), behavior: manso && !calmo ? 'smooth' : 'auto' });
+      /* o anel em volta do lugar certo, na tela ou na barra presa embaixo */
+      const anel = (a, m) => {
+        const h = m.no ? m.nh : m.h; (m.no ? $(`[data-b="${m.no}"]`, ba) : r).append(an); an.hidden = false;
+        an.style.cssText = `left:${(a[0] - 5) / 3.9}%;top:${(a[1] - 5) / h * 100}%;width:${(a[2] + 10) / 3.9}%;height:${(a[3] + 10) / h * 100}%`;
+        if (!m.no) { const z = r.clientWidth / 390, y = (a[1] + a[3] / 2) * z; if (y < t.scrollTop + 60 || y > t.scrollTop + t.clientHeight - 130 * z) rola(a[1] + a[3] / 2 - t.clientHeight / z * .42, 1); }
+      };
+      const mostra = () => {
+        const m = M[k]; erros = 0; fim = false; an.hidden = xi.hidden = true; r.append(an); v.textContent = ''; trilho(); f.hidden = !m.s; c.className = `sim-c${m.s ? '' : ' so'}${m.o ? ' esc' : ''}`;
+        if (m.s) {
+          im.src = `chave/${m.s}.webp`; r.style.aspectRatio = `390/${m.h}`; t.setAttribute('aria-label', 'Tela do Chave, com dados de exemplo. Role para ver tudo.');
+          ba.innerHTML = m.bx.map(b => `<span data-b="${b}"><img src="chave/${b}.webp" alt=""></span>`).join(''); t.scrollTop = 0; requestAnimationFrame(() => rola(m.y || 0));
+        }
+        q.innerHTML = `<p class="sim-p">${m.q}</p>${m.o ? `<div class="ops longa">${m.o.map((o, i) => `<button type="button" data-o="${i}">${o}</button>`).join('')}</div>` : ''}`;
+        sa.innerHTML = m.a ? `<p class="miudo">${m.h > 800 ? 'Role a tela do celular e toque no lugar certo.' : 'Toque no lugar certo, na própria tela.'}</p><button class="bt-texto" type="button" data-mostra>Mostrar onde fica</button>` : '';
+        const px = M[k + 1]; if (px && px.s) new Image().src = `chave/${px.s}.webp`;
+      };
+      const resolve = (ok, m, tit) => {
+        fim = true; if (R()[k] == null) R()[k] = ok ? 1 : 0; api.guarda(); trilho(); v.textContent = '';
+        sa.innerHTML = `<p class="porque ${ok ? 'foi' : 'nao'}"><b>${tit}</b> ${m.pq}</p><button class="bt bt-forte" type="button" data-segue><span>${k + 1 < N ? 'Próxima' : 'Ver o resultado'}</span>${ic('seta')}</button>`;
+        requestAnimationFrame(() => sa.scrollIntoView({ block: 'nearest', behavior: calmo ? 'auto' : 'smooth' }));
+      };
+      const placar = () => {
+        const n = M.filter((_, i) => R()[i] === 1).length; k = N; trilho(); f.hidden = true; c.className = 'sim-c so'; v.textContent = '';
+        q.innerHTML = `<p class="nota-g">${n}<small> de ${N}</small></p><p class="sim-p">${n === N ? 'Todas de primeira.' : n === N - 1 ? 'Quase todas de primeira.' : 'Vale rever a aula e tentar de novo.'}</p>`; sa.innerHTML = '<button class="bt bt-calmo" type="button" data-refaz>Fazer de novo</button>';
+      };
+      vidro.addEventListener('click', e => {
+        const m = M[k]; if (fim || !m || !m.a) return;
+        const p = (m.no ? $(`[data-b="${m.no}"]`, ba) : r).getBoundingClientRect(), z = p.width / 390, x = (e.clientX - p.left) / z, y = (e.clientY - p.top) / z, o = vidro.getBoundingClientRect(), barra = !m.no && m.bx.length && e.clientY > o.bottom - 78 * z, a = !barra && m.a.find(b => perto(x, y, b));
+        if (a) { anel(a, m); return resolve(!erros, m, erros ? 'Achou.' : 'Isso.'); }
+        erros++; xi.hidden = true; void xi.offsetWidth; xi.hidden = false; xi.style.cssText = `left:${e.clientX - o.left}px;top:${e.clientY - o.top}px`;
+        v.textContent = ''; void v.offsetWidth; v.innerHTML = `<b>Aí não.</b> ${erros > 1 ? m.d : 'Leia de novo e tente outra vez.'}`;
+      });
+      el.addEventListener('click', e => {
+        const b = e.target.closest('[data-o],[data-mostra],[data-segue],[data-refaz]'); if (!b) return; const m = M[k];
+        if ('o' in b.dataset) { if (fim) return; const x = +b.dataset.o; $$('[data-o]', el).forEach((y, i) => { y.disabled = true; y.className = i === m.c ? 'certa' : i === x ? 'errada' : 'apaga'; }); resolve(x === m.c, m, x === m.c ? 'Isso.' : 'Não é essa.'); foco('[data-segue]'); }
+        else if ('mostra' in b.dataset) { anel(m.a[0], m); resolve(false, m, 'Fica aqui.'); foco('[data-segue]'); }
+        else { if ('segue' in b.dataset) k++; else { E.treino[nome] = {}; api.guarda(); k = 0; } if (k < N) { mostra(); foco('.sim-t'); } else { placar(); foco('[data-refaz]'); } requestAnimationFrame(() => tr.scrollIntoView({ block: 'nearest', behavior: calmo ? 'auto' : 'smooth' })); }
+      });
+      while (k < N && R()[k] != null) k++; k < N ? mostra() : placar(); return () => {};
+    },
   };
   F.primeira = (f => (el, E, api) => { el.innerHTML = cx('Qual resposta você manda?', 'Três mensagens de verdade que chegam toda semana.', '<ol class="treino"></ol><div class="placar"></div>', 'balao'); return f(el, E, api); })(F.primeira);
   return { F, PADRAO, util: { esc, num, mil, din, fmt, fmtN, plural, ic, dia, comece, minimo } };

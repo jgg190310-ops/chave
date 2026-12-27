@@ -4,7 +4,7 @@
 <meta charset="utf-8">
   <meta http-equiv="Content-Security-Policy" content="script-src 'self'; object-src 'none'; base-uri 'self'"><!-- só roda script do próprio Chave: um texto malicioso que escapasse para a página não vira código -->
 <title>Escola Chave</title>
-<meta name="description" content="Escola Chave: oito cursos curtos para quem aluga casa por temporada, com videoaulas, ferramentas, provas com perguntas que mudam e certificado com o nome. Vem de brinde com o Chave.">
+<meta name="description" content="Escola Chave: nove cursos curtos para quem aluga casa por temporada, com videoaulas, ferramentas, provas com perguntas que mudam e certificado com o nome. Vem de brinde com o Chave.">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="robots" content="noindex">
 <meta name="theme-color" content="#0B0B0A">
@@ -12,9 +12,18 @@
 <link rel="apple-touch-icon" href="../icon-180.png">
 <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,500&family=Inter+Tight:wght@400..700&family=JetBrains+Mono:wght@500;600&family=Sora:wght@300..600&display=swap">
-<link rel="stylesheet" href="estilo.css?v=11">
+<link rel="stylesheet" href="estilo.css?v=12">
 </head>
 <body>
+<script src="entrada-antes.js?v=12"></script>
+<div id="entra" role="dialog" aria-label="Entrada da Escola Chave">
+  <div class="en-cx"><video playsinline preload="none" width="1152" height="1152" aria-hidden="true" tabindex="-1"></video></div><div class="en-veu" aria-hidden="true"></div><div class="en-lado" aria-hidden="true"></div>
+  <canvas aria-hidden="true"></canvas><div class="en-graos" aria-hidden="true"></div>
+  <svg class="en-arco" viewBox="0 0 200 200" aria-hidden="true"><path class="t" d="M122.300 16.900A86 86 0 0 1 176.600 139.400"/><path class="p" pathLength="1" d="M122.300 16.900A86 86 0 0 1 176.600 139.400"/><path class="s" d="M174 124.600 176.600 139.400 189.400 131.500"/></svg>
+  <div class="en-topo"><button class="en-som" type="button" aria-pressed="false" aria-label="Desligar o som"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4.500 9.500v5h3.300l4.700 4v-13l-4.700 4Z"/><path class="on" d="M16 9a4.300 4.300 0 0 1 0 6M18.600 6.500a8 8 0 0 1 0 11"/><path class="off" d="m16 9.700 4.600 4.600M20.600 9.700 16 14.300"/></svg></button><p class="en-marca"><svg aria-hidden="true"><use href="#i-logo"/></svg><span>Escola <b>Chave</b></span></p><button class="en-pula" type="button">Pular</button></div>
+  <div class="en-pe"><p class="en-t"><span>Gire a chave para entrar</span><span aria-hidden="true">Solte para abrir</span></p><button class="en-entra" type="button">Ou toque aqui</button><a class="en-cont" hidden>Continuar <b></b></a></div>
+  <div class="en-barra" aria-hidden="true"><i></i></div>
+</div>
 <svg width="0" height="0" style="position:absolute" aria-hidden="true">
   <defs>
     <linearGradient id="ouro" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#FBE7A8"/><stop offset=".5" stop-color="#E2BD6C"/><stop offset="1" stop-color="#A97F2B"/></linearGradient>
@@ -85,14 +94,16 @@
 <dialog id="cinema" aria-label="Vídeo de abertura"><button class="bt-i" type="button" data-fecha aria-label="Fechar"><svg class="i"><use href="#i-x"/></svg></button><div id="cinema-pl"></div></dialog>
 <dialog id="folha" aria-labelledby="folha-t"><button class="bt-i" type="button" data-fecha aria-label="Fechar"><svg class="i"><use href="#i-x"/></svg></button><div id="folha-c"></div></dialog>
 <p id="aviso" role="status" hidden></p>
-<script src="conteudo.js?v=11"></script>
-<script src="midia.js?v=11"></script>
-<script src="viva.js?v=11"></script>
-<script src="dados.js?v=11"></script>
-<script src="ferramentas.js?v=11"></script>
-<script src="busca.js?v=11"></script>
-<script src="tocador.js?v=11"></script>
-<script src="acesso.js?v=11"></script>
-<script src="escola.js?v=11"></script>
+<script src="conteudo.js?v=12"></script>
+<script src="midia.js?v=12"></script>
+<script src="viva.js?v=12"></script>
+<script src="dados.js?v=12"></script>
+<script src="simulador.js?v=12"></script>
+<script src="ferramentas.js?v=12"></script>
+<script src="busca.js?v=12"></script>
+<script src="tocador.js?v=12"></script>
+<script src="acesso.js?v=12"></script>
+<script src="escola.js?v=12"></script>
+<script src="entrada.js?v=12"></script>
 </body>
 </html>

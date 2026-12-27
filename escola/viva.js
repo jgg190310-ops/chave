@@ -35,7 +35,7 @@ gl_FragColor=vec4(a,1.);}`;
 
   return class {
     constructor(tela, { fotos, mapa, zmin, f }) {
-      this.tela = tela; this.alvo = 0; this.luz = 0; this.px = this.py = this.mx = this.my = 0; this.vivo = false; this.visivel = true;
+      this.tela = tela; this.alvo = 0; this.luz = 0; this.px = this.py = this.mx = this.my = 0; this.vivo = false; this.visivel = true; this.calma = 1; this.quieta = this.espera = false;
       const g = this.g = tela.getContext('webgl', { antialias: false, alpha: false, powerPreference: 'low-power' }); if (!g) throw new Error('sem webgl');
       const sh = (tp, s) => { const x = g.createShader(tp); g.shaderSource(x, s); g.compileShader(x); if (!g.getShaderParameter(x, g.COMPILE_STATUS)) throw new Error('shader'); return x; };
       const p = g.createProgram(); g.attachShader(p, sh(g.VERTEX_SHADER, VS)); g.attachShader(p, sh(g.FRAGMENT_SHADER, FS)); g.linkProgram(p); if (!g.getProgramParameter(p, g.LINK_STATUS)) throw new Error('shader'); g.useProgram(p);
@@ -51,10 +51,10 @@ gl_FragColor=vec4(a,1.);}`;
     desenha(t) {
       const g = this.g, u = this.u; this.luz += (this.alvo - this.luz) * .045; if (Math.abs(this.alvo - this.luz) < .002) this.luz = this.alvo; this.px += (this.mx - this.px) * .05; this.py += (this.my - this.py) * .05;
       const L = this.luz, fg = Math.max(0, L - 1.5) * 2; g.uniform1f(u.ab, Math.min(1, L)); g.uniform1f(u.bc, Math.max(0, L - 1)); g.uniform1f(u.t, t); g.uniform1f(u.fogo, fg); g.uniform1f(u.zoom, 1.07); g.uniform4f(u.corte, ...this.corte);
-      g.uniform3f(u.cam, Math.sin(t * .22) * .09 + this.px * .11, Math.sin(t * .17) * .025 - this.py * .045, .08 + .07 * Math.sin(t * .13));
+      this.calma += ((this.quieta ? 0 : 1) - this.calma) * .022; const q = this.calma; g.uniform3f(u.cam, (Math.sin(t * .22) * .09 + this.px * .11) * q, (Math.sin(t * .17) * .025 - this.py * .045) * q, (.08 + .07 * Math.sin(t * .13)) * q);
       if (fg > 0) { g.activeTexture(g.TEXTURE4); g.texImage2D(g.TEXTURE_2D, 0, g.RGB, g.RGB, g.UNSIGNED_BYTE, this.fg.anda(t)); } g.drawArrays(g.TRIANGLES, 0, 3);
     }
-    passo(ms) { if (!this.rodando) return; requestAnimationFrame(this.passo); if (!this.visivel || document.hidden || ms - (this.ult || 0) < 30) return; this.ult = ms; this.desenha(ms / 1000); }
+    passo(ms) { if (!this.rodando) return; requestAnimationFrame(this.passo); if (!this.visivel || this.espera || document.hidden || ms - (this.ult || 0) < 30) return; this.ult = ms; this.desenha(ms / 1000); }
     async liga() { await this.pronta; if (this.morta) return; this.mede(); this.rodando = true; this.obs = new ResizeObserver(() => { if (!this.morta) this.mede(); }); this.obs.observe(this.tela); this.vis = new IntersectionObserver(e => { this.visivel = e[0].isIntersecting; }); this.vis.observe(this.tela); requestAnimationFrame(this.passo); }
     desliga() { this.morta = true; this.rodando = false; this.obs?.disconnect(); this.vis?.disconnect(); this.g.getExtension('WEBGL_lose_context')?.loseContext(); }
   };

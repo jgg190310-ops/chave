@@ -1734,6 +1734,7 @@ function listaHospedes() {
     const validas = h.reservas.filter(fechada);
     h.nome = h.reservas[0].hospede; h.fone = h.reservas.find(r => r.fone)?.fone || '';
     h.estadias = validas.length; h.total = soma(validas, r => r.total); h.pago = soma(validas, r => r.recebido); h.noites = soma(validas, noites); h.ultima = h.reservas[0];
+    h.direto = h.reservas.some(r => !plataforma(r)); // já reservou direto alguma vez: só esse pode receber o convite para voltar
     h.voltou = validas.length >= 2; // já se hospedou mais de uma vez: vale oferecer datas antes de todo mundo
     h.imovel = (validas[0] || h.reservas[0]).imovel;
     return h;
@@ -3962,7 +3963,7 @@ function verHospede(chave) {
     <dl class="fatos">
       <div><dt>Estadias</dt><dd>${h.estadias}</dd></div><div><dt>Noites</dt><dd>${h.noites}</dd></div><div><dt>Total em reservas</dt><dd>${din(h.total)}</dd></div><div><dt>Total pago</dt><dd>${din(h.pago)}</dd></div>${h.fone ? `<div><dt>WhatsApp</dt><dd>${esc(h.fone)}</dd></div>` : ''}${im ? `<div><dt>Última casa</dt><dd>${esc(im.nome)}</dd></div>` : ''}
     </dl>
-    ${im ? `<div class="det-acoes"><a class="btn ${h.voltou ? '' : 'btn-sec'}" href="${esc(linkWhats(h.fone, msgOferta(h, im)))}" target="_blank" rel="noopener" data-a="lic-link-livre">${ic('balao')}Oferecer datas livres</a></div><p class="dica">${livres ? `Noites livres em ${esc(im.nome)} nos próximos 60 dias: ${esc(livres)}.` : `${esc(im.nome)} está com poucas noites livres nos próximos 60 dias.`}</p>` : ''}
+    ${im && soPlataforma(h) ? `<p class="dica">${avisoPlataforma(h)} Se a pessoa procurar você por conta própria, pode atender.</p>` : im ? `<div class="det-acoes"><a class="btn ${h.voltou ? '' : 'btn-sec'}" href="${esc(linkWhats(h.fone, msgOferta(h, im)))}" target="_blank" rel="noopener" data-a="lic-link-livre">${ic('balao')}Oferecer datas livres</a></div><p class="dica">${livres ? `Noites livres em ${esc(im.nome)} nos próximos 60 dias: ${esc(livres)}.` : `${esc(im.nome)} está com poucas noites livres nos próximos 60 dias.`}</p>` : ''}
     ${campo('Anotações sobre o hóspede', `<textarea name="nota" rows="3" maxlength="600" placeholder="Preferências, combinados, se voltaria a receber">${esc(S.hospedes[chave]?.nota || '')}</textarea>`)}
     <p class="rot rot-solto">Histórico</p>
     <ul class="lista">${h.reservas.map(r => itemReserva(r)).join('')}</ul>`,
@@ -3971,16 +3972,29 @@ function verHospede(chave) {
     mudar(() => { if (nota) S.hospedes[chave] = { nota }; else delete S.hospedes[chave]; }, 'Anotação guardada');
   } });
 }
+/* "da Casa da Praia", "do Chalé da Serra": a primeira palavra do nome diz se é da ou do. Nome próprio fica com "de". */
+function daCasa(nome) {
+  const n = String(nome || '').trim(), p = norm(n.split(/\s+/)[0] || '');
+  if (!n) return 'da casa';
+  if (/^(casa|casinha|chacara|cabana|pousada|suite|fazenda|fazendinha|vila|kitnet|kitinete|quitinete|cobertura|mansao|edicula|barraca|oca|toca)$/.test(p)) return `da ${n}`;
+  if (/^(chale|apartamento|ape|apto|ap|flat|studio|estudio|loft|sitio|rancho|sobrado|bangalo|refugio|recanto|duplex|triplex|quarto|hotel|hostel|espaco|cantinho|canto|ninho|lar|condominio|residencial)$/.test(p)) return `do ${n}`;
+  return `de ${n}`;
+}
+/* Airbnb e Booking proíbem chamar para fora quem veio por eles, até para a próxima vez. O convite só vale para quem já reservou direto. */
+const soPlataforma = h => !h.direto;
+const avisoPlataforma = h => `Só reservou ${h.reservas.some(r => r.canal === 'airbnb') ? 'pelo Airbnb' : 'pelo Booking'}. ${h.reservas.some(r => r.canal === 'airbnb') ? 'O Airbnb' : 'O Booking'} não deixa convidar o hóspede para reservar por fora, nem na próxima vez.`;
 /* a mensagem para quem já se hospedou: as noites livres da casa, para ele voltar antes de todo mundo */
 function msgOferta(h, im) {
-  const livres = datasLivresTxt(im.id), fortes = datasFortes(hoje(), 2).map(f => `${f.nome} (${rotData(f.data)})`);
-  return `Oi, ${comoChamar(h.nome)}! Tudo bem? Aqui é ${S.perfil.nome ? S.perfil.nome.trim().split(/\s+/)[0] : 'da'} ${S.perfil.nome ? 'd' : ''}${im.nome}. Foi muito bom te receber${h.estadias > 1 ? ' de novo' : ''}.\n\n${livres ? `Tenho estas datas livres por aqui: ${livres}.` : 'A agenda está enchendo, mas ainda dá para encaixar você.'}${fortes.length ? ` Vem aí ${lista(fortes)}.` : ''}\n\nSe quiser voltar, me avisa que eu seguro as datas para você. Reservando direto comigo, sai sem a taxa das plataformas.`;
+  const livres = datasLivresTxt(im.id), vaos = vaosLivres(im.id, addDias(hoje(), 1), 120);
+  const fortes = datasFortes(addDias(hoje(), 1), 5).filter(f => vaos.some(v => v.de <= f.data && f.data < v.ate)).slice(0, 2).map(f => `${f.nome} (${rotData(f.data)})`); // só a data que está mesmo livre
+  const eu = String(S.perfil.nome || '').trim().split(/\s+/)[0];
+  return `Oi, ${comoChamar(h.nome)}! Tudo bem? Aqui é ${eu ? `${eu}, ` : ''}${daCasa(im.nome)}. Foi muito bom te receber${h.estadias > 1 ? ' de novo' : ''}.\n\n${livres ? `Tenho estas datas livres por aqui: ${livres}.` : 'Os próximos dois meses estão quase cheios, mas posso ver uma data mais para a frente para você.'}${fortes.length ? ` E ainda tenho livre: ${lista(fortes)}.` : ''}\n\nSe quiser voltar, me avisa que eu seguro as datas para você. Reservando direto comigo, sai sem a taxa das plataformas.`;
 }
 /* a lista de quem já voltou, para oferecer datas vazias */
 function folhaRecorrentes() {
   const hs = listaHospedes().filter(h => h.voltou);
-  folha('Hóspedes que já voltaram', `<p class="calmo">${hs.length ? `${plural(hs.length, 'pessoa já se hospedou', 'pessoas já se hospedaram')} mais de uma vez. São os primeiros a quem vale oferecer as datas vazias: já conhecem a casa e reservam direto.` : 'Quando alguém se hospedar pela segunda vez, aparece aqui.'}</p>
-    ${hs.length ? `<ul class="lista">${hs.map(h => { const im = imovelPor(h.imovel); return `<li class="item hosp-linha"><span class="item-ic">${ic('usuario')}</span><button class="item-txt" type="button" data-a="ver-hospede" data-chave="${esc(h.chave)}"><span class="item-t">${esc(h.nome)}</span><span class="item-s">${plural(h.estadias, 'estadia', 'estadias')} · ${din0(h.total)} · última em ${rotData(h.ultima.entrada)} ${h.ultima.entrada.slice(0, 4)}${im ? ` · ${esc(im.nome)}` : ''}</span></button>${im ? `<a class="btn-mini" href="${esc(linkWhats(h.fone, msgOferta(h, im)))}" target="_blank" rel="noopener" data-a="lic-link-livre" aria-label="Oferecer datas livres para ${esc(h.nome)}">${ic('balao')}Oferecer</a>` : ''}</li>`; }).join('')}</ul>` : ''}`,
+  folha('Hóspedes que já voltaram', `<p class="calmo">${hs.length ? `${plural(hs.length, 'pessoa já se hospedou', 'pessoas já se hospedaram')} mais de uma vez. São os primeiros a quem vale oferecer as datas vazias. O convite aparece para quem já reservou direto com você: o Airbnb e o Booking não deixam chamar para fora quem só veio por eles.` : 'Quando alguém se hospedar pela segunda vez, aparece aqui.'}</p>
+    ${hs.length ? `<ul class="lista">${hs.map(h => { const im = imovelPor(h.imovel); return `<li class="item hosp-linha"><span class="item-ic">${ic('usuario')}</span><button class="item-txt" type="button" data-a="ver-hospede" data-chave="${esc(h.chave)}"><span class="item-t">${esc(h.nome)}</span><span class="item-s">${plural(h.estadias, 'estadia', 'estadias')} · ${din0(h.total)} · última em ${rotData(h.ultima.entrada)} ${h.ultima.entrada.slice(0, 4)}${im ? ` · ${esc(im.nome)}` : ''}</span></button>${im && soPlataforma(h) ? `<span class="tag">${h.reservas.some(r => r.canal === 'airbnb') ? 'Só pelo Airbnb' : 'Só pelo Booking'}</span>` : im ? `<a class="btn-mini" href="${esc(linkWhats(h.fone, msgOferta(h, im)))}" target="_blank" rel="noopener" data-a="lic-link-livre" aria-label="Oferecer datas livres para ${esc(h.nome)}">${ic('balao')}Oferecer</a>` : ''}</li>`; }).join('')}</ul>` : ''}`,
   { rodape: '<footer class="folha-pe"><button class="btn btn-sec largo" type="button" data-a="fechar">Fechar</button></footer>' });
 }
 

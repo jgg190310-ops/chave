@@ -736,7 +736,7 @@ function escolaMudou() { // a escola gravou (outra aba, ou a pessoa voltou da es
 }
 /* tirar do aparelho tudo o que a escola guardou (sair da conta, apagar tudo): o progresso, o do aparelho e as fotos */
 function limparEscolaAqui() {
-  for (const k of [K_ESCOLA, K_ESCOLA_PASSE, K_ESCOLA_SINC, K_ESCOLA + ':aparelho']) lsGravar(k, null);
+  for (const k of [K_ESCOLA, K_ESCOLA_PASSE, K_ESCOLA_SINC, K_ESCOLA + ':aparelho', K_ESCOLA + ':antes']) lsGravar(k, null);
   try { indexedDB.deleteDatabase('escola'); } catch (e) { /* sem IndexedDB */ }
 }
 /* A escola sem painel aberto neste aparelho abre o painel escondido (?sinc-escola) para levar o progresso para a conta.

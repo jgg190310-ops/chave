@@ -45,6 +45,7 @@
  *   POST   /cofre/:id/medida         { contato, contagens, uso, origem }   header x-cofre-auth: o que o dashboard interno conta (nada de hóspede)
  *   POST   /escola/link              { id }   headers x-painel e x-licenca  →  { caminho, validade }: endereço assinado de um vídeo da escola
  *   GET    /escola/v/<id>.mp4?exp=&s=  o vídeo (Range e HEAD); a abertura e a aula 1.1 abrem sem exp e s (veja "os vídeos da Escola Chave")
+ *   GET    /escola/lista             →  { videos: { '6-3': desde } }: as aulas que já têm vídeo aqui (o painel pergunta ao abrir a escola)
  *
  * Variáveis (wrangler.toml): ORIGENS, EXIGIR_ASSINATURA, IA_LIMITE_DIA, IA_LIMITE_CONTA, ASSISTENTE_LIMITE_DIA, ASSISTENTE_LIMITE_CONTA, ASSISTENTE_LIMITE_MES,
  *   ASSISTENTE_MODELO (troca o modelo só da Assistente), RESUMO_MODELO (o do resumo do dia) e ASSISTENTE_BUSCA ("nao" desliga a busca na internet).
@@ -1480,9 +1481,18 @@ async function cancelarAssinaturas(req, env) {
    vez e guardado no Durable Object "licencas" (segredoVideos): não precisa de secret nenhum configurado. O KV não lê pedaços: sem Range (ou com bytes=0-) o vídeo passa
    direto, sem cópia; com Range, o vídeo é lido inteiro e cortado. Cada pedido faz no máximo uma leitura do KV, guardada
    na borda da Cloudflare por VIDEO_KV_CACHE segundos. */
-const VIDEOS = ['abertura', '1-1', '2-1', '3-2', '4-2', '5-2', '6-2'];
-const VIDEOS_AMOSTRA = ['abertura', '1-1'];
-const VIDEO_KV_CACHE = 3600;
+const VIDEOS = ['abertura',
+  '1-1', '1-2', '1-3', '1-4', '1-5',
+  '2-1', '2-2', '2-3', '2-4', '2-5',
+  '3-1', '3-2', '3-3', '3-4',
+  '4-1', '4-2', '4-3', '4-4', '4-5',
+  '5-1', '5-2', '5-3', '5-4',
+  '6-1', '6-2', '6-3', '6-4', '6-5', '6-6',
+  '7-1', '7-2', '7-3', '7-4', '7-5',
+  '8-1', '8-2', '8-3', '8-4', '8-5',
+  '9-1', '9-2', '9-3', '9-4', '9-5', '9-6', '9-7', '9-8', '9-9', '9-10', '9-11', '9-12', '9-13', '9-14', '9-15'];
+const VIDEOS_AMOSTRA = ['abertura', '1-1'], VIDEOS_COMECO = ['abertura', '1-1', '2-1', '3-2', '4-2', '5-2', '6-2']; // os que já estavam no KV antes da lista
+const VIDEO_KV_CACHE = 3600, LISTA_KV_CACHE = 300;
 // quanto vale o endereço assinado: 15 minutos. ESCOLA_LINK_S (só para teste local, com --var) encurta; nunca passa de 15 minutos.
 const vidaLink = env => Math.min(900, Math.max(10, Math.floor(Number(env.ESCOLA_LINK_S) || 900)));
 const videosLigados = env => !!env.VIDEOS;
@@ -1548,8 +1558,17 @@ function fatiar(fonte, a, n) {
   saida.pipeTo(fixo.writable).catch(() => {});
   return fixo.readable;
 }
+/* quais aulas já têm vídeo aqui: a chave `lista.json` do KV, escrita pelo sobe-videos.mjs. { '6-3': 1798390000 } = desde quando
+   vale (o vídeo que trocou só vale quando a cópia antiga já saiu da borda). Sem a chave, a resposta é vazia e o painel fica com
+   os sete vídeos do começo. */
+async function listaVideos(env) {
+  let d = null; try { d = env.VIDEOS ? await env.VIDEOS.get('lista.json', { type: 'json', cacheTtl: LISTA_KV_CACHE }) : null; } catch (e) { console.error('lista de vídeos', e?.message); }
+  const agora = Math.floor(Date.now() / 1000), videos = {};
+  if (d && typeof d === 'object') for (const id of VIDEOS) { const v = Number(d[id]); if (v > 0 && v <= agora) videos[id] = v; }
+  return { videos };
+}
 async function servirVideo(req, env, url, m) {
-  const x = /^\/escola\/v\/([a-z0-9-]{1,12})\.mp4$/.exec(url.pathname), id = x && VIDEOS.includes(x[1]) ? x[1] : ''; // só os 7 nomes chegam ao KV
+  const x = /^\/escola\/v\/([a-z0-9-]{1,12})\.mp4$/.exec(url.pathname), id = x && VIDEOS.includes(x[1]) ? x[1] : ''; // só os nomes da lista chegam ao KV
   if (!id) throw new Falha(404, 'Vídeo não encontrado.');
   if (m !== 'GET' && m !== 'HEAD') throw new Falha(405, 'Método não aceito.');
   const amostra = VIDEOS_AMOSTRA.includes(id), exp = url.searchParams.get('exp') || '';
@@ -1591,12 +1610,14 @@ async function rota(req, env, ctx) {
   if (m === 'OPTIONS') return new Response(null, { status: 204, headers: cors(req, env) });
 
   if (url.pathname.startsWith('/escola/v/')) return servirVideo(req, env, url, m);
+  if (p === '/escola/lista' && m === 'GET') return json(req, env, await listaVideos(env));
   if (p === '/escola/link' && m === 'POST') {
     const c = await corpoJSON(req, 512), id = String(c.id || '');
     if (!VIDEOS.includes(id)) throw new Falha(404, 'Vídeo não encontrado.');
     if (VIDEOS_AMOSTRA.includes(id)) return json(req, env, { caminho: `/escola/v/${id}.mp4`, amostra: true });
     if (!videosLigados(env)) throw new Falha(503, 'Os vídeos ainda não foram ligados neste servidor.');
     // os vídeos pagos pedem sempre a liberação (o interruptor EXIGIR_ASSINATURA não abre o curso)
+    if (!VIDEOS_COMECO.includes(id) && !(await listaVideos(env)).videos[id]) throw new Falha(404, 'Este vídeo ainda não foi enviado ao servidor.');
     const a = await assinante(env, req);
     if (!a.pid) throw new Falha(403, a.motivo === 'vencida' ? `A mensalidade venceu em ${a.ate.split('-').reverse().join('/')}. Renove no painel para ver o vídeo.` : 'O curso inteiro é para quem assina o Chave.', { assinatura: a.motivo });
     return json(req, env, await linkVideo(env, id));

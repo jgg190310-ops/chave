@@ -123,14 +123,18 @@ valores em `PIX` dentro de `painel.js` (`PIX.casas`, `PIX.preco`, `PIX.planos`).
 | `POST /mp/aviso` | Aviso (webhook) do Mercado Pago: só dispara uma conferência; o que vale é a consulta com o token. |
 | `POST /escola/link` `{ id }` | Endereço assinado de um vídeo da escola, que vale de 15 a 20 minutos (headers `x-painel` e `x-licenca`; sem liberação válida, 403). |
 | `GET`/`HEAD /escola/v/<id>.mp4?exp=&s=` | O vídeo, com Range. A abertura e a aula 1.1 abrem sem `exp` e `s`. |
+| `GET /escola/lista` | As aulas que já têm vídeo aqui: `{ videos: { "6-3": 1798390000 } }`. A escola do painel pergunta ao abrir. |
 
 ## Vídeos da escola (Workers KV, desde 24/12/2026)
 
 Os vídeos da Escola Chave não vão para o git (o repositório é público e o curso é pago). Ficam no **Workers KV** (plano grátis da
 Cloudflare, sem cartão; o R2 pediria cartão), uma chave por vídeo, e só saem por este servidor:
 
-- **Chave** `<id>.mp4` (`abertura`, `1-1`, `2-1`, `3-2`, `4-2`, `5-2`, `6-2`), com a **metadata** `{ "type": "video/mp4", "tam": <bytes>, "sha": "<sha256>" }`.
-  O servidor só entrega os nomes da lista `VIDEOS` do `worker.js`: qualquer outro nome dá 404 sem chegar ao KV.
+- **Chave** `<id>.mp4` (`abertura`, `1-1`… `9-15`), com a **metadata** `{ "type": "video/mp4", "tam": <bytes>, "sha": "<sha256>" }`.
+  O servidor só entrega os nomes da lista `VIDEOS` do `worker.js` (as 54 aulas e a abertura): qualquer outro nome dá 404 sem chegar ao KV.
+- **Chave** `lista.json`: quais aulas já têm vídeo e desde quando vale (segundos). Quem escreve é o `sobe-videos.mjs`; quem lê é a escola do
+  painel, por `GET /escola/lista` (guardada 5 minutos na borda). Aula fora da lista aparece no painel como aula para ler. Sem a chave, o
+  painel fica com os sete vídeos de 24/12 (`abertura`, `1-1`, `2-1`, `3-2`, `4-2`, `5-2`, `6-2`), com a legenda antiga deles.
 - **A amostra** (`VIDEOS_AMOSTRA`: `abertura` e `1-1`) abre sem nada em `/escola/v/<id>.mp4`, com `Cache-Control: public, max-age=86400`.
 - **As outras**: `POST /escola/link { id }` com `x-painel` e `x-licenca` confere a liberação como a IA (`assinante()`: assinatura do
   código e validade, com os mesmos 3 dias de folga). O interruptor `EXIGIR_ASSINATURA` não abre os vídeos: eles sempre pedem a
@@ -152,30 +156,29 @@ Cloudflare, sem cartão; o R2 pediria cartão), uma chave por vídeo, e só saem
   então o limite cobre milhares de aulas por dia. O Cache API da Cloudflare não é usado: no endereço `workers.dev` ele não
   guarda nada (só em domínio próprio). Escritas: 1 mil por dia, e subir os sete vídeos gasta 7.
 
-### Ligar (uma vez, com o login da Cloudflare) e subir os vídeos
-
-A ordem importa: **o namespace e o id no `wrangler.toml` vêm antes de publicar.** Com o id de mentira (`PREENCHER_ID_DO_KV`),
-o deploy falha em vez de subir um servidor sem os vídeos.
+### Subir vídeos (um comando, pode repetir quando quiser)
 
 ```
 cd servidor
-npx wrangler login
-npx wrangler kv namespace create chave-escola-videos     # mostra o id: cole em wrangler.toml, no bloco [[kv_namespaces]]
-# sobe os sete (os .mp4 comprimidos ficam em escola/midia/ de quem trabalha; nunca no git)
-for id in abertura 1-1 2-1 3-2 4-2 5-2 6-2; do
-  F=../escola/midia/$id.mp4
-  npx wrangler kv key put --binding VIDEOS "$id.mp4" --path "$F" --remote \
-    --metadata "{\"type\":\"video/mp4\",\"tam\":$(stat -f%z "$F"),\"sha\":\"$(shasum -a 256 "$F" | cut -d' ' -f1)\"}"
-done
+npx wrangler login                            # só na primeira vez
+node sobe-videos.mjs ~/Downloads/videos       # a pasta com os <aula>.mp4
 ```
 
-(`stat -f%z` é do Mac; no Linux, `stat -c%s`.) Trocar um vídeo é o mesmo comando para aquele `id`: a chave nova substitui a
-antiga (a borda pode servir a antiga por até 1 hora, e quem já viu a amostra pode ver a antiga por até 1 dia). Depois de
-publicar, confira: `curl -sI https://painel-servidor.jgg190310.workers.dev/escola/v/abertura.mp4` (200, `Content-Length` do
-arquivo) e `/ping` com `escola: true`.
+Ele confere os nomes, sobe cada vídeo com o tamanho e o sha256, e atualiza a `lista.json`. **Não precisa mexer em código nem publicar nada**:
+em até 5 minutos a aula aparece em vídeo no painel, com a legenda certa. Vídeo que substitui um dos sete de 24/12 passa a valer em cerca de
+1 hora (a borda da Cloudflare guarda a cópia antiga por esse tempo; até lá o painel fica com a legenda antiga). `--mostra` só diz o que faria.
+Para tirar um vídeo do ar: apague o nome dele da `lista.json` (`npx wrangler kv key get/put --binding VIDEOS lista.json … --remote`).
 
-No computador, o `wrangler dev` usa um KV local: suba os vídeos com o mesmo comando trocando `--remote` por
-`--local --persist-to <a mesma pasta do --persist-to do wrangler dev>`. O teste é `~/chave/testes/escola-videos.mjs`.
+Os `.mp4` nunca vão para o git. Até 8 MB cada um é o combinado; o limite do KV é 25 MB por arquivo e 1 GB no total.
+
+### Ligar o KV (só se um dia for em outra conta da Cloudflare)
+
+**O namespace e o id no `wrangler.toml` vêm antes de publicar.** Com o id de mentira (`PREENCHER_ID_DO_KV`), o deploy falha em vez de subir
+um servidor sem os vídeos: `npx wrangler kv namespace create chave-escola-videos` mostra o id; cole no bloco `[[kv_namespaces]]`. Depois de
+publicar, confira `curl -sI https://painel-servidor.jgg190310.workers.dev/escola/v/abertura.mp4` (200, `Content-Length` do arquivo) e o
+`/ping` com `escola: true`.
+
+No computador, o `wrangler dev` usa um KV local: `node sobe-videos.mjs <pasta> --local <a mesma pasta do --persist-to do wrangler dev>`. O teste é `~/chave/testes/escola-videos.mjs`.
 
 ## Onde ficam os dados
 

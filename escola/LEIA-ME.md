@@ -45,7 +45,7 @@ As ferramentas que têm tela no painel levam direto para ela: `#ajustes/epocas`,
 
 ## Vídeos
 
-H.264, altura 720, `+faststart`, até 8 MB cada (`midia/*.mp4`, 49 MB os sete), com os pôsteres `midia/*.webp` (estes vão no git).
+H.264, altura 720, `+faststart`, até 8 MB cada (`midia/*.mp4`), com os pôsteres `midia/*.webp` (estes vão no git).
 
 **Os `.mp4` NÃO estão no git** (`.gitignore`): o repositório do painel é público e o curso é do João. Os comprimidos ficam na pasta `midia/` de quem trabalha; os originais, maiores, em `~/chave/escola-chave-joao/midia`, e saem de novo com o comando de compressão lá embaixo.
 
@@ -57,9 +57,11 @@ H.264, altura 720, `+faststart`, até 8 MB cada (`midia/*.mp4`, 49 MB os sete), 
 - **Sem conexão com o servidor**: o tocador avisa ("Sem conexão com o servidor do Chave agora…"), a transcrição fica logo abaixo, e um toque no aviso tenta de novo.
 - Na escola: `ACESSO.video(id)` (em `acesso.js`) devolve o endereço da amostra ou a função que pede o link; o `src` do `Tocador` aceita os dois. `SERVIDOR_PADRAO` em `acesso.js` é o mesmo do `painel.js` (mudou lá, mude aqui; vale também o endereço que o painel gravou no aparelho).
 
-Como subir os vídeos, os limites do plano grátis e o que o servidor confere: `servidor/LEIA-ME.md`, "Vídeos da escola".
+**Aula nova em vídeo aparece sozinha.** Ao abrir, a escola pergunta ao servidor quais vídeos existem (`GET /escola/lista`, em `acesso.js`, `lista`), espera no máximo 1,2 s e guarda a resposta em `painel:escola:videos`. Aula gravada que ainda não está no servidor aparece como aula para ler. Os sete vídeos de 24/12 têm duas versões de legenda, perguntas e capítulos no `midia.js`: `MIDIA_ANTIGA` (o vídeo antigo) e `MIDIA` (o novo); quem escolhe é o `acesso.js`, pela lista.
 
-Para trocar um vídeo: comprimir com duas passadas (`-vf scale=-2:720 -c:v libx264 -preset slow -profile:v high -pix_fmt yuv420p -c:a aac -b:a 64k -movflags +faststart`) e subir de novo para o KV com o comando do LEIA-ME do servidor (a mesma chave substitui o vídeo antigo; quem já viu a amostra pode continuar vendo a antiga por até 1 dia). Vídeo com nome novo: entra também na lista `VIDEOS` do `worker.js` (o servidor só entrega os nomes dessa lista) e, se for amostra, em `VIDEOS_AMOSTRA` (`worker.js`) e `AMOSTRA_VIDEO` (`acesso.js`).
+Como subir os vídeos (`node sobe-videos.mjs <pasta>`), os limites do plano grátis e o que o servidor confere: `servidor/LEIA-ME.md`, "Vídeos da escola".
+
+Para trocar um vídeo: comprimir com duas passadas (`-vf scale=-2:720 -c:v libx264 -preset slow -profile:v high -pix_fmt yuv420p -c:a aac -b:a 64k -movflags +faststart`) e subir com o `sobe-videos.mjs` (a mesma chave substitui o vídeo antigo). Aula que não existia (10.1, por exemplo): entra também na lista `VIDEOS` do `worker.js` e, se for amostra, em `VIDEOS_AMOSTRA` (`worker.js`) e `AMOSTRA_VIDEO` (`acesso.js`).
 
 No iPhone, a tela cheia é a do aparelho: a legenda vai junto no vídeo como faixa de texto (captions, feita da própria legenda do `midia.js`) e a pergunta do meio sai da tela cheia antes de aparecer.
 

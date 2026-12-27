@@ -1064,6 +1064,8 @@ function quando(ms) {
   if (Date.now() - ms < 90 * 1000) return 'agora há pouco';
   return dia === hoje() ? `hoje às ${hm}` : dia === addDias(hoje(), -1) ? `ontem às ${hm}` : `${rotData(dia)} às ${hm}`;
 }
+// "em 20 dez às 14:00", mas "hoje às 14:00" e "agora há pouco", sem o "em"
+const emQuando = ms => { const q = quando(ms); return /^\d/.test(q) ? `em ${q}` : q; };
 function estadoNuvem() {
   if (!nuvem) return { k: 'off', txt: 'Desligada' };
   if (sinc.rodando) return { k: 'vai', txt: 'Sincronizando…' };
@@ -3979,7 +3981,7 @@ function folhaLinkHospede(id) {
   folha('Link do hóspede', `<p class="calmo">Mande este link para ${esc(comoChamar(r.hospede))}. Nele ${esc(comoChamar(r.hospede))} preenche o nome, o documento e os acompanhantes, e vê o endereço, o Wi-Fi e as regras da casa. O que for preenchido entra sozinho aqui, no contrato e na lista da portaria.</p>
     <div class="link-publico"><code>${esc(url)}</code><div class="botoes"><button class="btn-mini" type="button" data-a="copiar-link" data-link="${esc(url)}">${ic('copiar')}Copiar o link</button><button class="btn-mini" type="button" data-a="msg-link" data-id="${r.id}">${ic('balao')}Mandar no WhatsApp</button></div></div>
     ${r.linkTrocadoEm && !(r.hRespEm > r.linkTrocadoEm) && !(r.linkMandadoEm > r.linkTrocadoEm) ? `<p class="erro-linha">${ic('alerta')}<span>Este link é novo: o endereço anterior parou de abrir. Se você já tinha mandado para ${esc(comoChamar(r.hospede))}, mande este.</span></p>` : ''}
-    ${r.hRespEm ? `<p class="ok-linha">${ic('check')}<span>Preenchido ${quando(r.hAplicadoEm || r.hRespEm)}: ${esc(r.hospede)}${r.doc ? ` (${esc(r.doc)})` : ''}${acs.length ? ` e ${plural(acs.length, 'acompanhante', 'acompanhantes')}` : ''}${r.chegada ? ` · chega por volta das ${esc(r.chegada)}` : ''}.</span></p>` : '<p class="dica">Ainda não preenchido. Quando preencher, aparece aqui e na lista da portaria.</p>'}
+    ${r.hRespEm ? `<p class="ok-linha">${ic('check')}<span>Preenchido ${emQuando(r.hAplicadoEm || r.hRespEm)}: ${esc(r.hospede)}${r.doc ? ` (${esc(r.doc)})` : ''}${acs.length ? ` e ${plural(acs.length, 'acompanhante', 'acompanhantes')}` : ''}${r.chegada ? ` · chega por volta das ${esc(r.chegada)}` : ''}.</span></p>` : '<p class="dica">Ainda não preenchido. Quando preencher, aparece aqui e na lista da portaria.</p>'}
     ${r.hNova ? blocoDadosNovos(r) : ''}
     ${naoPublicado(r.linkH) ? `<p class="erro-linha">${ic('alerta')}<span>O link ainda não foi publicado: ${esc(pubErro)}</span></p>` : ''}
     ${falta.length ? `<p class="dica">Para a página ficar completa, cadastre ${esc(lista(falta))} em Ajustes › ${esc(im.nome || 'imóvel')}.</p>` : ''}
@@ -4068,7 +4070,7 @@ function formTarefa(id, pre = {}) {
     <fieldset class="campo"><legend>Tipo</legend><div class="chips">${radios('tipo', Object.entries(TIPOS_TAREFA).map(([k, t]) => [k, ic(t.ic) + t.nome]), v.tipo, 'chip')}</div></fieldset>
     <div class="linha2">${campo('Quando', `<input name="data" type="date" value="${esc(v.data)}">`)}${campo('Imóvel', `<select name="imovel">${opcoesImoveis(v.imovel, 'Nenhum')}</select>`)}</div>
     <div class="linha2">${campo('Quem faz', `<input name="quem" maxlength="60" placeholder="Ex.: Dona Lúcia" value="${esc(v.quem)}">`)}${campo('Custo (R$)', inputValor('custo', v.custo), 'vira despesa ao concluir')}</div>
-    ${x && x.fRespEm ? `<p class="ok-linha">${ic('check')}<span>Feita pela faxineira em ${quando(x.fRespEm)}${x.fFotos ? ` · ${plural(x.fFotos, 'foto', 'fotos')}` : ''}${x.fObs ? ` · "${esc(x.fObs)}"` : ''}.</span>${x.fFotos ? `<button type="button" class="btn-mini" data-a="ver-fotos" data-id="${x.id}">Ver fotos</button>` : ''}</p>` : ''}`,
+    ${x && x.fRespEm ? `<p class="ok-linha">${ic('check')}<span>Feita pela faxineira ${emQuando(x.fRespEm)}${x.fFotos ? ` · ${plural(x.fFotos, 'foto', 'fotos')}` : ''}${x.fObs ? ` · "${esc(x.fObs)}"` : ''}.</span>${x.fFotos ? `<button type="button" class="btn-mini" data-a="ver-fotos" data-id="${x.id}">Ver fotos</button>` : ''}</p>` : ''}`,
   { rodape: pe(x ? x.id : '', 'excluir-tarefa'), enviar: fd => {
     const titulo = String(fd.get('titulo') || '').trim();
     if (!titulo) { erro('Escreva o que precisa ser feito.'); return false; }

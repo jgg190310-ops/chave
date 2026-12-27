@@ -31,7 +31,7 @@ window.DADOS = (() => {
   const CONTAS = [['luz', 'Luz', 220], ['agua', 'Água', 90], ['gas', 'Gás', 70], ['net', 'Internet', 100], ['cond', 'Condomínio', 500], ['iptu', 'IPTU do ano todo', 1440], ['fin', 'Financiamento', null], ['fax', 'Faxina mensal', null], ['pis', 'Piscina', 200], ['jar', 'Jardim', 150], ['con', 'Consertos', 350], ['ir', 'Imposto de renda do aluguel', null], ['troca', 'Troca de enxoval e louça', null], ['out', 'Outras contas', null]];
   const cinco5 = () => [null, null, null, null, null];
   const PADRAO = {
-    v: 4, conferir: {}, casas: [], qual: 0, tom: 'caloroso',
+    v: 4, conferir: {}, casas: [], qual: 0, tom: 'caloroso', quem: { nivel: '', tipo: '', pulou: 0 }, /* quem: as duas perguntas do Início */
     contas: Object.fromEntries(CONTAS.map(([k]) => [k, null])), noites: null, naosei: false, meta: null, limpeza: null, cobra: null, epoca: 1, nivel: 0, parecidas: [cinco5(), cinco5(), cinco5(), cinco5()],
     taxa: { quero: null, pct: 16, vezes: null }, vesp: { luz: null, roupa: null, normal: null, sobra: 50, diaria: null, air: false },
     lucro: { noites: null, diaria: null, estadias: null, cobrada: null, onde: '', air: null, com: null },
@@ -39,6 +39,10 @@ window.DADOS = (() => {
     regras: { oi: null, max: null, hora: null, som: null, festa: null, visita: null, dia: null, pet: null, fumar: null, crianca: null, danos: null, lixo: null, livre: '' }, cinco: [], achou: {}, treino: {}, site: {},
     msg: { nome: '', ini: '', fim: '', pessoas: null, total: null, pix: '' }, sinal: { pct: 30, prazo: 24, regra: 1, caucao: null, minha: 0 }, dificil: 0, resp: { desc: 0, pct: 10, tarde: 0, ate: '', valor: null },
     relato: { saiu: '', como: null, entrou: '', pagou: '', chaves: '', valor: null, dia: '', hora: '', chave: '', quem: '', contato: '' },
+    /* cursos 7 e 8 */
+    lista12: '', pronto: {}, porque: {}, fax: { tira: {}, livre: '' }, conv: { nome: '', livre: '', noite: null }, sind: { nome: '', uni: '' }, cont: { mes: '', rec: null, cond: null, iptu: null, com: null, cob: null, outra: '' },
+    dupla: { caso: '', pagou: '', nome: '', data: '', outra: '', sinal: null, mais: null }, pac: { noite: null, noites: null, desc: 15, nome: '', quando: '' }, gru: { quem: '', dormem: null, dia: null, ate: '', cau: null, limpa: null, som: null, festa: '' },
+    pres: { casa: '', mes: '', dia: null, limpa: null, site: null, fax: null, con: null, out: null, pct: null, base: '', quando: '' },
   };
 
   /* ---------- a casa de exemplo: só aparece com a etiqueta "Isto é um exemplo" ---------- */
@@ -49,6 +53,10 @@ window.DADOS = (() => {
   const DESC_EX = ['Casa com piscina pé na areia. Boa para família grande ou para duas famílias juntas.', '3 quartos e 12 lugares para dormir. No primeiro, cama de casal e ar-condicionado. No segundo, cama de casal, um beliche e ventilador. No terceiro, três beliches. 3 banheiros, sala com TV, cozinha completa e Wi-Fi.', 'Piscina de 9 metros, churrasqueira coberta com mesa para 12 e duas vagas na garagem.', 'Padaria a 3 minutos a pé. Mercado a 5 minutos de carro. Centro a 15 minutos.', 'A piscina não é aquecida e os quartos ficam no segundo andar, com escada. Roupa de cama está incluída. Traga toalha de praia.'];
   const DESC_MOSTRA = DESC_EX.map((x, i) => (i === 3 ? 'Padaria na rua de trás. Mercado a 5 minutos de carro. Centro a 15 minutos.' : x)); /* o texto antigo continua em DESC_EX, para reconhecer quem nunca mexeu */
   const CASA_EX = { nome: 'Casa da Praia', tipo: 'Casa', cidade: 'Cabo Frio', pessoas: 12, entra: '15:00', sai: '11:00', melhor: 'piscina', perto: 'pé na areia', liga: '', piscina: 'sim', titulo: '', modelo: null, boas: '' }, casaEx = () => ({ ...CASA_EX });
+  /* quem respondeu “Apartamento” no Início vê os exemplos num studio pequeno, e não na casa com piscina */
+  const STUDIO = { nome: 'Studio do Centro', tipo: 'Studio', pessoas: 3, melhor: 'varanda', perto: 'a duas quadras da praia', piscina: 'nao' };
+  const DESC_STUDIO = ['Studio com varanda, a duas quadras da praia. Bom para casal ou para casal com uma criança.', 'Um ambiente só, com cama de casal e sofá-cama. 3 lugares para dormir. Ar-condicionado, banheiro com box, cozinha compacta com fogão de duas bocas e Wi-Fi.', 'Varanda com mesa para dois e uma vaga na garagem do prédio.', 'Padaria na esquina. Mercado a 4 minutos a pé. Praia a 6 minutos a pé.', 'O prédio não tem elevador, e o studio fica no segundo andar. Silêncio depois das 22h. Roupa de cama está incluída. Traga toalha de praia.'];
+  const STUDIO_EX = { casa: () => ({}), titulo: () => ({}), regras: () => ({}), sinal: () => ({ msg: { pessoas: 2, total: 1930 }, sinal: { caucao: 300 } }), mensagens: () => ({ msg: { pessoas: 2, total: 1930 }, sinal: { caucao: 300 } }), dificil: () => ({ msg: { pessoas: 2, total: 1930 }, sinal: { caucao: 300 } }), descricao: () => ({ desc: [...DESC_STUDIO] }), amigos: () => ({ conv: { noite: 260 } }), contador: () => ({}), dupla: () => ({}), pacote: () => ({}) };
   const EXEMPLO = {
     casa: () => ({ casa: casaEx(), regras: { pet: 1 }, tom: 'caloroso' }),
     minimo: () => ({ contas: { ...Object.fromEntries(CONTAS.map(([k, , v]) => [k, v])) }, noites: 12, naosei: false, meta: 1200, limpeza: 180, cobra: 200, vesp: { roupa: 30 } }),
@@ -64,10 +72,19 @@ window.DADOS = (() => {
     sinal: () => ({ casa: casaEx(), msg: reservaEx(), sinal: { pct: 30, prazo: 24, regra: 1, caucao: 500, minha: 1 } }),
     dificil: () => ({ casa: casaEx(), regras: { som: 1, festa: 0 }, msg: reservaEx(), sinal: { pct: 30, prazo: 24, regra: 1, caucao: 500, minha: 1 }, resp: { desc: 0, pct: 10, tarde: 0, ate: '16:00', valor: 150 } }),
     relato: () => ({ relato: { saiu: 'sim', como: 1, entrou: 'nao', pagou: '', chaves: 'nao', valor: 1000, dia: iso(mais(new Date(), -1)), hora: '15:40', chave: 'Banco Exemplo', quem: 'Maria Exemplo', contato: '' } }),
+    amigos: () => ({ casa: casaEx(), limpeza: 180, conv: { nome: 'Carlos', livre: 'de 10 a 20 de março', noite: 380 } }),
+    sindico: () => ({ nome: 'Ana', sind: { nome: 'Marta', uni: 'apartamento 302' } }),
+    contador: () => ({ casa: casaEx(), cont: { mes: 'março', rec: 4200, cond: 650, iptu: 180, com: 672, cob: null, outra: 'sal' } }),
+    dupla: () => ({ casa: casaEx(), dupla: { caso: 'bd', pagou: 'sim', nome: 'Renata', data: 'de 5 a 10 de fevereiro', outra: 'de 12 a 17 de fevereiro', sinal: 900, mais: null } }),
+    pacote: () => ({ casa: casaEx(), nome: 'Ana', contas: { ...Object.fromEntries(CONTAS.map(([k, , v]) => [k, v])) }, noites: 12, naosei: false, limpeza: 180, vesp: { luz: 25, roupa: 30 }, pac: { noite: 380, noites: 4, desc: 15, nome: 'Renata', quando: 'em maio, de segunda a quinta' } }),
+    grupo: () => ({ casa: casaEx(), gru: { quem: 'Renata Farias', dormem: 12, dia: 8, ate: '22:00', cau: 1000, limpa: 200, som: 22, festa: 'nao' } }),
+    prestacao: () => ({ pres: { casa: 'Casa da Praia', mes: 'março', dia: 5000, limpa: 540, site: 800, fax: 540, con: 120, out: null, pct: 20, base: 'liq', quando: 'dia 5' } }),
   };
   const copia = o => JSON.parse(JSON.stringify(o));
   const mescla = (a, b) => { for (const k of Object.keys(b)) { if (b[k] && typeof b[k] === 'object' && !Array.isArray(b[k]) && a[k] && typeof a[k] === 'object') mescla(a[k], b[k]); else a[k] = b[k]; } return a; };
-  const comExemplo = (E, n) => { const x = mescla(copia({ ...E, conferir: {}, casas: [], qual: 0, dois: null }), EXEMPLO[n]()); x.ex = true; return x; };
+  /* apartamento: respondeu no Início, ou escolheu esse tipo em Minha casa */
+  const ehApto = E => !!(E && ((E.quem && E.quem.tipo === 'apto') || /^(Apartamento|Flat|Studio)$/.test((E.casa || {}).tipo)));
+  const comExemplo = (E, n) => { const x = mescla(copia({ ...E, conferir: {}, casas: [], qual: 0, dois: null }), EXEMPLO[n]()); if (ehApto(E) && STUDIO_EX[n]) mescla(x, { casa: { ...STUDIO }, ...STUDIO_EX[n]() }); x.ex = true; return x; };
 
   /* ---------- nomes dos campos, para dizer o que falta e o que conferir ---------- */
   const NOMES = {
@@ -80,6 +97,8 @@ window.DADOS = (() => {
     regras: [['casa.pessoas', 'quantas pessoas']],
     mensagens: [['msg.nome', 'nome do hóspede'], ['msg.ini', 'dia da entrada'], ['msg.fim', 'dia da saída'], ['msg.pessoas', 'pessoas'], ['msg.total', 'valor total'], ['sinal.caucao', 'caução']],
     sinal: [['msg.total', 'valor total'], ['sinal.caucao', 'caução']],
+    amigos: [['casa.pessoas', 'quantas pessoas'], ['casa.melhor', 'o que ela tem de melhor'], ['limpeza', 'limpeza']],
+    pacote: [['limpeza', 'limpeza'], ['vesp.luz', 'luz, água e gás'], ['vesp.roupa', 'roupa de cama e itens']],
   };
   const pega = (o, k) => k.split('.').reduce((x, q) => (x == null ? undefined : x[q]), o);
   const poe = (o, k, v) => { const p = k.split('.'), u = p.pop(), a = p.reduce((x, q) => x[q], o); a[u] = v; };
@@ -150,7 +169,7 @@ window.DADOS = (() => {
   };
 
   /* ---------- mais de uma casa: a que está aberta fica no lugar de sempre; as outras ficam guardadas inteiras em casas ---------- */
-  const DA_CASA = ['contas', 'noites', 'naosei', 'meta', 'limpeza', 'cobra', 'parecidas', 'nivel', 'vesp', 'casa', 'desc', 'regras', 'sinal', 'lucro'], daCasa = k => DA_CASA.includes(k.split('.')[0]);
+  const DA_CASA = ['contas', 'noites', 'naosei', 'meta', 'limpeza', 'cobra', 'parecidas', 'nivel', 'vesp', 'casa', 'desc', 'regras', 'sinal', 'lucro', 'pronto', 'porque', 'fax', 'conv', 'sind', 'pac', 'gru', 'pres'], daCasa = k => DA_CASA.includes(k.split('.')[0]);
   const retrato = E => ({ ...Object.fromEntries(DA_CASA.map(k => [k, copia(E[k])])), conferir: Object.fromEntries(Object.keys(E.conferir || {}).filter(daCasa).map(k => [k, 1])) });
   const veste = (E, d) => { DA_CASA.forEach(k => { const p = copia(PADRAO[k]), x = d && d[k]; E[k] = x === undefined || x === null ? p : p && typeof p === 'object' && !Array.isArray(p) ? mescla(p, copia(x)) : copia(x); }); E.conferir = { ...Object.fromEntries(Object.keys(E.conferir || {}).filter(k => !daCasa(k)).map(k => [k, 1])), ...((d && d.conferir) || {}) }; };
   const nomeCasa = (E, i) => { const d = i === E.qual ? E : (E.casas[i] || {}).d; return ((d && d.casa && d.casa.nome) || '').trim() || `Casa ${i + 1}`; };
@@ -360,5 +379,5 @@ window.DADOS = (() => {
     return { saiu, zap, textos, falta, pronto, passos, entregou };
   };
 
-  return { esc, num, vazio, mil, din, dinC, fmt, fmtN, plural, eLista, maius, dia, iso, so, mais, dif, ext, quando, CONTAS, PADRAO, EXEMPLO, comExemplo, NOMES, conferir, migra, REGRAS, PCTS, PRAZOS, regra, regraCurta, cancela, reserva, mensagens, contrato, segura, PEDIDOS, pedido, TIPOS, LIGAS, lug, hr, horas, naCidade, perto, ligaAuto, LIMITE, CORTE, letras, modelos, cabem, tituloAuto, tituloDe, formal, boas, boasPadrao, regrasCasa, rascunho, faltaMsg, pixExemplo, pixDeExemplo, pixEstranho, CASOS, relato, copia, mescla, pega, poe, retrato, veste, nomeCasa, novaCasa, trocaCasa, tiraCasa };
+  return { esc, num, vazio, mil, din, dinC, fmt, fmtN, plural, eLista, maius, dia, iso, so, mais, dif, ext, quando, CONTAS, PADRAO, EXEMPLO, ehApto, comExemplo, NOMES, conferir, migra, REGRAS, PCTS, PRAZOS, regra, regraCurta, cancela, reserva, mensagens, contrato, segura, PEDIDOS, pedido, TIPOS, LIGAS, lug, hr, horas, naCidade, perto, ligaAuto, LIMITE, CORTE, letras, modelos, cabem, tituloAuto, tituloDe, formal, boas, boasPadrao, regrasCasa, rascunho, faltaMsg, pixExemplo, pixDeExemplo, pixEstranho, CASOS, relato, copia, mescla, pega, poe, retrato, veste, nomeCasa, novaCasa, trocaCasa, tiraCasa };
 })();

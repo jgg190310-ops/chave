@@ -114,6 +114,8 @@ window.ACESSO = (() => {
     throw naoAbriu('O vídeo não abriu agora. Toque para tentar de novo, ou leia a transcrição logo abaixo.', r.status);
   }
   // o que o tocador recebe: o endereço (amostra) ou a função que pede um endereço novo ao servidor
+  /* os vídeos que já estão no servidor. Um vídeo novo entra aqui depois de subir para lá: até isso, a aula aparece como aula para ler */
+  const NO_SERVIDOR = ['abertura', '1-1', '2-1', '3-2', '4-2', '5-2', '6-2'], temVideo = id => NO_SERVIDOR.includes(id);
   const video = id => (AMOSTRA_VIDEO.includes(id) ? `${servidor()}/escola/v/${id}.mp4` : () => pedeLink(id));
 
   /* ---------- o progresso ----------
@@ -257,5 +259,5 @@ window.ACESSO = (() => {
     return true;
   }
 
-  return { LUGAR: 'painel', CONVITE, TESTE, PREFIXO, PAINEL, COMECAR, video, hero, baixar, entrar, ler, antes, gravar, liga, confere, fotos, SO_AQUI, codigoVale, LIC_PUBS, mesclar, sinc: () => ultimoSinc };
+  return { LUGAR: 'painel', CONVITE, TESTE, PREFIXO, PAINEL, COMECAR, video, temVideo, hero, baixar, entrar, ler, antes, gravar, liga, confere, fotos, SO_AQUI, codigoVale, LIC_PUBS, mesclar, sinc: () => ultimoSinc };
 })();

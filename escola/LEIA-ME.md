@@ -6,7 +6,7 @@ O curso do João mora em `painelchave.com.br/escola/`. Ele vale R$ 96,50 e vem d
 
 | Situação | O que aparece |
 |---|---|
-| Liberação válida (assinante ou nos 15 dias grátis) | o curso inteiro: 6 cursos, 29 aulas, 17 ferramentas, provas e certificado |
+| Liberação válida (assinante ou nos 15 dias grátis) | o curso inteiro: 8 cursos, 39 aulas, 27 ferramentas, provas e certificado |
 | Exemplo do painel (`#exemplo`) | amostra: a abertura e a aula 1.1. O resto mostra o aviso do brinde |
 | Versão de teste (`/escola/?teste`, o link do menu do `/teste/`) | a mesma amostra, com "Voltar ao teste" |
 | Sem conta neste aparelho | a tela do brinde: vale R$ 96,50, a pilha de valor e o botão de ouro "Começar 15 dias grátis" para `chavetemporada.com.br/comecar/`, mais "Já assino: entrar no painel" |

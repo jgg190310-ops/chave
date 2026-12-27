@@ -38,7 +38,7 @@ async function passe({ email = 'joao@exemplo.com', aud = ['AUD'], iss = `http://
 
 /* --- os três servidores --- */
 const cfg = (pasta, nome, extra = '') => { let t = readFileSync(join(RAIZ, pasta, 'wrangler.toml'), 'utf8').replace(/^main = "(.*)"/m, (_, m) => `main = "${join(RAIZ, pasta, m)}"`).replace('PREENCHIDO_NO_DEPLOY', '00000000-0000-0000-0000-000000000001').replace('"../migracoes"', `"${join(RAIZ, 'dashboard/migracoes')}"`); const a = join(TMP, nome + '.toml'); writeFileSync(a, t + extra); return a; };
-const cServ = cfg('servidor', 'serv', '\n[[services]]\nbinding = "COLETA"\nservice = "chave-coleta"\n'), cCol = cfg('dashboard/coleta', 'col'), cDash = cfg('dashboard/site', 'dash');
+const cServ = cfg('servidor', 'serv'), cCol = cfg('dashboard/coleta', 'col'), cDash = cfg('dashboard/site', 'dash');
 const amb = { ...process.env, CI: '1', WRANGLER_SEND_METRICS: 'false', NO_PROXY: '127.0.0.1,localhost', no_proxy: '127.0.0.1,localhost' }, filhos = [];
 execFileSync(WR, ['d1', 'migrations', 'apply', 'chave-dados', '--local', '-c', cCol, '--persist-to', ESTADO], { env: amb, stdio: 'pipe' });
 function sobe(c, porta, vars, mais = []) {

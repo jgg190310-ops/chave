@@ -17,13 +17,14 @@ Nada disso acontece sozinho ao juntar o código: o workflow só roda quando algu
 2. **Quem entra e quem não conta.** No GitHub, repositório `chave` → Settings → Secrets and variables → Actions → New repository secret:
    - `EMAILS_AUTORIZADOS`: os dois e-mails, separados por vírgula.
    - `CONTAS_IGNORADAS`: os e-mails das contas de vocês e de teste no painel, separados por vírgula.
+   - `MP_ACCESS_TOKEN`: o Access Token de produção do Mercado Pago, o mesmo do servidor do painel. Sem ele, vendas aparecem como "não conectado".
    Depois, Actions → **Dashboard interno** → Run workflow. No fim, o dashboard existe e está fechado para todos.
 3. **Login com duas etapas.** Na Cloudflare: Workers & Pages → `chave-dashboard` → Settings → Domains & Routes → na linha `workers.dev`, Enable Cloudflare Access → Manage Cloudflare Access.
    - Na regra (policy) Allow, em Include, escolha Emails e ponha só os dois e-mails.
    - Em Zero Trust → Access controls → Access settings, ligue "Allow multi-factor authentication (MFA)" com aplicativo autenticador ou biometria, e exija na regra. Se o plano grátis não deixar, use o login do Google com a verificação em duas etapas ligada nas duas contas.
    - A janela do Access mostra o endereço da equipe (`https://NOME.cloudflareaccess.com`) e o "Application Audience (AUD) Tag". No GitHub, na mesma tela dos secrets, aba **Variables**: `ACCESS_EQUIPE` e `ACCESS_PUBLICO`. Rode o workflow de novo.
    - Confira numa janela anônima: um terceiro e-mail não pode entrar.
-4. **Ligar o painel.** Em `servidor/wrangler.toml`, tire o `#` do bloco `[[services]]` da COLETA e junte na `main`. Só depois do passo 2: com a coleta fora do ar, esse deploy falha (o servidor antigo continua no ar).
+4. **Painel ligado** (feito em 27/12/2026): o bloco `[[services]]` da COLETA em `servidor/wrangler.toml`. Só pode existir com a `chave-coleta` no ar; sem ela, o deploy do servidor do painel falha (o servidor antigo continua no ar).
 5. **Não contar vocês.** Em cada aparelho dos dois, abra uma vez `chavetemporada.com.br/?nao-contar` e `painelchave.com.br/?nao-contar`. Para voltar a contar: `?contar`.
 6. **Conferir com a fonte.** Compare assinaturas e pagamentos com o aplicativo do Mercado Pago, principalmente depois da primeira cobrança de verdade (02/01/2027): é quando se prova que o pagamento da mensalidade traz o número da assinatura.
 

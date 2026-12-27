@@ -59,6 +59,12 @@ EMAIL_DE = "Chave <jgg190310@gmail.com>"
 binding = "VIDEOS"
 id = "e2cb6b3da4d949c99a56e30a34a67a84"
 
+# O dashboard interno (pasta dashboard/). Só tire o # depois de publicar o servidor "chave-coleta" (Actions → Dashboard):
+# com ele ligado e a coleta fora do ar, o deploy deste servidor falha. Desligado, nada é contado e o resto funciona igual.
+# [[services]]
+# binding = "COLETA"
+# service = "chave-coleta"
+
 [[durable_objects.bindings]]
 name = "COFRES"
 class_name = "Cofre"

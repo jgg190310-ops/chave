@@ -75,6 +75,7 @@ O worker lê os secrets como variáveis de ambiente (`env.MP_ACCESS_TOKEN`, `env
 | `PROMO_ATE` | `"2026-12-31"` | Último dia da promoção. Depois dela o servidor volta sozinho ao preço normal. |
 | `PLANOS` | `"casas"` | Liga a oferta por número de casas: sem taxa de liberação, mensalidade de R$ 49,90 (1 casa), R$ 79,90 (2 a 5), R$ 109,90 (6 a 10) ou R$ 119,90 (mais de 10), com o cartão cadastrado antes de abrir. Vazio = modelo antigo (R$ 150 por imóvel + mensalidade). |
 | `DIAS_GRATIS` | `"15"` | Dias sem cobrança para quem abre o painel pela primeira vez (só com `PLANOS`). `0` desliga os dias grátis e cobra na hora. |
+| `COLETA` (service binding, comentado) | desligado | Liga o dashboard interno (veja `dashboard/LEIA-ME.md`). Desligado, `POST /cofre/:id/medida` não faz nada. |
 | `PID_TESTE` | `"0DA6EFWV"` | Número de um painel de teste: paga R$ 1,00 (ou R$ 1,00 por mês na assinatura) e fica liberado por 1 dia. Vale mesmo com os interruptores fechados. |
 
 Só para teste local, passadas com `--var` no `wrangler dev` (não estão no toml): `MP_API_BASE` (endereço de um Mercado Pago

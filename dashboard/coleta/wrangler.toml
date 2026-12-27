@@ -1,0 +1,18 @@
+# Coleta do dashboard: recebe as visitas do site, as contagens do painel (pelo servidor do painel) e confere o Mercado Pago.
+# É o único que escreve no banco. Endereço público, mas só recebe: não devolve dado nenhum.
+name = "chave-coleta"
+main = "worker.js"
+compatibility_date = "2025-09-01"
+
+[vars]
+ORIGENS = "https://chavetemporada.com.br,https://www.chavetemporada.com.br"
+
+[triggers]
+crons = ["*/30 * * * *"]
+
+[[d1_databases]]
+binding = "DB"
+database_name = "chave-dados"
+database_id = "PREENCHIDO_NO_DEPLOY"   # o workflow "Dashboard" troca pelo número do banco
+migrations_dir = "../migracoes"
+# Secrets: MP_ACCESS_TOKEN (o mesmo do servidor do painel) e CONTAS_IGNORADAS (e-mails de vocês e de teste, separados por vírgula)

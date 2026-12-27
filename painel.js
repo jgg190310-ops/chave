@@ -618,6 +618,7 @@ async function entrarComMestre(email, mestre, modo) {
   baseNuvem = remoto;
   guardarNuvem(); guardarBase();
   aplicarNoAparelho(modo === 'juntar' ? paraNuvem(migrar(arrumarMescla(mesclar(undefined, paraNuvem(S), remoto)))) : remoto);
+  med.login = true;
   agendarSinc(300);
 }
 /* a chave da conta vai para o servidor uma vez (e de novo quando a senha muda): é o que deixa entrar só com o código */
@@ -809,6 +810,32 @@ function agendarSinc(ms = 2000) {
   clearTimeout(sinc.timer);
   sinc.timer = setTimeout(() => { sincronizar(); }, ms);
 }
+/* ---------- o que o Chave conta do uso (termos, 10.12) ----------
+   Vai para o Chave, junto com a sincronização: o contato do dono, QUANTAS casas, calendários e reservas existem e quais telas
+   foram abertas. Nunca vai nome de casa, hóspede, valor ou data. Só de quem aceitou os termos que explicam isso; o exemplo e a
+   versão de teste não contam. No máximo a cada 10 minutos, e falha calada: ninguém espera por isto. */
+const K_NAO_CONTAR = PREFIXO + 'nao-contar', TELA_USO = a => (a.startsWith('v-') ? 'vendas' : a);
+const med = { uso: {}, tela: '', em: 0, login: false, indo: false };
+function contarTela(aba) {
+  if (S.exemplo || S.boasVindas || MODO_TESTE || !pronto) return;
+  const t = TELA_USO(aba);
+  if (t === med.tela) return;
+  med.tela = t; med.uso[t] = (med.uso[t] || 0) + 1;
+}
+async function medir() {
+  if (MODO_TESTE || S.exemplo || S.boasVindas || !nuvem?.email || !aceitou() || med.indo || (!med.login && Date.now() - med.em < 10 * 60 * 1000)) return;
+  const uso = med.uso, login = med.login, asn = S.assinaAuto?.pid === S.pid ? S.assinaAuto.id : '';
+  med.indo = true; med.uso = {}; med.login = false; med.em = Date.now();
+  try {
+    const k = await chaves();
+    await api(`/cofre/${k.id}/medida`, { metodo: 'POST', auth: k.auth, corpo: {
+      painel: S.pid || '', login, uso, ...(asn ? { ref: asn } : {}), ...(lsLer(K_NAO_CONTAR) ? { interno: true } : {}),
+      contato: { nome: S.perfil.nome || '', email: nuvem.email, whatsapp: S.perfil.fone || '' },
+      contagens: { casas: S.imoveis.length, calendarios: S.imoveis.reduce((t, im) => t + (im.calendarios || []).length, 0), reservas: S.reservas.length },
+    } });
+  } catch (e) { for (const [t, n] of Object.entries(uso)) med.uso[t] = (med.uso[t] || 0) + n; med.login ||= login; } // sem internet ou servidor antigo: fica para a próxima
+  finally { med.indo = false; }
+}
 const ADIADO = 'adiado';
 function sincronizar() {
   if (!nuvem || nuvem.pausa || !pronto || S.boasVindas || S.exemplo) return Promise.resolve();
@@ -832,7 +859,7 @@ function sincronizar() {
       sinc.rodando = null; mostrarEstadoNuvem();
       if (sinc.pendente && nuvem && !dlg.open) { sinc.pendente = false; agendarSinc(400); } // com folha aberta, espera ela fechar
     }
-    if (nuvem && !nuvem.erro) { publicarAgendas().catch(() => {}); publicarPublicos().then(() => buscarRespostas()).catch(() => {}); encherPool().catch(() => {}); registrarIndicacao().catch(() => {}); garantirMestreServ().catch(() => {}); }
+    if (nuvem && !nuvem.erro) { publicarAgendas().catch(() => {}); publicarPublicos().then(() => buscarRespostas()).catch(() => {}); encherPool().catch(() => {}); registrarIndicacao().catch(() => {}); garantirMestreServ().catch(() => {}); medir().catch(() => {}); }
   })();
   return sinc.rodando;
 }
@@ -899,6 +926,7 @@ async function entrarComEmail(email, senha, modo) {
   baseNuvem = remoto;
   guardarNuvem(); guardarBase();
   aplicarNoAparelho(modo === 'juntar' ? paraNuvem(migrar(arrumarMescla(mesclar(undefined, paraNuvem(S), remoto)))) : remoto);
+  med.login = true;
   agendarSinc(300);
 }
 /* a senha nova cifra tudo de novo. Só dá para trocar de um aparelho que ainda está na conta (é ele que tem a chave atual). */
@@ -2764,7 +2792,7 @@ const dataLonga = d => { const x = parse(d); return `${x.getDate()} de ${MESES[x
 const plurImoveis = n => (n >= 255 ? 'quantos imóveis quiser' : `${n} ${n === 1 ? 'imóvel' : 'imóveis'}`);
 /* Termos e condições (termos.html). A data é a da versão do texto: mudou lá, mude aqui, e o painel pede o aceite de novo.
    O aceite fica guardado com os dados do painel (vai junto no backup e na nuvem) e é repetido na mensagem do pagamento. */
-const TERMOS_V = '2026-12-21b'; // 2026-12-21b: entrar com o código do e-mail (10.2 e 10.3). 2026-12-21a: indicação (5.7), links do hóspede e da faxineira (10.10) e avaliação (10.11). // 2026-12-21a: indicação (5.7), links do hóspede e da faxineira (10.10) e avaliação (10.11). 2026-12-19a: conta obrigatória e chave de recuperação (cláusulas 3, 10, 11 e 13). 2026-12-18a: planos por casas com dias grátis (cláusulas 5 a 7). 2026-12-16b: a promoção de fim de ano com cartão. 2026-12-15d: a conta com e-mail e senha (o que o servidor guarda e por que a senha não tem como ser recuperada)
+const TERMOS_V = '2026-12-27a'; // 2026-12-27a: contato e contagem de uso (10.2 e 10.12) e medição do site (10.13). 2026-12-21b: entrar com o código do e-mail (10.2 e 10.3). 2026-12-21a: indicação (5.7), links do hóspede e da faxineira (10.10) e avaliação (10.11). // 2026-12-21a: indicação (5.7), links do hóspede e da faxineira (10.10) e avaliação (10.11). 2026-12-19a: conta obrigatória e chave de recuperação (cláusulas 3, 10, 11 e 13). 2026-12-18a: planos por casas com dias grátis (cláusulas 5 a 7). 2026-12-16b: a promoção de fim de ano com cartão. 2026-12-15d: a conta com e-mail e senha (o que o servidor guarda e por que a senha não tem como ser recuperada)
 const aceitou = () => S.termos?.v === TERMOS_V;
 const aceitar = () => { S.termos = { v: TERMOS_V, em: hoje(), ts: Date.now() }; salvar(); };
 const linkTermos = (txt = 'termos e condições') => `<a class="link" href="${RAIZ_APP}termos.html" target="_blank" rel="noopener">${txt}</a>`;
@@ -3385,6 +3413,7 @@ function render() {
   if (S.boasVindas) { mostrarTrava(false); $('#v').innerHTML = avisoArmazenamento() + bannerTeste() + viewBoasVindas(); fab.hidden = true; return; }
   if (precisaConta()) { mostrarTrava(false); $('#v').innerHTML = avisoArmazenamento() + bannerTeste() + viewPrecisaConta(); fab.hidden = true; return; }
   if (!S.exemplo && LIC.k !== chaveLic()) { conferirLicenca().then(() => render()); return; } // confere em milissegundos e volta
+  contarTela(ui.aba);
   $('#v').innerHTML = (ui.aba === 'assistente' ? '' : avisoArmazenamento() + bannerTeste() + (S.exemplo ? bannerExemplo() : '')) + VIEWS[ui.aba]();
   const f = ui.aba.startsWith('v-') ? CV.fabDe(ui.aba) : FAB[ui.aba];
   fab.hidden = !f || (!ui.aba.startsWith('v-') && !S.imoveis.length);
@@ -5304,6 +5333,7 @@ if (document.fonts?.ready) document.fonts.ready.then(() => { if (ui.aba === 'cal
   await conferirLicenca();
   const q = new URLSearchParams(location.search), planoQ = q.get('plano'), abrirCriar = q.has('criar'), abrirEntrar = q.has('entrar'), emailQ = q.get('email') || '';
   if (planoCasas(planoQ)) ui.casas = planoQ;
+  if (q.has('nao-contar') || q.has('contar')) { lsGravar(K_NAO_CONTAR, q.has('nao-contar') ? '1' : null); toast(q.has('nao-contar') ? 'Este aparelho não entra mais nas contas do Chave.' : 'Este aparelho voltou a contar.'); } // dono do Chave e testes
   if (/^[A-Za-z0-9]{6,10}$/.test(q.get('ind') || '')) lsGravar(K_IND, q.get('ind').toUpperCase()); // chegou pelo link de indicação de alguém
   render();
   irParaParte(); // veio da Escola com #ajustes/epocas, por exemplo

@@ -165,6 +165,7 @@ const IC = {
   subir: '<path d="M12 15V4M7.5 8.5 12 4l4.5 4.5M5 19.5h14"/>',
   busca: '<circle cx="11" cy="11" r="6.5"/><path d="m16 16 4 4"/>',
   link: '<path d="M10 14a4 4 0 0 0 5.7 0l3-3A4 4 0 0 0 13 5.3l-1 1"/><path d="M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"/>',
+  foto: '<rect x="3.5" y="6.5" width="17" height="13" rx="2.5"/><circle cx="12" cy="13" r="3.5"/><path d="M8.5 6.5 10 4h4l1.5 2.5"/>',
 };
 const ic = (n, cls = '') => `<svg class="ic ${cls}" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${IC[n] || ''}</svg>`;
 
@@ -3768,7 +3769,7 @@ function verReserva(id) {
       ${r.hNova ? `<p class="det-linha det-aviso">${ic('alerta')}<span>Chegaram dados novos dos hóspedes pelo link. <button type="button" class="link" data-a="link-hospede" data-id="${r.id}">Conferir</button></span></p>` : ''}
       <div class="det-acoes det-acoes-2"><button class="btn btn-sec" type="button" data-a="hospedes-doc" data-id="${r.id}">${ic('pessoas')}Hóspedes e documentos${(r.acompanhantes || []).length || r.doc ? ` (${1 + (r.acompanhantes || []).length})` : ''}</button><button class="btn btn-sec" type="button" data-a="portaria" data-id="${r.id}">${ic('imprimir')}Lista da portaria</button>${ehPre(r) ? '' : `<button class="btn btn-sec" type="button" data-a="link-hospede" data-id="${r.id}">${ic('link')}Link do hóspede${r.hRespEm ? ` ${ic('check')}` : ''}</button>`}</div>`;
   const limpeza = r.bloqueio || ehPre(r) ? '' : lim
-    ? `<p class="det-linha">${ic('brilho')}<span>Limpeza ${lim.feita ? (lim.fRespEm ? `feita pela faxineira em ${rotData(lim.feitaEm)}${lim.fFotos ? `, ${plural(lim.fFotos, 'foto', 'fotos')}` : ''}${lim.fObs ? `: "${esc(lim.fObs)}"` : ''}` : 'feita') : `marcada para ${rotDia(lim.data).toLowerCase()}`}${lim.quem && !lim.fRespEm ? `, com ${esc(lim.quem)}` : ''}.</span>${lim.fFotos ? `<button type="button" class="btn-mini" data-a="ver-fotos" data-id="${lim.id}">${ic('notas')}Fotos</button>` : ''}<button type="button" class="btn-mini" data-a="editar-tarefa" data-id="${lim.id}">Abrir</button></p>`
+    ? `<p class="det-linha">${ic('brilho')}<span>Limpeza ${lim.feita ? (lim.fRespEm ? `feita pela faxineira em ${rotData(lim.feitaEm)}${lim.fFotos ? `, ${plural(lim.fFotos, 'foto', 'fotos')}` : ''}${lim.fObs ? `: "${esc(lim.fObs)}"` : ''}` : 'feita') : `marcada para ${rotDia(lim.data).toLowerCase()}`}${lim.quem && !lim.fRespEm ? `, com ${esc(lim.quem)}` : ''}${lim.feita && lim.fRespEm && /[.!?…]\s*$/.test(lim.fObs || '') ? '' : '.'}</span>${lim.fFotos ? `<button type="button" class="btn-mini" data-a="ver-fotos" data-id="${lim.id}">${ic('foto')}Fotos</button>` : ''}<button type="button" class="btn-mini" data-a="editar-tarefa" data-id="${lim.id}">Abrir</button></p>`
     : `<p class="det-linha falta">${ic('alerta')}<span>Sem limpeza marcada para a saída.</span><button type="button" class="btn-mini" data-a="marcar-limpeza" data-id="${r.id}">Marcar</button></p>`;
   const msgs = (r.msgs || []).length ? `<p class="det-msgs">${ic('balao')}Mensagens abertas no WhatsApp: ${r.msgs.map(m => `${esc(m.nome)} (${rotData(m.data)})`).join(', ')}.</p>` : '';
   const voltou = !r.bloqueio && listaHospedes().find(h => h.chave === chaveHospede(r))?.voltou;

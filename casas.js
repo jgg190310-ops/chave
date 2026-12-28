@@ -530,7 +530,7 @@ function subPosse(c) {
     ${c.origem === 'extra' || c.origem === 'direta' ? nota(`Em imóvel retomado por banco, a lei prevê uma taxa de ocupação de 1% do valor do imóvel por mês para quem continua nele (aqui, cerca de ${din0(n(c.p.compra) * 0.01)} por mês). Abrir mão dessa cobrança pode entrar no acordo. Veja com o advogado se ela vale no seu caso.`) : ''}
     ${nota('O morador não é obrigado a aceitar. Converse com respeito e nunca ameace, corte a luz ou a água, nem troque a fechadura por conta própria: isso é crime. Combine tudo por escrito e peça para um advogado conferir o termo.', 'alerta')}
     <div class="botoes">${Object.entries(MSG_POSSE).map(([k, m]) => `<button class="btn btn-sec" type="button" data-a="v-msg-posse" data-id="${c.id}" data-k="${k}">${ic('balao')}${m[0]}</button>`).join('')}<button class="btn btn-sec" type="button" data-a="v-carta" data-id="${c.id}" data-k="chaves">${ic('doc')}Termo de entrega das chaves</button></div>`, linkAcao('Ajustar', 'v-ajustar-posse', `data-id="${c.id}"`));
-  const diario = bloco('Conversas com o morador', `<form class="rapido" data-vform="contato" data-id="${c.id}" autocomplete="off"><label class="sr" for="v-contato">O que foi conversado</label><input id="v-contato" name="texto" maxlength="300" placeholder="Ex.: liguei, pediu 20 dias para pensar"><button class="btn" type="submit">Anotar</button></form>
+  const diario = bloco('Conversas com o morador', `<form class="rapido" data-vform="contato" data-id="${c.id}" autocomplete="off"><label class="sr" for="v-contato">O que foi conversado</label><input id="v-contato" name="texto" data-rascunho maxlength="300" placeholder="Ex.: liguei, pediu 20 dias para pensar"><button class="btn" type="submit">Anotar</button></form>
     ${contatos.length ? `<ul class="lista">${contatos.map(x => `<li class="item"><span class="item-ic">${ic('balao')}</span><span class="item-txt"><span class="item-t">${esc(x.texto)}</span><span class="item-s">${rotDia(x.data)}</span></span><button type="button" class="ic-btn mini" data-a="v-excluir-contato" data-casa="${c.id}" data-id="${x.id}" aria-label="Apagar esta anotação">${ic('x')}</button></li>`).join('')}</ul>` : ''}
     ${nota('Anote cada conversa com a data e guarde os prints do WhatsApp. Se o acordo não sair, esse histórico ajuda o advogado.')}`);
   return situacao + `<div class="duas">${negociar}${diario}</div>` + blocoVistoria(c);
@@ -629,7 +629,7 @@ const FINAIS = [['Fechar o orçamento da obra com as etapas', 'Na parte Obra.'],
 const roteiroDe = origem => [...(ROTEIROS[origem] || ROTEIROS.particular), ...FINAIS].map(([titulo, dica]) => ({ id: uid(), titulo, dica, data: '', feita: false }));
 function subPapeis(c) {
   const abertas = c.tarefas.filter(x => !x.feita), feitas = c.tarefas.filter(x => x.feita);
-  const form = `<form class="rapido" data-vform="tarefa" data-id="${c.id}" autocomplete="off"><label class="sr" for="v-tarefa">Nova tarefa</label><input id="v-tarefa" name="titulo" maxlength="120" placeholder="Anotar uma tarefa desta casa"><button class="btn" type="submit">Anotar</button></form>`;
+  const form = `<form class="rapido" data-vform="tarefa" data-id="${c.id}" autocomplete="off"><label class="sr" for="v-tarefa">Nova tarefa</label><input id="v-tarefa" name="titulo" data-rascunho maxlength="120" placeholder="Anotar uma tarefa desta casa"><button class="btn" type="submit">Anotar</button></form>`;
   const tarefas = bloco('Tarefas', form + (c.tarefas.length ? `<ul class="lista">${abertas.map(x => itemTarefaV(c, x)).join('')}${feitas.map(x => itemTarefaV(c, x)).join('')}</ul>`
     : `<div class="vazio"><p class="vazio-t">Quer o passo a passo pronto?</p><p>O painel traz a lista do que fazer depois da compra, na ordem, para ${ORIGENS[c.origem].toLowerCase()}.</p><button class="btn btn-sec" type="button" data-a="v-roteiro" data-id="${c.id}">${ic('tarefas')}Trazer o passo a passo</button></div>`),
   c.tarefas.length ? `<span class="conta-n neutra">${feitas.length}/${c.tarefas.length}</span>` : '');
@@ -1152,6 +1152,7 @@ function aoEnviar(e) {
   const tipo = f.dataset.vform, c = casaPor(f.dataset.id), texto = String(new FormData(f).get(tipo === 'contato' ? 'texto' : 'titulo') || '').trim();
   if (tipo === 'calc' || !c) return true;
   if (!texto) { f.querySelector('input').focus(); return true; }
+  f.reset(); // anotado: o campo começa limpo (o que ainda não foi anotado continua no campo quando a tela se atualiza)
   if (tipo === 'contato') { mudar(() => { c.posse.contatos.push({ id: uid(), data: hoje(), texto: texto.slice(0, 300) }); }, 'Conversa anotada', false); $('#v-contato')?.focus(); }
   if (tipo === 'tarefa') { mudar(() => { c.tarefas.unshift({ id: uid(), titulo: texto.slice(0, 120), dica: '', data: '', feita: false }); }, 'Tarefa anotada', false); $('#v-tarefa')?.focus(); }
   return true;

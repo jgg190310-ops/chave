@@ -1,6 +1,6 @@
 // Treinos do curso Aprendendo a mexer no Chave: cada item é uma situação. s = tela, a = lugares certos (x, y, largura, altura), o = respostas, c = certa, pq = por quê, d = dica, y = onde a tela começa, bx = barras presas embaixo, no = barra em que o lugar certo fica
 window.SIM = {
-  '9-1': { t: "Ache na tela Início", d: "Quinze para as oito da manhã. A tela é a do painel: role com o dedo e toque.", m: [
+  '9-1': { t: "Ache na tela Início", d: "Sete e quarenta da manhã. A tela é a do painel: role com o dedo e toque.", m: [
     {"s":"inicio","h":2600,"bx":["barra-inicio"],"folha":0,"q":"O Bruno chega amanhã e ainda deve uma parte. Toque no botão que resolve isso.","a":[[271.9,535.6,83.1,36]],"pq":"Registrar abre o pagamento da reserva dele. Faltam R$ 790, e o painel avisou porque ele entra amanhã.","d":"Procure a parte Atenção, logo depois do resumo de hoje."},
     {"s":"inicio","h":2600,"bx":["barra-inicio"],"folha":0,"q":"A partir de que horas o Bruno pode entrar? Toque onde está a resposta.","a":[[35,878.9,320,82.8]],"pq":"A partir das 14h, no Chalé da Serra, com 3 pessoas. Os próximos 7 dias ficam sempre em ordem.","d":"Role até Próximos 7 dias."},
     {"s":"inicio","h":2600,"bx":["barra-inicio"],"folha":0,"q":"Quanto falta para a meta do mês? Toque onde você vê isso.","a":[[37,1680.2,316,33.4],[16,228,358,194]],"pq":"O mês já chegou a 91% de R$ 20.000. Faltam R$ 1.770 em reservas.","d":"Fica embaixo do total de reservas do mês."},

@@ -1,8 +1,8 @@
 // O tocador das videoaulas: para nas perguntas, mostra a legenda embaixo e guarda onde a pessoa parou.
 window.Tocador = (() => {
   const { esc, ic } = FER.util, tempo = s => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`, VEL = [1, 1.25, 1.5, 0.75];
-  /* frases curtas para a legenda: quebra a fala nos pontos e divide o tempo pelo tamanho */
-  const quebra = leg => leg.flatMap(([a, b, v, t]) => { const p = []; for (const f of t.match(/[^.!?…]+[.!?…]+["”]?|[^.!?…]+$/g) || [t]) { const x = f.trim(); if (!x) continue; if (p.length && (p[p.length - 1] + ' ' + x).length <= 64) p[p.length - 1] += ' ' + x; else p.push(x); } const n = p.reduce((s, x) => s + x.length, 0); let c = a; return p.map(x => { const d = (b - a) * x.length / n, r = [c, c + d, v, x]; c += d; return r; }); });
+  /* frases curtas para a legenda: quebra a fala no fim de cada frase (o ponto de R$ 4.200 não conta) e divide o tempo pelo tamanho */
+  const quebra = leg => leg.flatMap(([a, b, v, t]) => { const p = []; for (const f of t.match(/.+?(?:[.!?…]+["”]?(?=\s|$)|$)/gs) || [t]) { const x = f.trim(); if (!x) continue; if (p.length && (p[p.length - 1] + ' ' + x).length <= 64) p[p.length - 1] += ' ' + x; else p.push(x); } const n = p.reduce((s, x) => s + x.length, 0); let c = a; return p.map(x => { const d = (b - a) * x.length / n, r = [c, c + d, v, x]; c += d; return r; }); });
 
   return function monta(el, id, { E, guarda, aoFim, fim, poster, src }) {
     const M = MIDIA[id], leg = quebra(M.leg), feitas = new Set(); let some = 0, perg = null, ultL = -1, salvo = 0;
